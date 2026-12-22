@@ -1,0 +1,11 @@
+error: expected an expression after `+`
+ --> tests/errors/syntax/missing_operand.tarn:2:18
+  |
+2 |   let total = 1 +
+  |                  ^ the line ends here
+
+error: expected an expression after `*`
+ --> tests/errors/syntax/missing_operand.tarn:6:13
+  |
+6 |   return 2 *
+  |             ^ the line ends here

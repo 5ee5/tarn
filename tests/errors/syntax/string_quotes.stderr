@@ -1,0 +1,13 @@
+error: a character literal holds exactly one character
+ --> tests/errors/syntax/string_quotes.tarn:2:15
+  |
+2 |   w.out.print('hello')
+  |               ^^^^^^^ more than one character
+help: strings use double quotes: "hello"
+
+error: backquotes are not used in Tarn
+ --> tests/errors/syntax/string_quotes.tarn:3:11
+  |
+3 |   let s = `raw`
+  |           ^^^^^ not a string
+help: strings are written with double quotes: "text"

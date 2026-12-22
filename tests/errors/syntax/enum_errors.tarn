@@ -1,0 +1,5 @@
+enum Color {
+  red
+  Green = 2
+  Blue(r: Int, Int)
+}

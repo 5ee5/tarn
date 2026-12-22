@@ -1,0 +1,6 @@
+error: functions cannot be declared inside a function
+ --> tests/errors/syntax/nested_function.tarn:2:3
+  |
+2 |   fn inner() {
+  |   ^^ a named function must be at the top level
+help: move it out, or bind a lambda: `let name = fn(x) => ...`

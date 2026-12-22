@@ -1,0 +1,6 @@
+error: expected an expression, found `{`
+ --> tests/errors/syntax/map_with_braces.tarn:2:11
+  |
+2 |   let m = {"a": 1}
+  |           ^ a block cannot stand here
+help: map literals use square brackets: `["key": value]`

@@ -1,0 +1,21 @@
+error: cannot assign to this expression
+ --> tests/errors/syntax/assign_to_call.tarn:2:3
+  |
+2 |   f() = 1
+  |   ^^^ not a variable, field or element
+note: assignment happens here
+ --> tests/errors/syntax/assign_to_call.tarn:2:7
+  |
+2 |   f() = 1
+  |       ^
+
+error: cannot assign to this expression
+ --> tests/errors/syntax/assign_to_call.tarn:3:3
+  |
+3 |   1 + 2 = 3
+  |   ^^^^^ not a variable, field or element
+note: assignment happens here
+ --> tests/errors/syntax/assign_to_call.tarn:3:9
+  |
+3 |   1 + 2 = 3
+  |         ^

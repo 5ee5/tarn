@@ -1,0 +1,6 @@
+error: type arguments are written in square brackets
+ --> tests/errors/syntax/angle_bracket_generics.tarn:1:18
+  |
+1 | fn first(xs: List<Int>) -> Int {
+  |                  ^ use `[` and `]`
+help: for example `List[Int]`

@@ -1,0 +1,4 @@
+fn main() {
+  let Total = 1
+  var Count = 2
+}

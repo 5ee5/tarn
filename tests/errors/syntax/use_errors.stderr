@@ -1,0 +1,20 @@
+error: module paths are not strings
+ --> tests/errors/syntax/use_errors.tarn:1:5
+  |
+1 | use "util"
+  |     ^^^^^^ write the path without quotes
+help: for example `use util.text`
+
+error: `Text` is not a module
+ --> tests/errors/syntax/use_errors.tarn:2:10
+  |
+2 | use util.Text
+  |          ^^^^ a `use` path names a module
+help: to import one name write `use util.{Text}`
+
+error: `use` cannot be marked `pub`
+ --> tests/errors/syntax/use_errors.tarn:3:1
+  |
+3 | pub use other
+  | ^^^ remove `pub`
+note: imports are private to the module that writes them

@@ -1,0 +1,13 @@
+error: field `x` needs a type
+ --> tests/errors/syntax/field_without_type.tarn:2:4
+  |
+2 |   x
+  |    ^ expected `: Type`
+help: write `x: Type`
+
+error: fields cannot have default values
+ --> tests/errors/syntax/field_without_type.tarn:3:10
+  |
+3 |   y: Int = 0
+  |          ^ remove the `= ...`
+help: give the value where the struct is constructed, or write a constructor function

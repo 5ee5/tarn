@@ -1,0 +1,6 @@
+error: float literals cannot be used as patterns
+ --> tests/errors/syntax/float_pattern.tarn:3:5
+  |
+3 |     1.5 => 1
+  |     ^^^ floats are compared with `==` or `<`
+help: bind the value to a name and test it in an `if` guard: `x if x == 1.5 => ...`

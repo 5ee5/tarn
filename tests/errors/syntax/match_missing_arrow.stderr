@@ -1,0 +1,6 @@
+error: expected `=>` after the pattern, found a string
+ --> tests/errors/syntax/match_missing_arrow.tarn:3:7
+  |
+3 |     1 "one"
+  |       ^^^^^ expected `=>`
+help: an arm is written `pattern => result`

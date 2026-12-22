@@ -1,0 +1,13 @@
+error: expected a name, found keyword `match`
+ --> tests/errors/syntax/keyword_as_name.tarn:2:7
+  |
+2 |   let match = 1
+  |       ^^^^^ keywords cannot be used as names
+help: pick another name, for example `match_`
+
+error: expected a variable name, found keyword `test`
+ --> tests/errors/syntax/keyword_as_name.tarn:3:7
+  |
+3 |   var test = 2
+  |       ^^^^ keywords cannot be used as names
+help: pick another name, for example `test_`

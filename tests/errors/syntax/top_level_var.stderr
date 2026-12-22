@@ -1,0 +1,6 @@
+error: `var` is not allowed at the top level
+ --> tests/errors/syntax/top_level_var.tarn:1:1
+  |
+1 | var counter = 0
+  | ^^^ top-level bindings are constants
+help: declare a constant with `let`, or move the variable into a function

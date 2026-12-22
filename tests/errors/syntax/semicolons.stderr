@@ -1,0 +1,13 @@
+error: Tarn does not use semicolons
+ --> tests/errors/syntax/semicolons.tarn:2:12
+  |
+2 |   let x = 1;
+  |            ^ remove this `;`
+help: a statement ends at the end of its line
+
+error: Tarn does not use semicolons
+ --> tests/errors/syntax/semicolons.tarn:3:12
+  |
+3 |   let y = 2;
+  |            ^ remove this `;`
+help: a statement ends at the end of its line

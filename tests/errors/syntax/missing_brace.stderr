@@ -1,0 +1,10 @@
+error: this `{` is never closed
+ --> tests/errors/syntax/missing_brace.tarn:1:12
+  |
+1 | fn first() {
+  |            ^ the matching `}` is missing
+note: a new item starts here, so the block should end before it
+ --> tests/errors/syntax/missing_brace.tarn:4:1
+  |
+4 | fn second() {
+  | ^^

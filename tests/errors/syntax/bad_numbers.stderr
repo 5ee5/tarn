@@ -1,0 +1,25 @@
+error: invalid number
+ --> tests/errors/syntax/bad_numbers.tarn:2:11
+  |
+2 |   let a = 12abc
+  |           ^^^^^ a number cannot be followed directly by letters
+help: put a space or an operator between the number and the name
+
+error: this number has no digits
+ --> tests/errors/syntax/bad_numbers.tarn:3:11
+  |
+3 |   let b = 0x
+  |           ^^ digits expected after the prefix
+
+error: integer literal is too large
+ --> tests/errors/syntax/bad_numbers.tarn:4:11
+  |
+4 |   let c = 99999999999999999999
+  |           ^^^^^^^^^^^^^^^^^^^^ does not fit in a 64-bit Int
+help: the largest Int is 9223372036854775807; use a Float for larger numbers
+
+error: invalid binary number
+ --> tests/errors/syntax/bad_numbers.tarn:5:11
+  |
+5 |   let d = 0b102
+  |           ^^^^^ not all of these are binary digits

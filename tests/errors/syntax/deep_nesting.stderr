@@ -1,0 +1,12 @@
+error: this code is nested too deeply
+ --> tests/errors/syntax/deep_nesting.tarn:2:110
+  |
+2 | ...(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))...
+  |                                                                ^ more than 100 levels of nesting
+help: split the expression into several statements or functions
+
+error: expected an expression after `+`
+ --> tests/errors/syntax/deep_nesting.tarn:3:14
+  |
+3 |   let y = 2 +
+  |              ^ the line ends here

@@ -1,0 +1,12 @@
+error: this `if` has no condition
+ --> tests/errors/syntax/if_without_condition.tarn:2:6
+  |
+2 |   if {
+  |      ^ expected a condition before `{`
+
+error: this `while` has no condition
+ --> tests/errors/syntax/if_without_condition.tarn:5:9
+  |
+5 |   while {
+  |         ^ expected a condition before `{`
+help: write `while true { ... }` for an endless loop

@@ -1,0 +1,7 @@
+error: expected a variable name, found `Count`
+ --> tests/errors/syntax/upper_case_variable.tarn:3:7
+  |
+3 |   var Count = 2
+  |       ^^^^^ this name starts with an upper-case letter
+note: upper-case names are for types and enum variants
+help: rename it to `count`

@@ -1,0 +1,10 @@
+error: this `{` is never closed
+ --> tests/errors/syntax/missing_brace_at_end.tarn:1:11
+  |
+1 | fn main() {
+  |           ^ the matching `}` is missing
+note: the file ends here
+ --> tests/errors/syntax/missing_brace_at_end.tarn:5:1
+  |
+5 |
+  | ^

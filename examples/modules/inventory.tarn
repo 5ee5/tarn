@@ -4,7 +4,7 @@
 pub struct Item {
   pub name: Str
   pub count: Int
-  pub price: Int   // in cents
+  pub price: Int // in cents
 }
 
 pub struct Stock {

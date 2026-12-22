@@ -1,0 +1,13 @@
+error: a test needs a description
+ --> tests/errors/syntax/test_without_name.tarn:1:6
+  |
+1 | test {
+  |      ^ expected a string
+help: write `test "what it checks" { ... }`
+
+error: a test description cannot contain `{...}`
+ --> tests/errors/syntax/test_without_name.tarn:5:6
+  |
+5 | test "has {interpolation}" {
+  |      ^^^^^^^^^^^^^^^^^^^^^ plain text expected
+help: write `\{` for a literal brace

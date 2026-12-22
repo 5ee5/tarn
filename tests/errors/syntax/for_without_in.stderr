@@ -1,0 +1,6 @@
+error: expected `in`, found `=`
+ --> tests/errors/syntax/for_without_in.tarn:2:9
+  |
+2 |   for i = 0 {
+  |         ^ expected `in`
+help: a loop is written `for item in list { ... }` or `for i in 0..n { ... }`

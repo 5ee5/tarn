@@ -1,0 +1,7 @@
+fn main() {
+  let total = 1 +
+}
+
+fn other() -> Int {
+  return 2 *
+}

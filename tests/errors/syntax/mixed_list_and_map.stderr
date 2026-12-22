@@ -1,0 +1,6 @@
+error: a literal is either a list or a map, not both
+ --> tests/errors/syntax/mixed_list_and_map.tarn:2:20
+  |
+2 |   let m = ["a": 1, 2]
+  |                    ^ this element does not match the others
+help: a map entry is `key: value`; a list element is a single value

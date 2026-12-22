@@ -1,0 +1,48 @@
+// leading comment
+use   a.b
+use c.{X,y,   Z}
+
+
+pub   struct  Point[T]{ pub x:T,var y : T }   // trailing on struct
+enum E{A,B(Int,name:Str)
+  // own line in enum
+  C}
+let   limit=10
+let other : Float = 1.5e3
+
+fn  f[T , U](a:T,b : fn(T)->U ?, c:(Int,Str), d: (fn() -> Int)?)->List[Map[Str,T?]]{
+  // first comment
+
+  let x=a+b*c-d/e%f   // trailing comment
+
+
+  let y = not a and b or c == d
+  var z:Int=-x
+  z+=1
+  if x>1{return [] }else if y{ z = 2 }else{ }
+  let v = if a { 1 } else { 2 }
+  let w = match x { 1 => "one", 2|3 => "few"
+    _ => "many" }
+  for i in 0 .. 10 { continue }
+  for (k,v) in m{ break }
+  while let Some(q)=it.next( ){ }
+  xs.map(fn(x)=>x*2).filter(fn(x){ x>1 }).each(fn(x) { out.print("{x}") })
+  let s = "a{ b + 1 }c{f( x ,y )}{ if a {1} else {2} }"
+  let t = (1,"two",3.0)
+  let u = t.0 + pair.1.0
+  let m = ["a":1,"b" : 2]
+  let e = [:]
+  assert x==1 ,"message"
+  let long_call = some_function_name(argument_number_one, argument_number_two, argument_number_three, argument_four)
+  let long_sum = argument_number_one + argument_number_two - argument_number_three * argument_number_four + five
+  let chain = collection.filter(fn(item) => item.is_valid()).map(fn(item) => item.transform()).fold(0, fn(a, b) => a + b)
+  foo(a, // why a
+      b)
+  result?
+  // last comment
+}
+fn Point[T].get(self)->T=>self.x
+fn g()=>1
+
+test "it works"{ assert true }
+// end

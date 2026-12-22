@@ -1,0 +1,20 @@
+error: expected a type, found `int`
+ --> tests/errors/syntax/lower_case_type.tarn:1:11
+  |
+1 | fn add(a: int, b: string) -> bool {
+  |           ^^^ types start with an upper-case letter
+help: did you mean `Int`?
+
+error: expected a type, found `string`
+ --> tests/errors/syntax/lower_case_type.tarn:1:19
+  |
+1 | fn add(a: int, b: string) -> bool {
+  |                   ^^^^^^ types start with an upper-case letter
+help: did you mean `Str`?
+
+error: expected a type, found `bool`
+ --> tests/errors/syntax/lower_case_type.tarn:1:30
+  |
+1 | fn add(a: int, b: string) -> bool {
+  |                              ^^^^ types start with an upper-case letter
+help: did you mean `Bool`?

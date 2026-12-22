@@ -1,0 +1,6 @@
+error: expected `{` after the condition, found `return`
+ --> tests/errors/syntax/missing_block.tarn:2:12
+  |
+2 |   if x < 0 return -1
+  |            ^^^^^^ a block starts with `{`
+help: blocks always need braces, even for one statement

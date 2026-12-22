@@ -1,0 +1,6 @@
+error: this string is never closed
+ --> tests/errors/syntax/unterminated_string.tarn:2:15
+  |
+2 |   w.out.print("hello)
+  |               ^^^^^^^ the closing `"` is missing
+help: strings end on the line they start; use `\n` for a line break

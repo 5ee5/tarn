@@ -1,0 +1,6 @@
+error: function names start with a lower-case letter
+ --> tests/errors/syntax/upper_case_function.tarn:1:4
+  |
+1 | fn Add(a: Int, b: Int) -> Int {
+  |    ^^^ upper-case names are for types
+help: rename it to `add`

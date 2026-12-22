@@ -1,0 +1,10 @@
+error: this `(` is never closed
+ --> tests/errors/syntax/missing_paren.tarn:2:14
+  |
+2 |   w.out.print("total: {total}"
+  |              ^ the matching `)` is missing
+note: a `)` was expected by here
+ --> tests/errors/syntax/missing_paren.tarn:2:31
+  |
+2 |   w.out.print("total: {total}"
+  |                               ^

@@ -1,0 +1,6 @@
+fn main() {
+  let a = 12abc
+  let b = 0x
+  let c = 99999999999999999999
+  let d = 0b102
+}

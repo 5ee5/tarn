@@ -1,0 +1,20 @@
+error: a character literal holds exactly one character
+ --> tests/errors/syntax/char_literals.tarn:2:11
+  |
+2 |   let a = 'ab'
+  |           ^^^^ more than one character
+help: strings use double quotes: "ab"
+
+error: empty character literal
+ --> tests/errors/syntax/char_literals.tarn:3:11
+  |
+3 |   let b = ''
+  |           ^^ there is no character between the quotes
+help: for an empty string write `""`
+
+error: this character literal is never closed
+ --> tests/errors/syntax/char_literals.tarn:4:11
+  |
+4 |   let c = 'x
+  |           ^^ the closing `'` is missing
+help: a character literal looks like `'a'`; strings use double quotes

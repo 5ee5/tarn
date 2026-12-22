@@ -1,0 +1,13 @@
+error: this `{` in a string is never closed
+ --> tests/errors/syntax/unclosed_interpolation.tarn:2:19
+  |
+2 |   let a = "value: {x"
+  |                   ^ starts an interpolated expression
+help: close it with `}`, or write `\{` for a literal brace
+
+error: empty interpolation
+ --> tests/errors/syntax/unclosed_interpolation.tarn:3:19
+  |
+3 |   let b = "empty: {}"
+  |                   ^^ there is no expression between the braces
+help: write `\{\}` for literal braces

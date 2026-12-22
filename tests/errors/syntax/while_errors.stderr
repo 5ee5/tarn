@@ -1,0 +1,13 @@
+error: Tarn has no `loop` keyword
+ --> tests/errors/syntax/while_errors.tarn:5:3
+  |
+5 |   loop {
+  |   ^^^^ an endless loop is `while true`
+help: write `while true { ... }` and leave it with `break` or `return`
+
+error: Tarn has no `do` loops
+ --> tests/errors/syntax/while_errors.tarn:8:3
+  |
+8 |   do {
+  |   ^^ a loop starts with `while` or `for`
+help: to run the body at least once, write `while true { ... }` and `break` at the end

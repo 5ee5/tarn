@@ -1,0 +1,32 @@
+error: this `[` is never closed
+ --> tests/errors/syntax/missing_bracket.tarn:2:12
+  |
+2 |   let xs = [1, 2, 3
+  |            ^ the matching `]` is missing
+note: a `]` was expected by here
+ --> tests/errors/syntax/missing_bracket.tarn:2:20
+  |
+2 |   let xs = [1, 2, 3
+  |                    ^
+
+error: this `[` is never closed
+ --> tests/errors/syntax/missing_bracket.tarn:3:17
+  |
+3 |   let first = xs[0
+  |                 ^ the matching `]` is missing
+note: a `]` was expected by here
+ --> tests/errors/syntax/missing_bracket.tarn:3:19
+  |
+3 |   let first = xs[0
+  |                   ^
+
+error: this `[` is never closed
+ --> tests/errors/syntax/missing_bracket.tarn:4:11
+  |
+4 |   let m = ["a": 1
+  |           ^ the matching `]` is missing
+note: a `]` was expected by here
+ --> tests/errors/syntax/missing_bracket.tarn:5:1
+  |
+5 | }
+  | ^

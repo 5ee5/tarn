@@ -1,0 +1,3 @@
+fn check(a: Bool, b: Bool) -> Bool {
+  a && b || !a
+}

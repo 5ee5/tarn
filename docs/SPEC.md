@@ -117,7 +117,7 @@ constant      = [ "pub" ] "let" LOWER [ ":" type ] "=" expr
 test          = "test" STRING block
 
 type          = base_type { "?" }
-base_type     = named_type | tuple_type | fn_type
+base_type     = named_type | tuple_type | fn_type | "(" type ")"
 named_type    = [ module_path "." ] UPPER [ "[" type { "," type } "]" ]
 tuple_type    = "(" [ type "," type { "," type } [ "," ] ] ")"
 fn_type       = "fn" "(" [ type { "," type } ] ")" [ "->" type ]
@@ -173,6 +173,11 @@ Notes:
 - A function without a body is allowed only inside the standard library, where it declares
   an intrinsic.
 - In `postfix`, `"." INT` is tuple field access (`pair.0`).
+- In `primary`, a `[` on the same line directly after an upper-case name starts type
+  arguments (`Stack[Int].new()`), never an index.
+- Parentheses around a type only group. They are needed for an optional function type:
+  `(fn() -> Int)?` is a function or `None`, while `fn() -> Int?` returns an `Int?`.
+- In a lambda, `->` introduces a return type only when a type follows it.
 - A `{` that follows the expression of an `if`, `while`, `for` or `match` always opens the
   block. Struct values are built with parentheses (7.6), so there is no ambiguity.
 
@@ -900,11 +905,40 @@ tarn lsp                      language server on standard input/output
 ```
 
 Diagnostics go to standard error. `check`, `run` and `build` exit with status 1 if the
-program has errors. The formatter is idempotent: formatting formatted code changes nothing.
+program has errors.
+
+### 15.1 Standard style
+
+`tarn fmt` rewrites a file in the one standard style; there are no options. With `--check`
+it changes nothing, prints the names of the files that are not in standard style and exits
+with status 1 if there are any. `tarn fmt -` formats standard input to standard output. A
+file with syntax errors is reported and left alone.
+
+- Two spaces of indentation, lines up to 100 columns, one statement per line, one blank
+  line between top-level items. Consecutive `use` lines, constants and one-line `=>`
+  functions may stay together.
+- A bracketed list that does not fit is written one element per line with a trailing comma.
+  A chain of operators that does not fit continues on indented lines that start with the
+  operator; if the chain contains `-`, the lines end with the operator instead (1.6). A
+  chain of two or more method calls that does not fit breaks before each `.`.
+- Struct fields, enum variants and match arms go one per line. A block that contains
+  statements is never on one line, with two exceptions: the branches of an `if`/`else`
+  used as a value when each is a single expression (`if a { 1 } else { 2 }`), and blocks
+  inside a string interpolation, which has to stay on its line.
+- Comments stay where they are: before the line they precede, or at the end of the line
+  they follow.
+- The layout depends only on the code and its comments, with two exceptions: blank lines
+  between statements are kept (at most one in a row), and a list or map literal written
+  with a line break after `[` stays one element per line.
+
+Formatting is idempotent: formatting formatted code changes nothing. It never changes the
+meaning of a program: the formatted file has the same syntax tree as the original.
 
 ## 16 Limits
 
 - Source files up to 4 GiB; at most 255 parameters and 255 fields.
+- Expressions, blocks, types and patterns may be nested at most 100 levels deep, counted
+  together. Deeper nesting is a compile error. String interpolations nest at most 16 deep.
 - The native stack is finite; deep recursion ends in the `stack overflow` runtime error.
   The depth at which this happens is not specified and differs between backends.
 - On AetherOS: programs have a fixed heap, at most 16 arguments, and no environment

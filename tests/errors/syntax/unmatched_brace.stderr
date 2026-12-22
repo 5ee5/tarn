@@ -1,0 +1,6 @@
+error: unmatched `}`
+ --> tests/errors/syntax/unmatched_brace.tarn:4:1
+  |
+4 | }
+  | ^ no block is open here
+help: remove it, or check for a missing `{` above

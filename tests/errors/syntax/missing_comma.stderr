@@ -1,0 +1,11 @@
+error: expected `,` or `]`, found a number
+ --> tests/errors/syntax/missing_comma.tarn:2:17
+  |
+2 |   let xs = [1, 2 3]
+  |                 ^ a `,` is missing here
+
+error: expected `,` or `)`, found `b`
+ --> tests/errors/syntax/missing_comma.tarn:3:6
+  |
+3 |   f(a b)
+  |      ^ a `,` is missing here

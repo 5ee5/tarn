@@ -1,0 +1,14 @@
+error: expected a variant name, found `red`
+ --> tests/errors/syntax/enum_errors.tarn:2:3
+  |
+2 |   red
+  |   ^^^ this name starts with a lower-case letter
+note: types and enum variants start with an upper-case letter
+help: rename it to `Red`
+
+error: enum variants cannot have values
+ --> tests/errors/syntax/enum_errors.tarn:3:9
+  |
+3 |   Green = 2
+  |         ^ remove the `= ...`
+help: a variant is a name, with fields if it carries data: `Rgb(Int, Int, Int)`

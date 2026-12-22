@@ -1,0 +1,5 @@
+fn main() {
+  let a = 'ab'
+  let b = ''
+  let c = 'x
+}

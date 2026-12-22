@@ -1,0 +1,5 @@
+error: return types are written with `->`
+ --> tests/errors/syntax/colon_return_type.tarn:1:18
+  |
+1 | fn double(x: Int): Int {
+  |                  ^ replace `:` with `->`

@@ -1,0 +1,4 @@
+fn main(w: World) {
+  w.out.print("hello)
+  w.out.print("world")
+}

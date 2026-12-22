@@ -1,0 +1,6 @@
+error: Tarn has no `++` operator
+ --> tests/errors/syntax/increment.tarn:3:4
+  |
+3 |   i++
+  |    ^^ not an operator
+help: write `x += 1`

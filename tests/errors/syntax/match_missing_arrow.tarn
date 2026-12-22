@@ -1,0 +1,6 @@
+fn name(n: Int) -> Str {
+  match n {
+    1 "one"
+    _ => "many"
+  }
+}

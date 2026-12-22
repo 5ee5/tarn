@@ -1,0 +1,3 @@
+fn first(xs: List<Int>) -> Int {
+  xs[0]
+}

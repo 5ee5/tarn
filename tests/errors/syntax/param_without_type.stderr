@@ -1,0 +1,6 @@
+error: parameter `w` needs a type
+ --> tests/errors/syntax/param_without_type.tarn:1:9
+  |
+1 | fn area(w, h: Float) -> Float {
+  |         ^ no type given
+help: write `w: Type`

@@ -1,0 +1,20 @@
+error: expected a new line, found a number
+ --> tests/errors/syntax/trailing_tokens.tarn:2:13
+  |
+2 |   let a = 1 2
+  |             ^ a statement ends at the end of its line
+help: start a new line here
+
+error: expected a new line, found `g`
+ --> tests/errors/syntax/trailing_tokens.tarn:3:15
+  |
+3 |   let b = f() g()
+  |               ^ a statement ends at the end of its line
+help: start a new line here
+
+error: expected a new line, found `else`
+ --> tests/errors/syntax/trailing_tokens.tarn:4:12
+  |
+4 |   return 1 else
+  |            ^^^^ a statement ends at the end of its line
+help: start a new line here

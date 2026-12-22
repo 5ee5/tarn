@@ -1,0 +1,6 @@
+error: `not` cannot be used here without parentheses
+ --> tests/errors/syntax/not_in_operand.tarn:2:8
+  |
+2 |   a == not b
+  |        ^^^ `not` binds more loosely than this operator
+help: wrap it: `(not x)`

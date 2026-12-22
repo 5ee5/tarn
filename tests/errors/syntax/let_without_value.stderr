@@ -1,0 +1,20 @@
+error: a `let` binding needs a value
+ --> tests/errors/syntax/let_without_value.tarn:2:8
+  |
+2 |   let x
+  |        ^ expected `= value`
+help: Tarn has no uninitialised variables; give a starting value
+
+error: a `var` binding needs a value
+ --> tests/errors/syntax/let_without_value.tarn:3:13
+  |
+3 |   var y: Int
+  |             ^ expected `= value`
+help: Tarn has no uninitialised variables; give a starting value
+
+error: Tarn has no `mut`
+ --> tests/errors/syntax/let_without_value.tarn:4:7
+  |
+4 |   let mut z = 3
+  |       ^^^ a binding that changes is declared with `var`
+help: write `var name = value`

@@ -1,0 +1,11 @@
+fn main() {
+  while (true) {
+    break
+  }
+  loop {
+    break
+  }
+  do {
+    break
+  } while true
+}

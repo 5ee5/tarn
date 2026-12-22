@@ -140,7 +140,15 @@ fn calculate(text: Str) -> Result[Float, Str] {
 }
 
 fn main(w: World) {
-  var inputs = ["1 + 2 * 3", "(1 + 2) * 3", "-(4 - 6) / 0.5", "2 * (3 + ", "7 / (2 - 2)", "3 $ 4", "1 2"]
+  var inputs = [
+    "1 + 2 * 3",
+    "(1 + 2) * 3",
+    "-(4 - 6) / 0.5",
+    "2 * (3 + ",
+    "7 / (2 - 2)",
+    "3 $ 4",
+    "1 2",
+  ]
   if not w.args.is_empty() {
     inputs = w.args
   }

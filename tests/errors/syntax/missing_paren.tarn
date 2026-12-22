@@ -1,0 +1,5 @@
+fn main(w: World) {
+  w.out.print("total: {total}"
+  let x = 1
+  w.out.print("done")
+}

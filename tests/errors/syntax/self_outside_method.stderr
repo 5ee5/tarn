@@ -1,0 +1,12 @@
+error: `self` is only available in methods
+ --> tests/errors/syntax/self_outside_method.tarn:1:11
+  |
+1 | fn length(self) -> Int {
+  |           ^^^^ this function belongs to no type
+help: declare a method as `fn Type.name(self)`
+
+error: `self` must be the first parameter
+ --> tests/errors/syntax/self_outside_method.tarn:5:25
+  |
+5 | fn Point.scale(by: Int, self) {}
+  |                         ^^^^ move it to the front

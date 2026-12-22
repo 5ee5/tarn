@@ -1,0 +1,6 @@
+error: `()` is not a pattern
+ --> tests/errors/syntax/empty_tuple_pattern.tarn:2:7
+  |
+2 |   let () = f()
+  |       ^^ there is nothing to match in a unit value
+help: use `_` instead

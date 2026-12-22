@@ -1,0 +1,6 @@
+error: `=` assigns; it does not compare
+ --> tests/errors/syntax/assign_in_condition.tarn:3:8
+  |
+3 |   if x = 2 {
+  |        ^ use `==` to compare
+help: replace `=` with `==`

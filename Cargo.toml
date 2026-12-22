@@ -1,0 +1,17 @@
+[package]
+name = "tarn"
+version = "0.1.0"
+edition = "2024"
+description = "The Tarn programming language: compiler, interpreter and tools"
+
+[lib]
+name = "tarn"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tarn"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+debug = false

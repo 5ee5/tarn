@@ -1,0 +1,18 @@
+error: expected a function name, found `(`
+ --> tests/errors/syntax/missing_fn_name.tarn:1:4
+  |
+1 | fn (a: Int) -> Int {
+  |    ^ expected a function name
+
+error: invalid number
+ --> tests/errors/syntax/missing_fn_name.tarn:5:4
+  |
+5 | fn 2fast() {}
+  |    ^^^^^ a number cannot be followed directly by letters
+help: put a space or an operator between the number and the name
+
+error: expected a struct name, found `{`
+ --> tests/errors/syntax/missing_fn_name.tarn:7:8
+  |
+7 | struct {
+  |        ^ expected a struct name

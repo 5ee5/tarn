@@ -1,0 +1,6 @@
+test {
+  assert true
+}
+
+test "has {interpolation}" {
+}

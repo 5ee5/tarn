@@ -1,0 +1,6 @@
+error: comparisons cannot be chained
+ --> tests/errors/syntax/chained_comparison.tarn:2:9
+  |
+2 |   a < b < c
+  |         ^ a second comparison
+help: join two comparisons with `and`, for example `a < b and b < c`

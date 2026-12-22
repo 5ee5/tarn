@@ -1,0 +1,4 @@
+fn sign(x: Int) -> Int {
+  let s = x > 0 ? 1 : -1
+  s
+}

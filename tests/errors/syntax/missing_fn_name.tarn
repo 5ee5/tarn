@@ -1,0 +1,9 @@
+fn (a: Int) -> Int {
+  a
+}
+
+fn 2fast() {}
+
+struct {
+  x: Int
+}

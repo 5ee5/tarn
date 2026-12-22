@@ -1,0 +1,48 @@
+// file header
+
+// second paragraph of the header
+use a // why a
+
+struct S { // after the brace
+  // before x
+  x: Int // after x
+
+  // before y, after a blank line
+  y: Int
+  // at the end of the struct
+}
+
+fn f(
+  a: Int, // the first
+  // before b
+  b: Int
+) {
+  // only a comment in this function
+}
+
+fn g() {
+  let x = 1 // one
+  // between
+
+  // after a blank
+  let y = [
+    1, // first
+    // own line in the list
+    2
+    // at the end of the list
+  ]
+  match x { // on the match line
+    // before the arm
+    1 => 2 // after the arm
+    // before the last arm
+    _ => 3
+    // after the last arm
+  }
+  if x == 1 { // on the if line
+    y
+  } // after the if
+  let z = a + // inside an expression
+    b
+  call(a)
+}
+// trailing file comment

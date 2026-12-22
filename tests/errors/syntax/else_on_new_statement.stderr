@@ -1,0 +1,12 @@
+error: `else` without an `if`
+ --> tests/errors/syntax/else_on_new_statement.tarn:2:3
+  |
+2 |   else {
+  |   ^^^^ no `if` block ends just before this
+help: `else` follows the `}` of an `if`: `if cond { ... } else { ... }`
+
+error: this `if` has no condition
+ --> tests/errors/syntax/else_on_new_statement.tarn:6:11
+  |
+6 |   else if { 2 }
+  |           ^ expected a condition before `{`

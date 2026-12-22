@@ -1,0 +1,4 @@
+fn main() {
+  let π = 3
+  let s = "π is fine here"
+}

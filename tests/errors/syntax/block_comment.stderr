@@ -1,0 +1,13 @@
+error: Tarn has no block comments
+ --> tests/errors/syntax/block_comment.tarn:1:1
+  |
+1 | /* a block comment */
+  | ^^ `/*` does not start a comment
+help: start each comment line with `//`
+
+error: Tarn has no block comments
+ --> tests/errors/syntax/block_comment.tarn:3:13
+  |
+3 |   let x = 1 /* inline */ + 2
+  |             ^^ `/*` does not start a comment
+help: start each comment line with `//`

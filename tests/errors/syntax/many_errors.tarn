@@ -1,0 +1,22 @@
+struct Point {
+  x: int
+  y: Int
+}
+
+enum Shape {
+  circle(Float)
+  Square(Float)
+}
+
+fn area(s: Shape): Float {
+  match s {
+    Circle(r) -> 3.14 * r * r
+    Square(side) => side * side
+  }
+}
+
+fn main(w: World) {
+  let total = area(Circle(1.0)
+  let ok = total > 1.0 && total < 4.0
+  w.out.print("area {total}")
+}

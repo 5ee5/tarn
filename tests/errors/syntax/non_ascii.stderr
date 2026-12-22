@@ -1,0 +1,5 @@
+error: unexpected character `π`
+ --> tests/errors/syntax/non_ascii.tarn:2:7
+  |
+2 |   let π = 3
+  |       ^ only ASCII is allowed outside strings and comments

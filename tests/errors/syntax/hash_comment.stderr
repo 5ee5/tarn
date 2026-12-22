@@ -1,0 +1,6 @@
+error: unexpected character `#`
+ --> tests/errors/syntax/hash_comment.tarn:1:1
+  |
+1 | # a comment in the wrong style
+  | ^ not part of any token
+help: comments start with `//`

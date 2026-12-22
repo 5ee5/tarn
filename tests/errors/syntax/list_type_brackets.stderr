@@ -1,0 +1,6 @@
+error: expected a type, found `[`
+ --> tests/errors/syntax/list_type_brackets.tarn:1:12
+  |
+1 | fn sum(xs: [Int]) -> Int {
+  |            ^ list types are written `List[T]`
+help: for example `List[Int]` or `Map[Str, Int]`

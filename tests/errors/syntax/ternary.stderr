@@ -1,0 +1,6 @@
+error: Tarn has no `? :` operator
+ --> tests/errors/syntax/ternary.tarn:2:17
+  |
+2 |   let s = x > 0 ? 1 : -1
+  |                 ^ `?` passes an error up to the caller; it does not choose
+help: write `if cond { a } else { b }`

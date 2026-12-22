@@ -1,0 +1,43 @@
+fn short(a: Int) -> Int => a
+
+fn long_signature(first_parameter: List[Map[Str, Int]], second_parameter: fn(Int, Int) -> Result[Str, Str], third: Int) -> Int {
+  0
+}
+
+fn body_too_long(value: Int) -> Int => value * 1000000 + value * 2000000 + value * 3000000 + value * 4000000 + 5
+
+fn hugging() {
+  let grid = parse([
+    "ab",
+    "cd",
+  ])
+  let lines = stock.items().map(fn(item) {
+    item.name
+  })
+  let nested = outer(inner(fn(x) {
+    x
+  }))
+  run(first, second, fn(x) {
+    x
+  })
+  let total = base + items.fold(0, fn(sum, item) {
+    sum + item
+  })
+  let value = wrap(match kind {
+    A => 1
+    B => 2
+  })
+  let v = if condition_number_one_is_quite_long and condition_number_two_is_also_long { first_long_branch_value } else { second_long_branch_value }
+  let table = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9]
+  let p = Point(x: compute_the_x_coordinate(origin, offset), y: compute_the_y_coordinate(origin, offset), label: "p")
+  let condition = first_condition_holds(argument) and second_condition_holds(argument) or third_condition_holds(argument)
+  let neg = -(-x) + ~y - (not z)
+  let t = ((1)).0
+  let chained = a.b.c.d(1).e
+  let deep = f(g(h(i(j(k(1, 2, 3), 4), 5), 6), 7), 8)
+  let Some(x) = find(1) else { return }
+  let Some(y) = find(2) else {
+    return
+  }
+  return
+}

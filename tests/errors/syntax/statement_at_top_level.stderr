@@ -1,0 +1,6 @@
+error: expected an item, found `limit`
+ --> tests/errors/syntax/statement_at_top_level.tarn:3:1
+  |
+3 | limit + 1
+  | ^^^^^ statements must be inside a function
+help: items start with `fn`, `struct`, `enum`, `use`, `let` or `test`

@@ -1,0 +1,3 @@
+fn Stack<T>.push(self, item: T) {}
+
+fn swap[t](a: t) -> t => a

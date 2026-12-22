@@ -1,0 +1,4 @@
+fn main() {
+  let match = 1
+  var test = 2
+}

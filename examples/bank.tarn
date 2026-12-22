@@ -54,7 +54,12 @@ fn main(w: World) {
   let alice = bank.open("alice", 100)
   let bob = bank.open("bob", 20)
 
-  let attempts = [("alice", "bob", 30), ("bob", "alice", 500), ("bob", "carol", 1), ("alice", "bob", 0)]
+  let attempts = [
+    ("alice", "bob", 30),
+    ("bob", "alice", 500),
+    ("bob", "carol", 1),
+    ("alice", "bob", 0),
+  ]
   for (from, to, amount) in attempts {
     match bank.transfer(from, to, amount) {
       Ok(_) => w.out.print("moved {amount} from {from} to {to}")

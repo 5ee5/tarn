@@ -1,0 +1,20 @@
+error: lambdas are written with `fn`
+ --> tests/errors/syntax/lambda_errors.tarn:2:16
+  |
+2 |   let double = |x| x * 2
+  |                ^ `|` does not start a lambda
+help: write `fn(x) => x * 2`
+
+error: a lambda starts with `fn`
+ --> tests/errors/syntax/lambda_errors.tarn:3:20
+  |
+3 |   let triple = (x) => x * 3
+  |                    ^^ `=>` cannot follow an expression
+help: write `fn(x) => ...`
+
+error: a lambda body starts with `=>`
+ --> tests/errors/syntax/lambda_errors.tarn:4:22
+  |
+4 |   let add = fn(a, b) -> a + b
+  |                      ^^ replace `->` with `=>`
+help: `->` gives the return type: `fn(x) -> Int => x + 1`

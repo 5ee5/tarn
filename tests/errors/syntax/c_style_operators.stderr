@@ -1,0 +1,20 @@
+error: `&&` is not an operator in Tarn
+ --> tests/errors/syntax/c_style_operators.tarn:2:5
+  |
+2 |   a && b || !a
+  |     ^^ use `and`
+help: write `a and b`
+
+error: `||` is not an operator in Tarn
+ --> tests/errors/syntax/c_style_operators.tarn:2:10
+  |
+2 |   a && b || !a
+  |          ^^ use `or`
+help: write `a or b`
+
+error: `!` is not an operator in Tarn
+ --> tests/errors/syntax/c_style_operators.tarn:2:13
+  |
+2 |   a && b || !a
+  |             ^ use `not`
+help: write `not x` instead of `!x`

@@ -1,0 +1,18 @@
+error: match arms use `=>`
+ --> tests/errors/syntax/match_arrow.tarn:3:7
+  |
+3 |     1 -> "one"
+  |       ^^ replace `->` with `=>`
+
+error: match arms use `=>`
+ --> tests/errors/syntax/match_arrow.tarn:4:6
+  |
+4 |     2: "two"
+  |      ^ replace `:` with `=>`
+
+error: the catch-all pattern is `_`
+ --> tests/errors/syntax/match_arrow.tarn:5:5
+  |
+5 |     else => "many"
+  |     ^^^^ write `_` here
+help: for example `_ => value`

@@ -1,0 +1,13 @@
+error: the return type is missing
+ --> tests/errors/syntax/return_type_missing.tarn:1:19
+  |
+1 | fn double(x: Int) -> {
+  |                   ^^ expected a type after `->`
+help: remove the `->` if the function returns nothing
+
+error: `=>` is followed by one expression, not a block
+ --> tests/errors/syntax/return_type_missing.tarn:5:19
+  |
+5 | fn triple(x: Int) => {
+  |                   ^^ remove this `=>`
+help: a body is either `=> expression` or `{ statements }`

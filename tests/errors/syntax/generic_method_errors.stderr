@@ -1,0 +1,28 @@
+error: type parameters are written in square brackets
+ --> tests/errors/syntax/generic_method_errors.tarn:1:9
+  |
+1 | fn Stack<T>.push(self, item: T) {}
+  |         ^ use `[` and `]`
+help: for example `fn Stack[T].name(self)`
+
+error: expected a type parameter name, found `t`
+ --> tests/errors/syntax/generic_method_errors.tarn:3:9
+  |
+3 | fn swap[t](a: t) -> t => a
+  |         ^ this name starts with a lower-case letter
+note: types and enum variants start with an upper-case letter
+help: rename it to `T`
+
+error: expected a type, found `t`
+ --> tests/errors/syntax/generic_method_errors.tarn:3:15
+  |
+3 | fn swap[t](a: t) -> t => a
+  |               ^ types start with an upper-case letter
+help: did you mean `T`?
+
+error: expected a type, found `t`
+ --> tests/errors/syntax/generic_method_errors.tarn:3:21
+  |
+3 | fn swap[t](a: t) -> t => a
+  |                     ^ types start with an upper-case letter
+help: did you mean `T`?

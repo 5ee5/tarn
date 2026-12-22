@@ -1,0 +1,9 @@
+import os
+
+class Point {}
+
+def helper() {}
+
+impl Point {}
+
+const limit = 10
