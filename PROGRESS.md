@@ -8,8 +8,8 @@
 | 4 | Interpreter, `run`, `repl`, `test` | done (e402554, 695e2d0) |
 | 5 | Native backend (Cranelift) and runtime | done (75094c2) |
 | 6 | Standard library | done (088ca56) |
-| 7 | grep, JSON formatter, Lox interpreter in Tarn | done |
-| 8 | Language server, tree-sitter grammar | not started |
+| 7 | grep, JSON formatter, Lox interpreter in Tarn | done (66b59c2) |
+| 8 | Language server, tree-sitter grammar | done |
 | 9 | AetherOS target, boot in QEMU | not started |
 | – | Fuzzing, leak checks, benchmarks | fuzzing of parser, formatter, type checker and session done; backends compared on generated programs; leak and double-free checks in the test suite; benchmarks not started |
 
@@ -322,4 +322,37 @@ What turned out awkward, and what was done:
 Not done: profiling with a sampling profiler. `perf` is not installed and gdb may not
 attach to a process here; three attempts to sample through gdb's Python gave nothing, so
 the numbers above come from timing small programs.
+
+**Phase 8 (2026-12-23).** Editor support.
+
+- `tarn lsp` (`src/lsp/`, 1,350 lines with its JSON and unit tests): diagnostics as the text changes,
+  hover, go to definition, formatting and document symbols. The checker now records a
+  reference for every name (types in annotations, module names and qualified names were
+  missing) and a description of every declaration. Programs are found as SPEC 15.4 says:
+  a module is checked as part of the open program that imports it, with the editor's
+  unsaved text, or of a program found on disk above it.
+- `editors/tree-sitter-tarn/`: a tree-sitter grammar with a 100-line scanner for
+  significant newlines, queries for highlighting, scopes and indentation, and 21 corpus
+  cases.
+- `editors/nvim/tarn.lua`: the Neovim setup, and `editors/README.md`.
+
+Tests: `tests/lsp.rs` (13 tests: every kind of name hovered and looked up, modules open
+and on disk, UTF-16 positions, malformed requests, and one session with the real binary
+over pipes), a fuzz test that drives the server with edited programs and asks about
+every line, and `tests/editors.rs`, which runs Neovim without a screen: once to parse
+all 123 Tarn files of the repository with the grammar and compare 26 counts per file
+with the compiler's syntax tree (4,296 statements, no difference), once to open a file
+with the shipped setup and check colours, diagnostics, hover, definition and formatting.
+
+What went wrong on the way: nothing in the server or grammar that the tests found after
+the first run; six expectations in my new tests were wrong (miscounted columns and
+lines, and a message I had guessed instead of read) and were corrected to what the
+program rightly does. One real defect was found by the Neovim test: the braces of a
+string interpolation were coloured as ordinary brackets, because a later, more general
+pattern won.
+
+Limits: only Neovim was tried. The tree-sitter CLI is not installed here; it was run
+from a temporary npm install to generate the parser and run the corpus, so `cargo test`
+does not run the corpus cases, only the comparison with the compiler. `tests/editors.rs`
+passes without doing anything on a machine without `nvim` and `cc` (it says so).
 

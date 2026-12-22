@@ -1108,6 +1108,37 @@ the same exit status, the same runtime errors with the same messages and positio
 can go before `stack overflow`, and what happens when memory runs out (`runtime error:
 out of memory`, without a position, in a native program).
 
+### 15.4 The language server
+
+`tarn lsp` serves an editor over standard input and output with the Language Server
+Protocol. It keeps the text of the open documents, as the editor has them, and checks
+them again after every change with the checker of `tarn check`.
+
+| Request | Answer |
+|---|---|
+| a document is opened, changed, saved or closed | the diagnostics of every file of the programs concerned, as far as they changed. A diagnostic carries the message, the label and the help of the error as `tarn check` prints them; notes that point at another place are related information |
+| hover | what the name under the cursor is: a local with its type, a function with its signature, a field, a type with its fields or variants, a variant, a constant with its value, a module. The comment lines directly above a declaration are shown as its documentation |
+| go to definition | where the name under the cursor is declared: the name in the declaration, or the start of the file for a module. For a name of the standard library, a copy of the library's source |
+| formatting | the document as `tarn fmt` would write it; nothing for a document with syntax errors |
+| document symbols | the functions, methods, types with their fields and variants, constants and tests of the document |
+
+Which program a document belongs to:
+
+1. If another open document imports it, directly or not, it is a module of that
+   document's program.
+2. Otherwise it is checked as the main file of a program of its own (3.1).
+3. If that fails because one of its own imports cannot be found, the `.tarn` files in
+   the up to four directories above it, within the editor's workspace, are tried as main
+   files; the first whose program contains the document is used. This is what makes a
+   module in a subdirectory work, whose imports are named from the main file's directory.
+
+Positions are exchanged in UTF-16 code units, the protocol's default, and documents as
+whole texts. The server never fails on a request: a request it cannot answer gets `null`,
+one it does not know an error response. It exits with status 0 after `shutdown` and
+`exit`, and with status 1 if the input ends without them.
+
+Editor setups and a tree-sitter grammar for highlighting are in `editors/`.
+
 ## 16 Limits
 
 - Source files up to 4 GiB. A function has at most 255 parameters, a struct or a variant

@@ -1,0 +1,301 @@
+================================================================================
+Precedence
+================================================================================
+
+let a = 1 + 2 * 3 == 7 and not false or -x < ~y | 1 << 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (binary_expression
+            (integer)
+            (binary_expression
+              (integer)
+              (integer)))
+          (integer))
+        (unary_expression
+          (boolean)))
+      (binary_expression
+        (unary_expression
+          (identifier))
+        (binary_expression
+          (unary_expression
+            (identifier))
+          (binary_expression
+            (integer)
+            (integer)))))))
+
+================================================================================
+Postfix chains
+================================================================================
+
+let a = xs[0].name?.len() + pair.0.1 + Stack[Int].new().size
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (call_expression
+          (field_expression
+            (try_expression
+              (field_expression
+                (index_expression
+                  (identifier)
+                  (integer))
+                (identifier)))
+            (identifier))
+          (arguments))
+        (field_expression
+          (field_expression
+            (identifier)
+            (integer))
+          (integer)))
+      (field_expression
+        (call_expression
+          (field_expression
+            (generic_type
+              (type_identifier)
+              (type_arguments
+                (named_type
+                  (type_identifier))))
+            (identifier))
+          (arguments))
+        (identifier)))))
+
+================================================================================
+Calls with named arguments, lists, maps and tuples
+================================================================================
+
+let a = Point(x: 1, y: 2.5e3)
+let b = [1, 0xff, 0b1_0]
+let c = ["k": 1, "j": 2]
+let d: Map[Str, Int] = [:]
+let e = ((), (a), (a, b))
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (call_expression
+      (type_identifier)
+      (arguments
+        (named_argument
+          (identifier)
+          (integer))
+        (named_argument
+          (identifier)
+          (float)))))
+  (constant_declaration
+    (identifier)
+    (list
+      (integer)
+      (integer)
+      (integer)))
+  (constant_declaration
+    (identifier)
+    (map
+      (map_entry
+        (string
+          (string_content))
+        (integer))
+      (map_entry
+        (string
+          (string_content))
+        (integer))))
+  (constant_declaration
+    (identifier)
+    (named_type
+      (type_identifier)
+      (type_arguments
+        (named_type
+          (type_identifier))
+        (named_type
+          (type_identifier))))
+    (map))
+  (constant_declaration
+    (identifier)
+    (tuple
+      (unit)
+      (parenthesized_expression
+        (identifier))
+      (tuple
+        (identifier)
+        (identifier)))))
+
+================================================================================
+If, match and lambdas
+================================================================================
+
+fn f(o: Int?) -> Int {
+  let n = if let Some(v) = o { v } else { 0 }
+  let g = fn(a: Int, b) -> Int { a + b }
+  match n {
+    0 | 1 => g(n, 1)
+    -1 => 0, x if x > 9 => {
+      x
+    }
+    _ => n
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (optional_type
+          (named_type
+            (type_identifier)))))
+    (named_type
+      (type_identifier))
+    (block
+      (let_statement
+        (identifier)
+        (if_expression
+          (let_condition
+            (constructor_pattern
+              (type_identifier)
+              (identifier))
+            (identifier))
+          (block
+            (identifier))
+          (block
+            (integer))))
+      (let_statement
+        (identifier)
+        (lambda
+          (parameters
+            (parameter
+              (identifier)
+              (named_type
+                (type_identifier)))
+            (parameter
+              (identifier)))
+          (named_type
+            (type_identifier))
+          (block
+            (binary_expression
+              (identifier)
+              (identifier)))))
+      (match_expression
+        (identifier)
+        (match_arm
+          (or_pattern
+            (integer)
+            (integer))
+          (call_expression
+            (identifier)
+            (arguments
+              (identifier)
+              (integer))))
+        (match_arm
+          (negative_pattern
+            (integer))
+          (integer))
+        (match_arm
+          (identifier)
+          (binary_expression
+            (identifier)
+            (integer))
+          (block
+            (identifier)))
+        (match_arm
+          (wildcard)
+          (identifier))))))
+
+================================================================================
+Loops and other statements
+================================================================================
+
+fn f(xs: List[Int]) {
+  for i in 0..xs.len() {
+    continue
+  }
+  for (k, _) in pairs {
+    break
+  }
+  for i in 1..=3 {}
+  while let Some(x) = xs.pop() {
+    total += x
+  }
+  let Some(first) = xs.first() else {
+    return
+  }
+  return first
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (named_type
+          (type_identifier)
+          (type_arguments
+            (named_type
+              (type_identifier))))))
+    (block
+      (for_statement
+        (identifier)
+        (integer)
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (arguments))
+        (block
+          (continue_statement)))
+      (for_statement
+        (tuple_pattern
+          (identifier)
+          (wildcard))
+        (identifier)
+        (block
+          (break_statement)))
+      (for_statement
+        (identifier)
+        (integer)
+        (integer)
+        (block))
+      (while_statement
+        (let_condition
+          (constructor_pattern
+            (type_identifier)
+            (identifier))
+          (call_expression
+            (field_expression
+              (identifier)
+              (identifier))
+            (arguments)))
+        (block
+          (assignment
+            (identifier)
+            (identifier))))
+      (let_statement
+        (constructor_pattern
+          (type_identifier)
+          (identifier))
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (arguments))
+        (block
+          (return_statement)))
+      (return_statement
+        (identifier)))))

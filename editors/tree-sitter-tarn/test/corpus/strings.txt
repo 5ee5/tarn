@@ -1,0 +1,115 @@
+================================================================================
+Escapes and interpolation
+================================================================================
+
+let a = "tab\t quote\" brace\{ } {name} and {items[0].len() + 1}"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (string
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (interpolation
+        (identifier))
+      (string_content)
+      (interpolation
+        (binary_expression
+          (call_expression
+            (field_expression
+              (index_expression
+                (identifier)
+                (integer))
+              (identifier))
+            (arguments))
+          (integer))))))
+
+================================================================================
+A comment sign inside a string is text
+================================================================================
+
+let a = "http://x {b}//y" // a real comment
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (string
+      (string_content)
+      (interpolation
+        (identifier))
+      (string_content)))
+  (comment))
+
+================================================================================
+Nested strings in an interpolation
+================================================================================
+
+let a = "{m["key"]} {if ok { "y" } else { "n" }}"
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (string
+      (interpolation
+        (index_expression
+          (identifier)
+          (string
+            (string_content))))
+      (string_content)
+      (interpolation
+        (if_expression
+          (identifier)
+          (block
+            (string
+              (string_content)))
+          (block
+            (string
+              (string_content))))))))
+
+================================================================================
+Characters
+================================================================================
+
+let a = ['a', '\n', '\'', '\u{1F600}', '\\', '"']
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (list
+      (char)
+      (char)
+      (char)
+      (char)
+      (char)
+      (char))))
+
+================================================================================
+Raw strings
+================================================================================
+
+let a = `\d+ {x} "q" // no comment
+second line`
+let b = ``
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (raw_string))
+  (constant_declaration
+    (identifier)
+    (raw_string)))

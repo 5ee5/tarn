@@ -132,10 +132,12 @@ impl Checker<'_> {
                 let Some(&target) = self.modules[m].use_modules.get(module) else {
                     return not_const(self, "this expression");
                 };
+                self.refer_to_module(base.span, target);
                 match self.modules[target].values.get(&name.name).copied() {
                     Some(ValueDef::Const(c)) => {
                         let (public, span) =
                             (self.consts[c as usize].public, self.consts[c as usize].span);
+                        self.info.refs.push((name.span, span));
                         if !self.visible(m, target, public) {
                             self.private(name.span, &name.name, target, span);
                             return None;

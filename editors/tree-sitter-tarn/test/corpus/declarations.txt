@@ -1,0 +1,173 @@
+================================================================================
+Imports
+================================================================================
+
+use std.json
+use util.text.{trim, Words}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (use_declaration
+    (identifier)
+    (identifier))
+  (use_declaration
+    (identifier)
+    (identifier)
+    (identifier)
+    (type_identifier)))
+
+================================================================================
+Structs and enums
+================================================================================
+
+pub struct Point[T] {
+  pub x: T
+  var y: T, z: Int?
+}
+
+enum Shape {
+  Circle(Float)
+  Rect(w: Float, h: Float), Dot
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (field_declaration
+      (identifier)
+      (named_type
+        (type_identifier)))
+    (field_declaration
+      (identifier)
+      (named_type
+        (type_identifier)))
+    (field_declaration
+      (identifier)
+      (optional_type
+        (named_type
+          (type_identifier)))))
+  (enum_declaration
+    (type_identifier)
+    (variant
+      (type_identifier)
+      (variant_field
+        (named_type
+          (type_identifier))))
+    (variant
+      (type_identifier)
+      (variant_field
+        (identifier)
+        (named_type
+          (type_identifier)))
+      (variant_field
+        (identifier)
+        (named_type
+          (type_identifier))))
+    (variant
+      (type_identifier))))
+
+================================================================================
+Functions, methods and constants
+================================================================================
+
+pub let limit: Int = 10
+
+fn Stack[T].push(self, item: T) {
+  self.items.push(item)
+}
+
+pub fn twice[T](f: fn(T) -> T, x: T) -> T => f(f(x))
+
+fn Str.len(self) -> Int
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (constant_declaration
+    (identifier)
+    (named_type
+      (type_identifier))
+    (integer))
+  (function_declaration
+    (type_identifier)
+    (type_parameters
+      (type_identifier))
+    (identifier)
+    (parameters
+      (parameter
+        (identifier))
+      (parameter
+        (identifier)
+        (named_type
+          (type_identifier))))
+    (block
+      (call_expression
+        (field_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (identifier))
+        (arguments
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_identifier))
+    (parameters
+      (parameter
+        (identifier)
+        (function_type
+          (named_type
+            (type_identifier))
+          (named_type
+            (type_identifier))))
+      (parameter
+        (identifier)
+        (named_type
+          (type_identifier))))
+    (named_type
+      (type_identifier))
+    (call_expression
+      (identifier)
+      (arguments
+        (call_expression
+          (identifier)
+          (arguments
+            (identifier))))))
+  (function_declaration
+    (type_identifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)))
+    (named_type
+      (type_identifier))))
+
+================================================================================
+Tests
+================================================================================
+
+test "numbers add up" {
+  assert 1 + 1 == 2, "arithmetic"
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (test_declaration
+    (string
+      (string_content))
+    (block
+      (assert_statement
+        (binary_expression
+          (binary_expression
+            (integer)
+            (integer))
+          (integer))
+        (string
+          (string_content))))))

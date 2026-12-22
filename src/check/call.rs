@@ -304,14 +304,21 @@ impl Body<'_, '_> {
                     return None;
                 }
                 match self.value_def(n) {
-                    Err(target) => Some(Ns::Module(target)),
+                    Err(target) => {
+                        self.cx.refer_to_module(e.span, target);
+                        Some(Ns::Module(target))
+                    }
                     Ok(_) => None,
                 }
             }
-            ExprKind::TypeName { name, args } => self
-                .cx
-                .lookup_type(self.m, name)
-                .map(|def| Ns::Type(def, &args[..], e.span)),
+            ExprKind::TypeName { name, args } => {
+                let def = self.cx.lookup_type(self.m, name)?;
+                // The name, without the type arguments that may follow it.
+                let lo = e.span.lo as usize;
+                self.cx
+                    .refer_to_type(Span::new(e.span.file, lo, lo + name.len()), def);
+                Some(Ns::Type(def, &args[..], e.span))
+            }
             ExprKind::Field { base, name } if name.is_upper() => match self.namespace(base) {
                 Some(Ns::Module(target)) => {
                     let def = self.cx.modules[target].types.get(&name.name).copied()?;

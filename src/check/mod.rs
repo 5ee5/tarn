@@ -135,6 +135,10 @@ pub struct Info {
     pub refs: Vec<(Span, Span)>,
     /// A piece of source and a description of it.
     pub hovers: Vec<(Span, String)>,
+    /// The place where something is declared and a description of it:
+    /// what to show for a use (see `refs`) that has no description of its
+    /// own, and for the declaration itself.
+    pub decls: Vec<(Span, String)>,
 }
 
 /// The limits of SPEC 16. The backends rely on the second: a variant
@@ -264,6 +268,7 @@ impl<'a> Checker<'a> {
             self.check_bodies(m);
         }
         let has_main = self.modules[ROOT].values.contains_key("main");
+        self.describe_declarations();
         self.make_entry();
 
         let mut diags = self.diags;
@@ -279,6 +284,98 @@ impl<'a> Checker<'a> {
 
     pub fn err(&mut self, d: Diagnostic) {
         self.diags.push(d);
+    }
+
+    /// Fills `info.decls`: one line or a few about every declaration.
+    fn describe_declarations(&mut self) {
+        let mut decls = Vec::new();
+        for module in &self.modules {
+            decls.push((
+                Span::new(module.file, 0, 0),
+                format!("module {}", module.name),
+            ));
+        }
+        for (i, sig) in self.sigs.iter().enumerate() {
+            // Tests and lambdas have no name to point at.
+            if sig.name.starts_with("test \"") || sig.name.starts_with('<') {
+                continue;
+            }
+            decls.push((sig.span, self.sig_text(FnId(i as u32))));
+        }
+        for adt in &self.program.adts {
+            let params = if adt.type_params.is_empty() {
+                String::new()
+            } else {
+                format!("[{}]", adt.type_params.join(", "))
+            };
+            let head = format!("{}{params}", adt.name);
+            match &adt.kind {
+                hir::AdtKind::Struct(fields) => {
+                    let mut text = format!("struct {head} {{\n");
+                    for f in fields {
+                        let line = format!(
+                            "{}{}{}: {}",
+                            if f.public { "pub " } else { "" },
+                            if f.mutable { "var " } else { "" },
+                            f.name,
+                            f.ty
+                        );
+                        text.push_str(&format!("  {line}\n"));
+                        decls.push((f.span, format!("{line}\n\na field of `{head}`")));
+                    }
+                    text.push('}');
+                    decls.push((adt.span, text));
+                }
+                hir::AdtKind::Enum(variants) => {
+                    let mut text = format!("enum {head} {{\n");
+                    for v in variants {
+                        let line = if v.fields.is_empty() {
+                            v.name.clone()
+                        } else {
+                            let fields: Vec<String> =
+                                v.fields.iter().map(|t| t.to_string()).collect();
+                            format!("{}({})", v.name, fields.join(", "))
+                        };
+                        text.push_str(&format!("  {line}\n"));
+                        decls.push((v.span, format!("{line}\n\na variant of `{head}`")));
+                    }
+                    text.push('}');
+                    decls.push((adt.span, text));
+                }
+            }
+        }
+        for c in &self.consts {
+            let value = match &c.value {
+                Some(ConstVal::Int(v)) => format!(": Int = {v}"),
+                Some(ConstVal::Float(v)) => format!(": Float = {v:?}"),
+                Some(ConstVal::Bool(v)) => format!(": Bool = {v}"),
+                Some(ConstVal::Str(v)) => {
+                    let text = String::from_utf8_lossy(v);
+                    let mut shown: String = text.chars().take(60).collect();
+                    if shown.len() < text.len() {
+                        shown.push_str("...");
+                    }
+                    format!(": Str = {shown:?}")
+                }
+                None => String::new(),
+            };
+            decls.push((c.span, format!("let {}{value}", c.name)));
+        }
+        self.info.decls = decls;
+    }
+
+    /// Notes that the name at `span` stands for a type.
+    pub fn refer_to_type(&mut self, span: Span, def: TypeDef) {
+        if let TypeDef::Adt(id) = def {
+            let decl = self.adt(id).span;
+            self.info.refs.push((span, decl));
+        }
+    }
+
+    /// Notes that the name at `span` stands for a module.
+    pub fn refer_to_module(&mut self, span: Span, target: usize) {
+        let file = self.modules[target].file;
+        self.info.refs.push((span, Span::new(file, 0, 0)));
     }
 
     /// Reports `d` unless something was already reported at the same place.
@@ -578,9 +675,7 @@ impl<'a> Checker<'a> {
             self.modules[m]
                 .use_modules
                 .insert(last.name.clone(), target);
-            self.info
-                .refs
-                .push((last.span, Span::new(self.modules[target].file, 0, 0)));
+            self.refer_to_module(last.span, target);
             for n in u.names.iter().flatten() {
                 if n.is_upper() {
                     match self.modules[target].types.get(&n.name).copied() {
@@ -927,6 +1022,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 };
+                self.refer_to_type(name.span, def);
                 self.apply_type(def, args_ty, name)
             }
         }
@@ -936,6 +1032,7 @@ impl<'a> Checker<'a> {
     pub fn module_path(&mut self, m: usize, path: &[ast::Ident]) -> Option<usize> {
         let last = path.last()?;
         if let Some(&target) = self.modules[m].use_modules.get(&last.name) {
+            self.refer_to_module(last.span, target);
             return Some(target);
         }
         let mut d = Diagnostic::error(last.span, format!("cannot find module `{}`", last.name))
@@ -1151,6 +1248,7 @@ impl<'a> Checker<'a> {
             match self.lookup_type(m, &o.name.name) {
                 None => self.unknown_type(m, &o.name),
                 Some(def) => {
+                    self.refer_to_type(o.name.span, def);
                     if self.modules[m].types.get(&o.name.name) != Some(&def) {
                         let what = match def {
                             TypeDef::Adt(id) => format!(

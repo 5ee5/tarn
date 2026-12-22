@@ -544,3 +544,107 @@ fn generated_programs_stay_within_the_line_width() {
         fmt::WIDTH
     );
 }
+
+/// An editor shows the server every state a text passes through while it is
+/// typed, and asks about any place in it. Whatever the text, each request
+/// gets an answer, not an error.
+#[test]
+fn the_language_server_answers_about_edited_programs() {
+    use tarn::lsp::Server;
+    use tarn::lsp::json::{Json, num, obj, text as string};
+    let corpus = corpus();
+    fuzz(
+        "lsp",
+        rounds(400),
+        |seed| mutate(seed, &corpus),
+        |source| {
+            let uri = "file:///tarn-fuzz/main.tarn";
+            let doc = || obj([("uri", string(uri))]);
+            let mut server = Server::new();
+            server.handle(&obj([
+                ("jsonrpc", string("2.0")),
+                ("id", num(1)),
+                ("method", string("initialize")),
+                ("params", obj([("rootUri", string("file:///tarn-fuzz"))])),
+            ]));
+            let published = server.handle(&obj([
+                ("jsonrpc", string("2.0")),
+                ("method", string("textDocument/didOpen")),
+                (
+                    "params",
+                    obj([(
+                        "textDocument",
+                        obj([("uri", string(uri)), ("text", string(source))]),
+                    )]),
+                ),
+            ]));
+            assert_eq!(published.len(), 1, "diagnostics for the one document");
+            let diagnostics = published[0].get("params").get("diagnostics").as_arr();
+            // Every range lies in the text: start before end, lines that exist.
+            let lines = source.split('\n').count();
+            for d in diagnostics {
+                let point = |p: &Json| {
+                    (
+                        p.get("line").as_usize().expect("a line"),
+                        p.get("character").as_usize().expect("a character"),
+                    )
+                };
+                let (start, end) = (
+                    point(d.get("range").get("start")),
+                    point(d.get("range").get("end")),
+                );
+                assert!(start <= end, "a range runs backwards: {d}");
+                assert!(end.0 < lines.max(1), "a range ends after the text: {d}");
+                assert!(!d.get("message").as_str().unwrap_or("").is_empty());
+            }
+            let mut ask = |method: &str, params: Json| {
+                let answers = server.handle(&obj([
+                    ("jsonrpc", string("2.0")),
+                    ("id", num(7)),
+                    ("method", string(method)),
+                    ("params", params),
+                ]));
+                assert_eq!(answers.len(), 1, "one answer to `{method}`");
+                assert!(
+                    answers[0].get("error").is_null(),
+                    "`{method}` failed: {}",
+                    answers[0]
+                );
+                let sent = answers[0].to_string();
+                assert_eq!(Json::parse(&sent).as_ref(), Ok(&answers[0]));
+                answers[0].get("result").clone()
+            };
+            for (line, content) in source.split('\n').enumerate().take(80) {
+                let width = content.encode_utf16().count();
+                for character in [0, width / 3, width / 2, width] {
+                    let params = obj([
+                        ("textDocument", doc()),
+                        (
+                            "position",
+                            obj([("line", num(line)), ("character", num(character))]),
+                        ),
+                    ]);
+                    let hover = ask("textDocument/hover", params.clone());
+                    if !hover.is_null() {
+                        let value = hover.get("contents").get("value").as_str();
+                        assert!(value.is_some_and(|v| v.starts_with("```tarn\n")));
+                    }
+                    let place = ask("textDocument/definition", params);
+                    if !place.is_null() {
+                        assert!(place.get("uri").as_str().is_some());
+                    }
+                }
+            }
+            ask(
+                "textDocument/documentSymbol",
+                obj([("textDocument", doc())]),
+            );
+            let edits = ask("textDocument/formatting", obj([("textDocument", doc())]));
+            // If the server formats, it formats as `tarn fmt` does.
+            if let Some(edit) = edits.as_arr().first() {
+                let formatted = fmt::format_source(source).expect("formatting worked");
+                assert_eq!(edit.get("newText").as_str(), Some(formatted.as_str()));
+            }
+        },
+    );
+}

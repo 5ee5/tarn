@@ -398,3 +398,45 @@ environments in which a function or class was declared and clears them when the 
 is over, so the leak check can still say that nothing else leaked. A Lox program that
 builds a ring out of its own objects still leaks them; none of the test scripts does.
 
+**D66. The language server checks whole programs on every change.** `tarn lsp` has no
+incremental analysis: after each change it runs the checker of `tarn check` on the
+programs the open documents belong to, which takes a few milliseconds for the programs
+in this repository (the Lox interpreter, 1,500 lines with the standard library: 28 ms in
+a debug build). The checker was already recording, for editors, where each name is
+declared; it now also describes every declaration, so that hover needs no second
+analysis. What follows from that choice:
+
+- Documents are sent whole (`TextDocumentSyncKind.Full`), and positions are UTF-16.
+- JSON-RPC and JSON are written by hand in `src/lsp/` (the JSON part is 250 lines): no
+  dependency for it.
+- The hard question is not the protocol but "which program is this file part of?",
+  because module names are found from the main file's directory. The rule is in SPEC
+  15.4. A wrong guess shows as a "cannot find module" error, so the guess is made only
+  when that error would otherwise appear.
+- The standard library is inside the binary. "Go to definition" into it writes the
+  module's source to `tarn-VERSION-std/std/` in the system's temporary directory and
+  answers with that file. Diagnostics are never published for files there.
+- A panic inside a request is caught and becomes an error response; the fuzzer drives
+  the server with edited programs and requires that this never happens.
+
+Beyond what was asked (errors, hover, go to definition): formatting and document
+symbols, because both were already there to be called. Not done: completion, rename,
+find references.
+
+**D67. The tree-sitter grammar has a scanner for newlines, and is tested against the
+compiler.** A grammar cannot say "a newline ends a statement unless the next line starts
+with `.`" (SPEC 1.6, rule 3); `src/scanner.c` does, in 100 lines. The other two newline
+rules need no code: the parser asks for a newline only where one can end something. The
+grammar is otherwise more forgiving than the compiler, since its job is colour, not
+judgement. The generated parser (`src/parser.c`, 600 KB) is committed, as is usual, so
+that an editor needs only a C compiler.
+
+A second parser written from the same specification can silently disagree with the
+first. `tests/editors.rs` loads the grammar into Neovim, parses every Tarn file of the
+repository and compares 26 counts per file (statements, calls, operators, match arms
+...) with the compiler's own syntax tree. Changing one newline rule in the scanner makes
+it fail. The test needs `nvim` and `cc`; without them it reports that it was skipped.
+The tree-sitter command-line tool is needed only to change the grammar (`tree-sitter
+generate`, `tree-sitter test` for the 21 corpus cases); it is not installed on this
+machine and was run from a temporary npm install.
+

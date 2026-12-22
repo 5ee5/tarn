@@ -1,0 +1,60 @@
+================================================================================
+Patterns
+================================================================================
+
+fn f(v: Value) -> Int {
+  match v {
+    Value.Num(n) => n
+    json.Json.Null => 0
+    Pair((a, b), _) => a
+    "text" | 'c' | true => 1
+    other => 2
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (named_type
+          (type_identifier))))
+    (named_type
+      (type_identifier))
+    (block
+      (match_expression
+        (identifier)
+        (match_arm
+          (constructor_pattern
+            (type_identifier)
+            (type_identifier)
+            (identifier))
+          (identifier))
+        (match_arm
+          (constructor_pattern
+            (identifier)
+            (type_identifier)
+            (type_identifier))
+          (integer))
+        (match_arm
+          (constructor_pattern
+            (type_identifier)
+            (tuple_pattern
+              (identifier)
+              (identifier))
+            (wildcard))
+          (identifier))
+        (match_arm
+          (or_pattern
+            (or_pattern
+              (string
+                (string_content))
+              (char))
+            (boolean))
+          (integer))
+        (match_arm
+          (identifier)
+          (integer))))))

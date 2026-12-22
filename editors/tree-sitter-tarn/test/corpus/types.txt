@@ -1,0 +1,61 @@
+================================================================================
+Optional, tuple and function types
+================================================================================
+
+fn f(a: Int??, b: (Int, Str), c: fn(Int) -> Int?, d: (fn() -> Int)?, e: (), g: json.Json, h: Map[Str, List[Int]]) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (optional_type
+          (optional_type
+            (named_type
+              (type_identifier)))))
+      (parameter
+        (identifier)
+        (tuple_type
+          (named_type
+            (type_identifier))
+          (named_type
+            (type_identifier))))
+      (parameter
+        (identifier)
+        (function_type
+          (named_type
+            (type_identifier))
+          (optional_type
+            (named_type
+              (type_identifier)))))
+      (parameter
+        (identifier)
+        (optional_type
+          (parenthesized_type
+            (function_type
+              (named_type
+                (type_identifier))))))
+      (parameter
+        (identifier)
+        (tuple_type))
+      (parameter
+        (identifier)
+        (named_type
+          (identifier)
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (named_type
+          (type_identifier)
+          (type_arguments
+            (named_type
+              (type_identifier))
+            (named_type
+              (type_identifier)
+              (type_arguments
+                (named_type
+                  (type_identifier))))))))
+    (block)))

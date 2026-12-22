@@ -26,8 +26,8 @@ usage:
                                  (x86-64 Linux, statically linked)
   tarn test  [--native] PATH...  run the `test` blocks of files and directories
   tarn repl                      interactive session
-
-not available yet: lsp
+  tarn lsp                       language server for editors, on standard
+                                 input and output
 ";
 
 fn main() -> ExitCode {
@@ -65,14 +65,29 @@ fn run() -> ExitCode {
         "test" => cmd_test(rest),
         "repl" => cmd_repl(rest),
         "build" => cmd_build(rest),
-        "lsp" => {
-            eprintln!("tarn: `{command}` is not available yet");
-            ExitCode::from(2)
-        }
+        "lsp" => cmd_lsp(rest),
         other => {
             eprintln!("tarn: unknown command `{other}`\n");
             eprint!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `tarn lsp`: serves an editor until it says `exit`.
+fn cmd_lsp(args: &[String]) -> ExitCode {
+    // Editors pass `--stdio` to say what is the only way anyway.
+    if let Some(other) = args.iter().find(|a| *a != "--stdio") {
+        eprintln!("tarn lsp: unknown option `{other}`");
+        return ExitCode::from(2);
+    }
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    match tarn::lsp::serve(&mut stdin.lock(), &mut stdout.lock()) {
+        Ok(status) => ExitCode::from(status),
+        Err(e) => {
+            eprintln!("tarn lsp: {e}");
+            ExitCode::from(1)
         }
     }
 }
