@@ -1,0 +1,23 @@
+indent 4, verbose true, rest ["src/main.tarn", "README"]
+out | report.json | report | json
+build/out/report.json
+{
+    "files": [
+        {
+            "name": "main.tarn",
+            "kind": "tarn",
+            "size": 13
+        },
+        {
+            "name": "README",
+            "kind": "",
+            "size": 6
+        }
+    ],
+    "count": 2,
+    "ok": true
+}
+same again: true
+first: main.tarn, 13 bytes
+refused: line 1, column 13: a value starts with `{`, `[`, `"`, a digit, `-`, `true`, `false` or `null`
+refused: unknown option `--colour`

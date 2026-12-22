@@ -1,0 +1,100 @@
+// `std.args`: options and the arguments that are not options.
+
+use std.args
+
+fn flags() -> List[Str] => ["help|h", "count|n=", "ignore-case|i", "v", "output="]
+
+fn ok(given: List[Str]) -> args.Parsed => args.parse(given, flags()).unwrap()
+
+fn error(given: List[Str]) -> Str {
+  match args.parse(given, flags()) {
+    Ok(_) => "no error"
+    Err(e) => e
+  }
+}
+
+test "no arguments" {
+  let p = ok([])
+  assert p.flags.is_empty()
+  assert p.rest.is_empty()
+}
+
+test "arguments that are not options keep their order" {
+  let p = ok(["b", "a", "-", "c"])
+  assert p.rest == ["b", "a", "-", "c"]
+  assert p.flags.is_empty()
+}
+
+test "long options" {
+  let p = ok(["--help", "--count", "5", "x", "--output=out.txt", "--ignore-case"])
+  assert p.has("help")
+  assert p.has("ignore-case")
+  assert p.get("count") == Some("5")
+  assert p.get("output") == Some("out.txt")
+  assert p.rest == ["x"]
+  assert not p.has("v")
+  assert p.get("v") == None
+}
+
+test "short options" {
+  let p = ok(["-h", "-n", "5", "-v"])
+  assert p.has("help") and p.has("v")
+  assert p.get("count") == Some("5")
+  assert not p.has("h")
+}
+
+test "short options run together" {
+  let p = ok(["-iv", "-hn7", "file"])
+  assert p.has("ignore-case") and p.has("v") and p.has("help")
+  assert p.get("count") == Some("7")
+  assert p.rest == ["file"]
+  let q = ok(["-in", "12"])
+  assert q.has("ignore-case")
+  assert q.get("count") == Some("12")
+}
+
+test "the last one counts" {
+  let p = ok(["-n", "1", "--count=2", "-n3"])
+  assert p.get("count") == Some("3")
+}
+
+test "two dashes end the options" {
+  let p = ok(["-v", "--", "-n", "--help", "--"])
+  assert p.has("v")
+  assert not p.has("help")
+  assert p.rest == ["-n", "--help", "--"]
+}
+
+test "a value may look like an option or be empty" {
+  let p = ok(["--output", "-v", "--count="])
+  assert p.get("output") == Some("-v")
+  assert p.get("count") == Some("")
+  assert not p.has("v")
+}
+
+test "errors" {
+  assert error(["--nope"]) == "unknown option `--nope`"
+  assert error(["-x"]) == "unknown option `-x`"
+  assert error(["-vx"]) == "unknown option `-x`"
+  assert error(["--count"]) == "option `--count` needs a value"
+  assert error(["-n"]) == "option `-n` needs a value"
+  assert error(["--help=yes"]) == "option `--help` takes no value"
+  assert error(["--h"]) == "unknown option `--h`; did you mean `-h`?"
+  assert error(["--v"]) == "unknown option `--v`; did you mean `-v`?"
+}
+
+test "numbers and fallbacks" {
+  let p = ok(["-n", "42", "--output", "x"])
+  assert p.int("count", 10) == Ok(42)
+  assert ok([]).int("count", 10) == Ok(10)
+  assert ok(["-n", "-3"]).int("count", 10) == Ok(-3)
+  assert ok(["-n", "many"]).int("count", 10)
+    == Err("option `--count` needs a whole number, not `many`")
+  assert p.get_or("output", "a.out") == "x"
+  assert ok([]).get_or("output", "a.out") == "a.out"
+}
+
+test "an option table may be empty" {
+  assert args.parse(["a", "b"], []).unwrap().rest == ["a", "b"]
+  assert args.parse(["-a"], []).is_err()
+}

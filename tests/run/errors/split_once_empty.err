@@ -1,0 +1,2 @@
+runtime error: `split_once` needs a separator that is not empty
+  at tests/run/errors/split_once_empty.tarn:4:17

@@ -673,7 +673,7 @@ is reported at a call that was being made when the stack ran out.
 | failed `assert` | `assertion failed: SOURCE`, or `assertion failed: SOURCE: MESSAGE`; for a comparison two more lines follow, `  left:  L` and `  right: R`, with the operand values as text (10.4) |
 | `panic(msg)` | `msg` |
 | `unwrap` and friends | see 14.5 |
-| arguments out of range | `slice A..B is out of bounds for a string of length M` (also `for a list`), `insert position N is out of bounds for a list of length M`, `byte value N is not in 0..=255`, `` `split` needs a separator that is not empty ``, `` `repeat` needs a count that is not negative, got N ``, `` `pow` needs an exponent that is not negative, got N `` |
+| arguments out of range | `slice A..B is out of bounds for a string of length M` (also `for a list`), `insert position N is out of bounds for a list of length M`, `byte value N is not in 0..=255`, `` `split` needs a separator that is not empty `` (also `` `split_once` ``), `` `repeat` needs a count that is not negative, got N `` (also `` `filled` ``), `` `pow` needs an exponent that is not negative, got N `` |
 | ordering maps or functions | `maps cannot be ordered`, `functions cannot be ordered` |
 | float to integer | `float F does not fit in an Int` |
 | recursion too deep | `stack overflow` |
@@ -777,7 +777,9 @@ Positions and lengths are in bytes.
 | `slice(start: Int, end: Int) -> Str` | bytes `start..end`; runtime error unless `0 <= start <= end <= len` |
 | `find(part: Str) -> Int?` | position of the first occurrence |
 | `contains(part)`, `starts_with(part)`, `ends_with(part)` | `Bool` |
+| `strip_prefix(part: Str) -> Str?`, `strip_suffix(part: Str) -> Str?` | the text without `part` at its start or end; `None` if it is not there |
 | `split(sep: Str) -> List[Str]` | pieces between separators; `sep` must not be empty |
+| `split_once(sep: Str) -> (Str, Str)?` | what is before and after the first `sep`; `None` if there is none; `sep` must not be empty |
 | `lines() -> List[Str]` | split at `\n`, dropping one trailing `\r` per line and a final empty line |
 | `trim()`, `trim_start()`, `trim_end()` | remove ASCII whitespace |
 | `replace(from: Str, to: Str) -> Str` | every occurrence |
@@ -807,6 +809,7 @@ Positions and lengths are in bytes.
 | `extend(other: List[T])` | append all elements of `other` |
 | `slice(start: Int, end: Int) -> List[T]` | a new list |
 | `copy() -> List[T]` | a new list with the same elements |
+| `List.filled(count: Int, item: T) -> List[T]` | a new list of `count` elements, each of them `item` (the same object, not copies); `count` must not be negative |
 | `contains(item: T) -> Bool`, `index_of(item: T) -> Int?` | by `==` |
 | `reverse()` | in place |
 | `sort()` | in place, stable, by the ordering of 10.2 |
@@ -919,15 +922,77 @@ Files are seeded through `box.world.fs`, arguments through `box.world.args`.
 
 ### 14.7 Other modules
 
-These are imported with `use`.
+These are imported with `use`. All three are written in Tarn.
 
-- `std.json`: `enum Json { Null, Bool(Bool), Num(Float), Text(Str), Arr(List[Json]), Obj(Map[Str, Json]) }`,
-  `parse(text: Str) -> Result[Json, Str]`, `Json.to_str() -> Str` (compact),
-  `Json.pretty(indent: Int) -> Str`.
-- `std.path`: `join(a: Str, b: Str) -> Str`, `base(path: Str) -> Str`,
-  `dir(path: Str) -> Str`, `ext(path: Str) -> Str`.
-- `std.args`: a small flag parser for `World.args`:
-  `parse(args: List[Str], flags: List[Str]) -> Result[Parsed, Str]`.
+**`std.json`** reads and writes JSON (RFC 8259).
+
+```tarn
+pub enum Json {
+  Null
+  Bool(Bool)
+  Num(Float)
+  Text(Str)
+  Arr(List[Json])
+  Obj(Map[Str, Json])   // fields in the order they were first seen
+}
+```
+
+| Function | Meaning |
+|---|---|
+| `parse(text: Str) -> Result[Json, Str]` | one value, with nothing but white space around it. Only what the standard allows is accepted: no comments, no trailing commas, no single quotes, no numbers like `01` or `.5`. Of two fields with the same name the last counts. A `\u` escape that is half a surrogate pair becomes U+FFFD. Arrays and objects may nest 500 deep. The error reads `line L, column C: what is wrong`; columns count characters |
+| `Json.to_str() -> Str` | compact text, no white space |
+| `Json.pretty(indent: Int) -> Str` | one element or field per line, `indent` spaces per level; empty arrays and objects stay `[]` and `{}`. No newline at the end |
+| `Json.get(name: Str) -> Json?` | the field of an object; `None` if there is none or the value is not an object |
+| `Json.at(index: Int) -> Json?` | the element of an array, in the same way |
+| `Json.is_null() -> Bool` | |
+| `Json.as_bool() -> Bool?`, `as_num() -> Float?`, `as_str() -> Str?`, `as_list() -> List[Json]?`, `as_map() -> Map[Str, Json]?` | the value inside, if the value is of that kind |
+| `Json.as_int() -> Int?` | a number that is whole and below 2^53 in size |
+
+Numbers are written as the shortest text that reads back to the same `Float`; a whole
+number below 10^15 in size is written without a fraction, and NaN and the infinities,
+which JSON does not have, as `null`. In strings, `"`, `\` and the characters below U+0020
+are written as escapes; everything else is written as it is.
+
+**`std.path`** works on paths as text, with `/` between the pieces. It never looks at
+the file system.
+
+| Function | Meaning |
+|---|---|
+| `join(a: Str, b: Str) -> Str` | `a/b`; an empty side is left out, and an absolute `b` stands for itself |
+| `base(path: Str) -> Str` | the last piece: `base("src/main.tarn") == "main.tarn"`, `base("src/") == "src"`, `base("/") == "/"` |
+| `dir(path: Str) -> Str` | everything before the last piece: `dir("src/main.tarn") == "src"`, `dir("main.tarn") == "."`, `dir("/x") == "/"` |
+| `ext(path: Str) -> Str` | the extension of the last piece without its dot, or `""`: `ext("a.tar.gz") == "gz"`, `ext(".profile") == ""` |
+| `stem(path: Str) -> Str` | the last piece without its extension |
+| `is_absolute(path: Str) -> Bool` | starts with `/` |
+| `clean(path: Str) -> Str` | the shortest path that means the same: no empty pieces, no `.`, and `..` removes the piece before it. A relative path may keep `..` at its start; the result is never empty (`"."`) |
+
+**`std.args`** is a small parser for `World.args`.
+
+```tarn
+pub struct Parsed {
+  pub flags: Map[Str, Str]   // the options given; a switch maps to ""
+  pub rest: List[Str]        // the other arguments, in order
+}
+```
+
+`parse(args: List[Str], flags: List[Str]) -> Result[Parsed, Str]`. Each entry of `flags`
+describes one option: its names separated by `|`, and a `=` at the end if it takes a
+value, as in `["help|h", "count|n=", "ignore-case|i"]`. A name of one character is
+written `-n` on the command line, a longer one `--count`; in the result the option is
+known by its first name.
+
+- A value follows as the next argument or directly: `--count 5`, `--count=5`, `-n 5`, `-n5`.
+- Switches of one character may be written together, and the last may take a value: `-in 5`.
+- `--` ends the options; everything after it goes to `rest`. A lone `-` is not an option.
+- An option given twice keeps its last value.
+- Errors: ``unknown option `--x` ``, ``option `--count` needs a value``,
+  ``option `--help` takes no value``.
+
+| Method | Meaning |
+|---|---|
+| `Parsed.has(name: Str) -> Bool` | the option was given |
+| `Parsed.get(name: Str) -> Str?`, `get_or(name: Str, fallback: Str) -> Str` | its value |
+| `Parsed.int(name: Str, fallback: Int) -> Result[Int, Str]` | its value as a whole number; `fallback` if it was not given |
 
 ## 15 Toolchain
 

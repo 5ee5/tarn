@@ -149,3 +149,24 @@ test "text of strings inside values is quoted" {
   assert str(("q\"uote", "back\\slash")) == "(\"q\\\"uote\", \"back\\\\slash\")"
   assert str(["line\nbreak", "tab\t", "\x01"]) == "[\"line\\nbreak\", \"tab\\t\", \"\\x01\"]"
 }
+
+test "strip_prefix and strip_suffix" {
+  assert "--name".strip_prefix("--") == Some("name")
+  assert "name".strip_prefix("--") == None
+  assert "x".strip_prefix("") == Some("x")
+  assert "ab".strip_prefix("ab") == Some("")
+  assert "a".strip_prefix("ab") == None
+  assert "main.tarn".strip_suffix(".tarn") == Some("main")
+  assert "main.tarn".strip_suffix(".rs") == None
+  assert "".strip_suffix("") == Some("")
+  assert "é€".strip_prefix("é") == Some("€")
+}
+
+test "split_once" {
+  assert "key=value".split_once("=") == Some(("key", "value"))
+  assert "a=b=c".split_once("=") == Some(("a", "b=c"))
+  assert "=".split_once("=") == Some(("", ""))
+  assert "none".split_once("=") == None
+  assert "a -> b".split_once(" -> ") == Some(("a", "b"))
+  assert "".split_once("x") == None
+}

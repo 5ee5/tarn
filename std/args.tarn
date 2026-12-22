@@ -1,1 +1,150 @@
-// std.args is written in phase 6.
+// A small parser for command-line arguments.
+//
+//   use std.args
+//
+//   let parsed = args.parse(w.args, ["help|h", "count|n=", "ignore-case|i"])?
+//   if parsed.has("help") { ... }
+//   let n = parsed.int("count", 10)?
+//   for file in parsed.rest { ... }
+//
+// Each entry of `flags` describes one option: its names separated by `|`, and
+// a `=` at the end if it takes a value. A name of one character is written
+// `-n` on the command line, a longer one `--count`. The option is known in
+// the result by its first name.
+//
+//   --count 5   --count=5   -n 5   -n5      an option with its value
+//   -i -v       -iv                         switches, also run together
+//   --                                      everything after it is not an option
+//   -                                       not an option (often: standard input)
+
+pub struct Parsed {
+  // The options that were given: a switch maps to "", an option with a value
+  // to its value. Given twice, the last one counts.
+  pub flags: Map[Str, Str]
+  // The arguments that are not options, in order.
+  pub rest: List[Str]
+}
+
+struct Flag {
+  name: Str
+  takes_value: Bool
+}
+
+// How an option is written on the command line.
+fn spelled(name: Str) -> Str {
+  if name.len() == 1 {
+    "-" + name
+  } else {
+    "--" + name
+  }
+}
+
+// From each name to the option it belongs to.
+fn table(flags: List[Str]) -> Map[Str, Flag] {
+  let known: Map[Str, Flag] = [:]
+  for spec in flags {
+    let takes_value = spec.ends_with("=")
+    let names = if takes_value { spec.slice(0, spec.len() - 1).split("|") } else { spec.split("|") }
+    let flag = Flag(name: names[0], takes_value: takes_value)
+    for name in names {
+      known[name] = flag
+    }
+  }
+  known
+}
+
+pub fn parse(args: List[Str], flags: List[Str]) -> Result[Parsed, Str] {
+  let known = table(flags)
+  let parsed = Parsed(flags: [:], rest: [])
+  var i = 0
+  while i < args.len() {
+    let arg = args[i]
+    i += 1
+    if arg == "--" {
+      while i < args.len() {
+        parsed.rest.push(args[i])
+        i += 1
+      }
+      break
+    }
+    if arg.starts_with("--") {
+      // `--name` or `--name=value`.
+      let body = arg.slice(2, arg.len())
+      let (name, given) = match body.find("=") {
+        Some(at) => (body.slice(0, at), Some(body.slice(at + 1, body.len())))
+        None => (body, None)
+      }
+      let Some(flag) = known.get(name) else {
+        return Err("unknown option `--{name}`")
+      }
+      if name.len() == 1 {
+        return Err("unknown option `--{name}`; did you mean `-{name}`?")
+      }
+      if not flag.takes_value {
+        if given.is_some() {
+          return Err("option `--{name}` takes no value")
+        }
+        parsed.flags[flag.name] = ""
+        continue
+      }
+      match given {
+        Some(value) => {
+          parsed.flags[flag.name] = value
+        }
+        None => {
+          if i >= args.len() {
+            return Err("option `--{name}` needs a value")
+          }
+          parsed.flags[flag.name] = args[i]
+          i += 1
+        }
+      }
+      continue
+    }
+    if arg.starts_with("-") and arg.len() > 1 {
+      // One-letter options, possibly several: `-iv`, `-n5`, `-in 5`.
+      var at = 1
+      while at < arg.len() {
+        let name = arg.slice(at, at + 1)
+        at += 1
+        let Some(flag) = known.get(name) else {
+          return Err("unknown option `-{name}`")
+        }
+        if not flag.takes_value {
+          parsed.flags[flag.name] = ""
+          continue
+        }
+        // The value is the rest of this argument, or the next one.
+        if at < arg.len() {
+          parsed.flags[flag.name] = arg.slice(at, arg.len())
+        } else if i < args.len() {
+          parsed.flags[flag.name] = args[i]
+          i += 1
+        } else {
+          return Err("option `-{name}` needs a value")
+        }
+        break
+      }
+      continue
+    }
+    parsed.rest.push(arg)
+  }
+  Ok(parsed)
+}
+
+pub fn Parsed.has(self, name: Str) -> Bool => self.flags.has(name)
+
+pub fn Parsed.get(self, name: Str) -> Str? => self.flags.get(name)
+
+pub fn Parsed.get_or(self, name: Str, fallback: Str) -> Str => self.flags.get_or(name, fallback)
+
+// The value of an option as a whole number; `fallback` if it was not given.
+pub fn Parsed.int(self, name: Str, fallback: Int) -> Result[Int, Str] {
+  let Some(text) = self.flags.get(name) else {
+    return Ok(fallback)
+  }
+  match text.to_int() {
+    Some(n) => Ok(n)
+    None => Err("option `{spelled(name)}` needs a whole number, not `{text}`")
+  }
+}

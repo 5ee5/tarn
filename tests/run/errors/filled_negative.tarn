@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let n = w.args.len() - 1
+  w.out.print("before")
+  let xs = List.filled(n, "x")
+  w.out.print("after {xs}")
+}

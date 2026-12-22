@@ -1,0 +1,169 @@
+// `std.json`: reading, writing, and what is refused.
+
+use std.json
+use std.json.{Json}
+
+fn read(text: Str) -> Json => json.parse(text).unwrap()
+
+fn error(text: Str) -> Str {
+  match json.parse(text) {
+    Ok(value) => "no error: {value}"
+    Err(e) => e
+  }
+}
+
+// Reading and writing again gives the text back.
+fn same_text(text: Str) -> Bool => read(text).to_str() == text
+
+test "simple values" {
+  assert read("null") == Null
+  assert read("true") == Json.Bool(true)
+  assert read("false") == Json.Bool(false)
+  assert read("12") == Num(12.0)
+  assert read("-0.5e1") == Num(-5.0)
+  assert read("\"hi\"") == Text("hi")
+  assert read("  [ ]  ") == Arr([])
+  assert read("\{\}") == Obj([:])
+  assert read("\n\t 7 \r\n") == Num(7.0)
+}
+
+test "numbers" {
+  assert read("0") == Num(0.0)
+  assert read("-0") == Num(0.0)
+  assert read("1E3") == Num(1000.0)
+  assert read("1e+3") == Num(1000.0)
+  assert read("1.25e-2") == Num(0.0125)
+  assert read("123456789012345678") == Num(123456789012345678.0)
+  assert read("1e400").to_str() == "null"
+  assert same_text("0")
+  assert same_text("-17")
+  assert same_text("1.5")
+  assert same_text("1e300")
+  assert same_text("0.001")
+  assert read("3.0").to_str() == "3"
+  assert read("1e2").to_str() == "100"
+}
+
+test "strings and escapes" {
+  assert read("\"a\\\"b\\\\c\\/d\"") == Text("a\"b\\c/d")
+  assert read("\"\\b\\f\\n\\r\\t\"") == Text("\x08\x0c\n\r\t")
+  assert read("\"\\u0041\\u00e9\\u20ac\"") == Text("Aé€")
+  assert read("\"\\ud83d\\ude00\"") == Text("\u{1f600}")
+  assert read("\"\\ud83d\"") == Text("\u{fffd}")
+  assert read("\"\\ude00x\"") == Text("\u{fffd}x")
+  assert read("\"héllo → wörld\"") == Text("héllo → wörld")
+  assert read("\"\"") == Text("")
+  assert Text("tab\there \"quoted\" back\\slash").to_str()
+    == "\"tab\\there \\\"quoted\\\" back\\\\slash\""
+  assert Text("\x01\x1f\n").to_str() == "\"\\u0001\\u001f\\n\""
+  assert same_text("\"plain\"")
+  assert same_text("\"a\\nb\"")
+  assert same_text("\"é€\"")
+}
+
+test "arrays and objects" {
+  let doc = read(
+    "\{\"name\": \"tarn\", \"tags\": [1, true, null, \"x\"], \"deep\": \{\"a\": [[], \{\}]\}\}",
+  )
+  assert doc.get("name") == Some(Text("tarn"))
+  assert doc.get("tags").unwrap().at(1) == Some(Json.Bool(true))
+  assert doc.get("tags").unwrap().at(9) == None
+  assert doc.get("missing") == None
+  assert doc.get("deep").unwrap().get("a").unwrap().as_list().unwrap().len() == 2
+  assert doc.to_str()
+    == "\{\"name\":\"tarn\",\"tags\":[1,true,null,\"x\"],\"deep\":\{\"a\":[[],\{\}]\}\}"
+}
+
+test "fields keep their order, and the last of two counts" {
+  let doc = read("\{\"b\": 1, \"a\": 2, \"b\": 3\}")
+  assert doc.to_str() == "\{\"b\":3,\"a\":2\}"
+  assert doc.as_map().unwrap().keys() == ["b", "a"]
+}
+
+test "pretty" {
+  let doc = read("\{\"a\":[1,2,\{\"b\":null\}],\"c\":\{\},\"d\":[]\}")
+  let lines = [
+    "\{",
+    "  \"a\": [",
+    "    1,",
+    "    2,",
+    "    \{",
+    "      \"b\": null",
+    "    \}",
+    "  ],",
+    "  \"c\": \{\},",
+    "  \"d\": []",
+    "\}",
+  ]
+  assert doc.pretty(2) == "\n".join(lines)
+  assert read("[1,[2]]").pretty(0) == "[\n1,\n[\n2\n]\n]"
+  assert read("7").pretty(4) == "7"
+  assert json.parse(doc.pretty(3)) == Ok(doc)
+}
+
+test "looking inside" {
+  assert Num(3.0).as_int() == Some(3)
+  assert Num(3.5).as_int() == None
+  assert Num(3.5).as_num() == Some(3.5)
+  assert Num(1e300).as_int() == None
+  assert Text("x").as_str() == Some("x")
+  assert Text("x").as_num() == None
+  assert Json.Bool(true).as_bool() == Some(true)
+  assert Null.is_null()
+  assert not Num(0.0).is_null()
+  assert Null.get("a") == None
+  assert Null.at(0) == None
+  assert Arr([Null]).as_map() == None
+  assert Obj([:]).as_list() == None
+}
+
+test "values built by hand" {
+  let doc = Obj(["n": Num(1.5), "list": Arr([Null, Text("a")])])
+  assert doc.to_str() == "\{\"n\":1.5,\"list\":[null,\"a\"]\}"
+  assert json.parse(doc.to_str()) == Ok(doc)
+  assert Num(0.0 / 0.0).to_str() == "null"
+  assert Num(1.0 / 0.0).to_str() == "null"
+}
+
+test "what is not JSON" {
+  assert error("") == "line 1, column 1: the text ends where a value should be"
+  assert error("   ") == "line 1, column 4: the text ends where a value should be"
+  assert error("nul")
+    == "line 1, column 1: a value starts with `\{`, `[`, `\"`, a digit, `-`, `true`, `false` or `null`"
+  assert error("[1, 2") == "line 1, column 6: expected `,` or `]` after a value of the array"
+  assert error("[1,]")
+    == "line 1, column 4: a value starts with `\{`, `[`, `\"`, a digit, `-`, `true`, `false` or `null`"
+  assert error("\{\"a\" 1\}") == "line 1, column 6: expected `:` after the field name"
+  assert error("\{a: 1\}") == "line 1, column 2: expected a field name in double quotes"
+  assert error("\{\"a\": 1,\}") == "line 1, column 9: expected a field name in double quotes"
+  assert error("\{\"a\": 1 \"b\": 2\}")
+    == "line 1, column 9: expected `,` or `\}` after a field of the object"
+  assert error("\"open") == "line 1, column 6: the string is never closed"
+  assert error("\"a\nb\"")
+    == "line 1, column 3: a control character in a string must be written as an escape"
+  assert error("\"\\x\"") == "line 1, column 3: unknown escape in a string"
+  assert error("\"\\u12g4\"") == "line 1, column 6: `\\u` is followed by four hex digits"
+  assert error("01") == "line 1, column 2: a number does not start with extra zeros"
+  assert error("-") == "line 1, column 2: expected a digit"
+  assert error("1.") == "line 1, column 3: expected a digit after the decimal point"
+  assert error("1e") == "line 1, column 3: expected a digit in the exponent"
+  assert error(".5")
+    == "line 1, column 1: a value starts with `\{`, `[`, `\"`, a digit, `-`, `true`, `false` or `null`"
+  assert error("1 2") == "line 1, column 3: unexpected text after the value"
+  assert error("[1] // note") == "line 1, column 5: unexpected text after the value"
+  assert error("'a'")
+    == "line 1, column 1: a value starts with `\{`, `[`, `\"`, a digit, `-`, `true`, `false` or `null`"
+  assert error("[\n  1,\n  é\n]")
+    == "line 3, column 3: a value starts with `\{`, `[`, `\"`, a digit, `-`, `true`, `false` or `null`"
+  assert error("[\"é\", x]")
+    == "line 1, column 7: a value starts with `\{`, `[`, `\"`, a digit, `-`, `true`, `false` or `null`"
+}
+
+test "nesting has a limit instead of a crash" {
+  let deep = "[".repeat(500) + "]".repeat(500)
+  assert json.parse(deep).is_ok()
+  let too_deep = "[".repeat(100000)
+  assert error(too_deep) == "line 1, column 501: nested more than 500 deep"
+  let objects = "\{\"a\":".repeat(501)
+  assert error(objects) == "line 1, column 2501: nested more than 500 deep"
+}

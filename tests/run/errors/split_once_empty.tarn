@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let sep = "".join(w.args)
+  w.out.print("before")
+  w.out.print("{"a=b".split_once(sep)}")
+}

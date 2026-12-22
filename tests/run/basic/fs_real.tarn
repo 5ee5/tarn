@@ -1,0 +1,75 @@
+// Files and directories on the real file system. The test harness names a
+// fresh, empty directory in TARN_SCRATCH.
+
+fn main(w: World) -> Result[(), Str] {
+  let dir = w.env.get("TARN_SCRATCH").ok_or("TARN_SCRATCH is not set")?
+  let fs = w.fs
+  // What the file system says, with the directory's name taken out.
+  let say = fn(what: Str, text: Str) => w.out.print("{what}: {text.replace(dir, "DIR")}")
+
+  say("empty", str(fs.list(dir)))
+  say("write", str(fs.write("{dir}/a.txt", "one\n")))
+  say("append", str(fs.append("{dir}/a.txt", "two\n")))
+  say("append makes", str(fs.append("{dir}/b.txt", "bee")))
+  say("read", str(fs.read("{dir}/a.txt")))
+  say("replace", str(fs.write("{dir}/a.txt", "")))
+  say("read empty", str(fs.read("{dir}/a.txt")))
+  say(
+    "exists",
+    "{fs.exists("{dir}/a.txt")} {fs.exists("{dir}/c.txt")} {fs.is_dir(dir)} {fs.is_dir("{dir}/a.txt")}",
+  )
+
+  say("make_dir", str(fs.make_dir("{dir}/sub")))
+  say("again", str(fs.make_dir("{dir}/sub")))
+  say("no parent", str(fs.make_dir("{dir}/x/y")))
+  say("nested", str(fs.write("{dir}/sub/deep.txt", "deep")))
+  say("list", str(fs.list(dir)))
+  say("list sub", str(fs.list("{dir}/sub")))
+  say("is_dir", "{fs.is_dir("{dir}/sub")} {fs.exists("{dir}/sub")}")
+
+  say("read a directory", str(fs.read("{dir}/sub")))
+  say("write a directory", str(fs.write("{dir}/sub", "x")))
+  say("through a file", str(fs.write("{dir}/a.txt/x", "x")))
+  say("no directory", str(fs.write("{dir}/nope/x", "x")))
+  say("remove full", str(fs.remove("{dir}/sub")))
+  say("remove missing", str(fs.remove("{dir}/c.txt")))
+
+  // Bytes of every value come back as they were written.
+  let all: List[Int] = []
+  for b in 0..256 {
+    all.push(b)
+  }
+  let binary = Str.from_bytes(all)
+  fs.write("{dir}/bytes", binary)?
+  say("bytes", "{fs.read("{dir}/bytes")? == binary}")
+
+  // A large file, written in one piece and in many.
+  let line = "0123456789abcdef".repeat(64)
+  let big = line.repeat(300)
+  fs.write("{dir}/big", big)?
+  fs.write("{dir}/pieces", "")?
+  for _ in 0..300 {
+    fs.append("{dir}/pieces", line)?
+  }
+  say("big", "{big.len()} {fs.read("{dir}/big")? == big} {fs.read("{dir}/pieces")? == big}")
+
+  // A part of the file system, and one that cannot be written.
+  let sub = fs.sub("{dir}/sub")
+  say("sub read", str(sub.read("deep.txt")))
+  say("sub root", str(sub.read("/deep.txt")))
+  say("sub escape", str(sub.read("../a.txt")))
+  say("sub write", str(sub.write("new.txt", "new")))
+  say("sub list", str(sub.list("")))
+  let ro = sub.read_only()
+  say("ro read", str(ro.read("new.txt")))
+  say("ro write", str(ro.write("new.txt", "changed")))
+  say("ro remove", str(ro.remove("new.txt")))
+  say("ro make_dir", str(ro.make_dir("d")))
+  say("unchanged", str(fs.read("{dir}/sub/new.txt")))
+
+  for name in ["sub/deep.txt", "sub/new.txt", "sub", "a.txt", "b.txt", "bytes", "big", "pieces"] {
+    say("remove {name}", str(fs.remove("{dir}/{name}")))
+  }
+  say("empty again", str(fs.list(dir)))
+  Ok(())
+}

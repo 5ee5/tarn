@@ -6,8 +6,8 @@
 | 2 | Lexer, parser, formatter | done (b95ba71) |
 | 3 | Type checker, diagnostics, 60+ error snapshots | done (431fdfd) |
 | 4 | Interpreter, `run`, `repl`, `test` | done (e402554, 695e2d0) |
-| 5 | Native backend (Cranelift) and runtime | done |
-| 6 | Standard library | not started |
+| 5 | Native backend (Cranelift) and runtime | done (75094c2) |
+| 6 | Standard library | done |
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | not started |
 | 8 | Language server, tree-sitter grammar | not started |
 | 9 | AetherOS target, boot in QEMU | not started |
@@ -252,4 +252,23 @@ costs.
 
 Checks at the end of the phase: `cargo fmt --check` and `cargo clippy -- -D warnings` in
 both crates, `cargo test` (133 Rust tests), `tarn fmt --check` on all Tarn sources.
+
+**Phase 6 (2026-12-23).** The standard library. Most of it existed since phases 3 and 4
+(the prelude and the world, 1,700 lines of Tarn, with only the 50 operations that need
+the machine written in Rust). This phase added what was missing:
+
+- `std.json` (parser with line and column in its errors, compact and indented writers,
+  accessors), `std.path`, `std.args`; all in Tarn, specified in SPEC 14.7.
+- `Str.strip_prefix`, `strip_suffix`, `split_once` and `List.filled`, which the tools of
+  phase 7 would otherwise each write for themselves.
+- Tests: 29 new Tarn tests (119 in all), a program that uses the three modules together,
+  and `fs_real`, which writes, lists and removes real files and directories in a scratch
+  directory the harness provides. Until now only the in-memory `Sandbox` and the error
+  paths of the real file system were tested, so the native runtime's writing, appending,
+  listing and removing ran for the first time here; all of it agreed with the
+  interpreter at once.
+
+The three modules passed their tests at the first run on both backends, except for two
+mistakes in the tests themselves (a column I had miscounted, and a list used as a
+module constant, which the language does not allow).
 

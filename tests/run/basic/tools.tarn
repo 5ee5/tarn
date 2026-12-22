@@ -1,0 +1,48 @@
+// The library modules that are imported: paths, arguments and JSON, used
+// together as a small tool would.
+
+use std.args
+use std.json
+use std.json.{Json}
+use std.path
+
+fn main(w: World) -> Result[(), Str] {
+  let parsed = args.parse(w.args, ["indent|n=", "verbose|v", "out|o="])?
+  let indent = parsed.int("indent", 2)?
+  w.out.print("indent {indent}, verbose {parsed.has("verbose")}, rest {parsed.rest}")
+
+  let target = parsed.get_or("out", "report.json")
+  w.out.print("{path.dir(target)} | {path.base(target)} | {path.stem(target)} | {path.ext(target)}")
+  w.out.print(path.clean(path.join("build/tmp/..", target)))
+
+  let files: List[Json] = []
+  for name in parsed.rest {
+    files.push(
+      Obj([
+        "name": Text(path.base(name)),
+        "kind": Text(path.ext(name)),
+        "size": Num(name.len().to_float()),
+      ]),
+    )
+  }
+  let doc = Obj(["files": Arr(files), "count": Num(files.len().to_float()), "ok": Json.Bool(true)])
+  let text = doc.pretty(indent)
+  w.out.print(text)
+
+  let back = json.parse(text)?
+  w.out.print("same again: {back == doc}")
+  let first = back.get("files").ok_or("no files")?.at(0).ok_or("no first file")?
+  w.out.print(
+    "first: {first.get("name").unwrap().as_str().unwrap()}, {first.get("size").unwrap().as_int().unwrap()} bytes",
+  )
+
+  match json.parse("\{\"a\": [1, 2,, 3]\}") {
+    Ok(_) => w.out.print("accepted?")
+    Err(e) => w.out.print("refused: {e}")
+  }
+  match args.parse(["--colour"], ["color"]) {
+    Ok(_) => w.out.print("accepted?")
+    Err(e) => w.out.print("refused: {e}")
+  }
+  Ok(())
+}

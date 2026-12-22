@@ -1,0 +1,6 @@
+-v
+--indent=4
+src/main.tarn
+-o
+out/report.json
+README

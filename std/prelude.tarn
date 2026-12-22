@@ -243,6 +243,37 @@ pub fn Str.ends_with(self, part: Str) -> Bool {
   part.len() <= self.len() and self.sub(self.len() - part.len(), self.len()) == part
 }
 
+// The text without `part` at its start, if it starts with it.
+pub fn Str.strip_prefix(self, part: Str) -> Str? {
+  if self.starts_with(part) {
+    Some(self.sub(part.len(), self.len()))
+  } else {
+    None
+  }
+}
+
+// The text without `part` at its end, if it ends with it.
+pub fn Str.strip_suffix(self, part: Str) -> Str? {
+  if self.ends_with(part) {
+    Some(self.sub(0, self.len() - part.len()))
+  } else {
+    None
+  }
+}
+
+// What is before and after the first `sep`; `None` if there is none.
+pub fn Str.split_once(self, sep: Str) -> (Str, Str)? {
+  if sep.is_empty() {
+    panic("`split_once` needs a separator that is not empty")
+  }
+  let at = self.find_from(sep, 0)
+  if at < 0 {
+    None
+  } else {
+    Some((self.sub(0, at), self.sub(at + sep.len(), self.len())))
+  }
+}
+
 pub fn Str.split(self, sep: Str) -> List[Str] {
   if sep.is_empty() {
     panic("`split` needs a separator that is not empty")
@@ -648,6 +679,18 @@ pub fn List[T].slice(self, start: Int, end: Int) -> List[T] {
 }
 
 pub fn List[T].copy(self) -> List[T] => self.slice(0, self.len())
+
+// A list of `count` elements, each of them `item`.
+pub fn List[T].filled(count: Int, item: T) -> List[T] {
+  if count < 0 {
+    panic("`filled` needs a count that is not negative, got {count}")
+  }
+  let out: List[T] = []
+  for _ in 0..count {
+    out.push(item)
+  }
+  out
+}
 
 pub fn List[T].index_of(self, item: T) -> Int? {
   for i in 0..self.len() {

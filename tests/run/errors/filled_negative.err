@@ -1,0 +1,2 @@
+runtime error: `filled` needs a count that is not negative, got -1
+  at tests/run/errors/filled_negative.tarn:4:12

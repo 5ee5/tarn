@@ -1,0 +1,61 @@
+// `std.path`: paths as text.
+
+use std.path
+
+test "join" {
+  assert path.join("a", "b") == "a/b"
+  assert path.join("a/", "b") == "a/b"
+  assert path.join("a", "/b") == "/b"
+  assert path.join("", "b") == "b"
+  assert path.join("a", "") == "a"
+  assert path.join("/", "etc") == "/etc"
+  assert path.join(path.join("a", "b"), "c.txt") == "a/b/c.txt"
+}
+
+test "base" {
+  assert path.base("src/main.tarn") == "main.tarn"
+  assert path.base("main.tarn") == "main.tarn"
+  assert path.base("src/") == "src"
+  assert path.base("/usr/lib//") == "lib"
+  assert path.base("/") == "/"
+  assert path.base("") == ""
+}
+
+test "dir" {
+  assert path.dir("src/main.tarn") == "src"
+  assert path.dir("a/b/c") == "a/b"
+  assert path.dir("main.tarn") == "."
+  assert path.dir("/main.tarn") == "/"
+  assert path.dir("/") == "/"
+  assert path.dir("a/b/") == "a"
+  assert path.dir("a//b") == "a"
+  assert path.dir("") == "."
+}
+
+test "ext and stem" {
+  assert path.ext("a/b.txt") == "txt"
+  assert path.ext("a/b.tar.gz") == "gz"
+  assert path.ext("a.b/c") == ""
+  assert path.ext(".profile") == ""
+  assert path.ext("a/.profile.bak") == "bak"
+  assert path.ext("name.") == ""
+  assert path.ext("") == ""
+  assert path.stem("a/b.txt") == "b"
+  assert path.stem("a/b.tar.gz") == "b.tar"
+  assert path.stem(".profile") == ".profile"
+  assert path.stem("dir/") == "dir"
+  assert path.stem("name.") == "name."
+}
+
+test "clean" {
+  assert path.clean("a/./b//c/") == "a/b/c"
+  assert path.clean("a/b/../c") == "a/c"
+  assert path.clean("a/..") == "."
+  assert path.clean("../a/../../b") == "../../b"
+  assert path.clean("/../a") == "/a"
+  assert path.clean("/") == "/"
+  assert path.clean("") == "."
+  assert path.clean("./x") == "x"
+  assert path.is_absolute("/x")
+  assert not path.is_absolute("x/")
+}

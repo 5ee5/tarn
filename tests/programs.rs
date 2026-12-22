@@ -24,6 +24,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Case {
     /// The program, relative to the project root.
@@ -92,6 +93,16 @@ fn run(case: &Case, extra: &[&str], leaks: bool) -> Outcome {
     } else {
         command.env_remove("TARN_LEAKS");
     }
+    // A directory of its own for every run, for programs that write files.
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "programs-{}-{}",
+        std::process::id(),
+        RUNS.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).expect("create a scratch directory");
+    command.env("TARN_SCRATCH", &scratch);
     let mut child = command
         .arg("run")
         .args(extra)
@@ -107,6 +118,7 @@ fn run(case: &Case, extra: &[&str], leaks: bool) -> Outcome {
         let _ = stdin.write_all(&input);
     }
     let output = child.wait_with_output().expect("wait for tarn");
+    let _ = std::fs::remove_dir_all(&scratch);
     Outcome {
         out: output.stdout,
         err: output.stderr,

@@ -244,3 +244,18 @@ test "ordering of lists" {
   let empty: List[Int] = []
   assert empty < [0]
 }
+
+test "filled" {
+  assert List.filled(3, 0) == [0, 0, 0]
+  assert List.filled(2, "ab") == ["ab", "ab"]
+  let none: List[Int] = List.filled(0, 1)
+  assert none.is_empty()
+  // The element is one object, not a copy for every place.
+  let rows = List.filled(2, [0])
+  rows[0].push(1)
+  assert rows[1] == [0, 1]
+  assert same(rows[0], rows[1])
+  let counts = List.filled(4, 0)
+  counts[2] += 5
+  assert counts == [0, 0, 5, 0]
+}

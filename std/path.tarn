@@ -1,1 +1,114 @@
-// std.path is written in phase 6.
+// Paths as text: pieces separated by `/`. Nothing here looks at the file
+// system.
+
+// Joins two paths. An absolute `b` stands for itself.
+pub fn join(a: Str, b: Str) -> Str {
+  if a.is_empty() or b.starts_with("/") {
+    return b
+  }
+  if b.is_empty() {
+    return a
+  }
+  if a.ends_with("/") {
+    a + b
+  } else {
+    a + "/" + b
+  }
+}
+
+// The path without slashes at its end; `/` stays `/`.
+fn trimmed(path: Str) -> Str {
+  var end = path.len()
+  while end > 1 and path[end - 1] == '/' {
+    end -= 1
+  }
+  path.slice(0, end)
+}
+
+// Where the last piece of a trimmed path starts.
+fn last_piece(path: Str) -> Int {
+  var at = path.len()
+  while at > 0 and path[at - 1] != '/' {
+    at -= 1
+  }
+  at
+}
+
+// The last piece: `base("src/main.tarn") == "main.tarn"`, `base("src/") == "src"`.
+// The base of `/` is `/`, and of the empty path the empty path.
+pub fn base(path: Str) -> Str {
+  let p = trimmed(path)
+  if p == "/" {
+    return p
+  }
+  p.slice(last_piece(p), p.len())
+}
+
+// Everything before the last piece: `dir("src/main.tarn") == "src"`. A path of
+// one piece is in `.`, and one directly under the root in `/`.
+pub fn dir(path: Str) -> Str {
+  let p = trimmed(path)
+  let at = last_piece(p)
+  if at == 0 {
+    return "."
+  }
+  trimmed(p.slice(0, at))
+}
+
+// The extension of the last piece, without the dot: `ext("a/b.tar.gz") == "gz"`.
+// Empty if there is none; a name like `.profile` has none.
+pub fn ext(path: Str) -> Str {
+  let name = base(path)
+  var at = name.len()
+  while at > 0 and name[at - 1] != '.' {
+    at -= 1
+  }
+  if at <= 1 {
+    return ""
+  }
+  name.slice(at, name.len())
+}
+
+// The last piece without its extension: `stem("a/b.tar.gz") == "b.tar"`.
+pub fn stem(path: Str) -> Str {
+  let name = base(path)
+  let e = ext(path)
+  if e.is_empty() {
+    return name
+  }
+  name.slice(0, name.len() - e.len() - 1)
+}
+
+pub fn is_absolute(path: Str) -> Bool => path.starts_with("/")
+
+// The shortest path that means the same without looking at the file system:
+// no empty pieces, no `.`, and `..` removes the piece before it. A relative
+// path may keep `..` at its start; the result is never empty.
+pub fn clean(path: Str) -> Str {
+  let absolute = is_absolute(path)
+  let kept: List[Str] = []
+  for piece in path.split("/") {
+    if piece.is_empty() or piece == "." {
+      continue
+    }
+    if piece == ".." {
+      if not kept.is_empty() and kept[kept.len() - 1] != ".." {
+        kept.pop()
+        continue
+      }
+      // Above the root there is only the root.
+      if absolute {
+        continue
+      }
+    }
+    kept.push(piece)
+  }
+  let joined = "/".join(kept)
+  if absolute {
+    "/" + joined
+  } else if joined.is_empty() {
+    "."
+  } else {
+    joined
+  }
+}
