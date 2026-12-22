@@ -8,6 +8,7 @@ pub mod hir;
 pub mod interp;
 pub mod lexer;
 pub mod parser;
+pub mod repl;
 pub mod source;
 pub mod stack;
 pub mod text;

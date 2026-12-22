@@ -366,6 +366,45 @@ fn edited_programs_never_crash_the_checker() {
     );
 }
 
+/// The interactive session splits, wraps and renumbers what it is given;
+/// none of that may crash, whatever the text. Statements are checked but not
+/// run: an edited program may well loop forever.
+fn check_session(text: &str) {
+    let mut session = tarn::repl::Repl::new(Vec::new(), false);
+    session.dry_run = true;
+    let mut input = String::new();
+    for line in text.lines().take(40) {
+        input += line;
+        input += "\n";
+        if !line.trim().is_empty() && tarn::repl::Repl::wants_more(&input) {
+            continue;
+        }
+        let reply = session.eval(&input);
+        assert!(!reply.err.contains("internal error"), "{}", reply.err);
+        let one_line: String = line.chars().filter(|c| *c != '\n').collect();
+        session.eval(&format!(":type {one_line}"));
+        input.clear();
+    }
+    session.eval(&input);
+    session.eval(":vars");
+}
+
+#[test]
+fn random_tokens_never_crash_the_session() {
+    fuzz("soup", rounds(40), soup, check_session);
+}
+
+#[test]
+fn edited_programs_never_crash_the_session() {
+    let corpus = corpus();
+    fuzz(
+        "mutate",
+        rounds(60),
+        |seed| mutate(seed, &corpus),
+        check_session,
+    );
+}
+
 #[test]
 fn deep_nesting_is_an_error_not_a_crash() {
     let cases: Vec<(&str, &str, &str)> = vec![

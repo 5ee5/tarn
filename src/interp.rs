@@ -226,6 +226,19 @@ pub struct Interp<'p> {
     proc_out: Rc<[u8]>,
     proc_err: Rc<[u8]>,
     out: Vec<u8>,
+    /// Read standard input a line at a time, leaving the rest for whoever
+    /// shares it with the program (the interactive session).
+    line_input: bool,
+}
+
+/// What an interactive session keeps between its steps, while the program
+/// itself grows.
+#[derive(Default)]
+pub struct State {
+    fn_values: Vec<Option<Value>>,
+    errno: i64,
+    proc_out: Option<Rc<[u8]>>,
+    proc_err: Option<Rc<[u8]>>,
 }
 
 impl<'p> Interp<'p> {
@@ -243,6 +256,39 @@ impl<'p> Interp<'p> {
             proc_out: Rc::from(&b""[..]),
             proc_err: Rc::from(&b""[..]),
             out: Vec::new(),
+            line_input: false,
+        }
+    }
+
+    /// Continues a session: `program` may have more functions than it had
+    /// when `state` was saved, but the ones it had keep their numbers.
+    pub fn with_state(
+        program: &'p Program,
+        map: &'p SourceMap,
+        args: Vec<String>,
+        state: State,
+    ) -> Interp<'p> {
+        let mut machine = Interp::new(program, map, args);
+        machine.line_input = true;
+        machine.fn_values = state.fn_values;
+        machine.fn_values.resize(program.fns.len(), None);
+        machine.errno = state.errno;
+        if let Some(out) = state.proc_out {
+            machine.proc_out = out;
+        }
+        if let Some(err) = state.proc_err {
+            machine.proc_err = err;
+        }
+        machine
+    }
+
+    pub fn into_state(mut self) -> State {
+        self.flush();
+        State {
+            fn_values: std::mem::take(&mut self.fn_values),
+            errno: self.errno,
+            proc_out: Some(self.proc_out.clone()),
+            proc_err: Some(self.proc_err.clone()),
         }
     }
 
@@ -1273,9 +1319,18 @@ impl<'p> Interp<'p> {
                 Value::Unit
             }
             Intrinsic::SysRead => {
-                let mut buf = vec![0u8; 1 << 16];
                 self.errno = 0;
-                match std::io::stdin().lock().read(&mut buf) {
+                // Output written so far should be seen before the program
+                // waits for input.
+                self.flush();
+                let mut buf = Vec::new();
+                let read = if self.line_input {
+                    std::io::BufRead::read_until(&mut std::io::stdin().lock(), b'\n', &mut buf)
+                } else {
+                    buf.resize(1 << 16, 0);
+                    std::io::stdin().lock().read(&mut buf)
+                };
+                match read {
                     Ok(n) => {
                         buf.truncate(n);
                         Value::bytes(buf)

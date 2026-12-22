@@ -974,6 +974,31 @@ file with syntax errors is reported and left alone.
 Formatting is idempotent: formatting formatted code changes nothing. It never changes the
 meaning of a program: the formatted file has the same syntax tree as the original.
 
+### 15.2 The interactive session
+
+`tarn repl` reads inputs and runs them one after another in one session.
+
+- A statement is run. An expression is run and its value is written as text, strings
+  quoted, unless it is `()`.
+- `let` and `var` at the top level declare variables of the session. They stay for the
+  following inputs, and may be declared again with another type.
+- `fn`, `struct`, `enum` and `use` declare as in a file. A name may be declared again; the
+  new declaration replaces the old one for everything in the session's module, which is
+  checked again as a whole. If the module would no longer check, the input is refused and
+  nothing changes. Values keep working whatever happens to the declarations they came
+  from: a closure made from a function that was later replaced still runs the old code.
+  A variable whose type is declared again is forgotten, with a note.
+- The session has a `World`, in the variable `w`.
+- An input goes on to the next line while a bracket is open or the line ends in a token
+  that cannot end a statement (1.6); an empty line ends it regardless.
+- An input with errors changes nothing. A runtime error ends the input, not the session;
+  variables keep the values they had before the input, but changes already made to shared
+  objects stay.
+- Lines starting with `:` are commands: `:type EXPR` writes the type of an expression
+  without running it, `:vars` lists the variables, `:reset` starts over, `:help`, `:quit`.
+
+Prompts are written only when standard input is a terminal.
+
 ## 16 Limits
 
 - Source files up to 4 GiB; at most 255 parameters and 255 fields.

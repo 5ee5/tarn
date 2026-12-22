@@ -5,13 +5,13 @@
 | 1 | DESIGN.md, SPEC.md, 15 example programs | done (e89fbe4) |
 | 2 | Lexer, parser, formatter | done (b95ba71) |
 | 3 | Type checker, diagnostics, 60+ error snapshots | done (431fdfd) |
-| 4 | Interpreter, `run`, `repl`, `test` | interpreter, `run` and `test` done; `repl` in progress |
+| 4 | Interpreter, `run`, `repl`, `test` | done |
 | 5 | Native backend (Cranelift) and runtime | not started |
 | 6 | Standard library | not started |
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | not started |
 | 8 | Language server, tree-sitter grammar | not started |
 | 9 | AetherOS target, boot in QEMU | not started |
-| – | Fuzzing, leak checks, benchmarks | parser, formatter and type checker fuzzing done; the rest not started |
+| – | Fuzzing, leak checks, benchmarks | parser, formatter, type checker and session fuzzing done; the rest not started |
 
 ## Log
 
@@ -189,4 +189,22 @@ checker and the phase 3 review of the library did their job. What the tests did 
   that was wrong (D47).
 - Unoptimised builds overflowed the 1 GiB stack at about 16,000 nested calls (D46).
 
-Not yet done in this phase: `tarn repl`.
+**Phase 4, second part (2026-12-22).** `tarn repl` (`src/repl.rs`, design in D50, behaviour
+in SPEC 15.2): expressions, statements, variables that last, declarations that can be
+replaced, `:type`, `:vars`, `:reset`. The session shares standard input with the program
+it runs, a line at a time.
+
+Tests: 22 sessions driven through the binary (`tests/repl.rs`) and two fuzz tests that
+feed random and edited text to a session with execution switched off (3,000 sessions in a
+longer release run, no crash). All of it worked at the first run except two things found
+by trying it by hand: a lone `None` produced a message about the session's own `__it`
+binding (now the input is checked again as typed, so the message is about the user's
+text), and a command typed while an input was unfinished was taken as part of it.
+
+Checks at the end of the phase: `cargo fmt --check`, `cargo clippy --all-targets -- -D
+warnings`, `cargo test` (130 Rust tests; through them 90 Tarn tests and 79 programs),
+`tarn fmt --check` on all Tarn sources.
+
+Known gaps: the interpreter is not fuzzed with generated programs yet; that comes with
+the backend comparison in phase 5, which needs a generator of programs that type-check
+and terminate.

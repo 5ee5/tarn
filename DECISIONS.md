@@ -275,3 +275,21 @@ expected output, error output and exit status; `tests/examples/` holds the same 
 programs in `examples/`. The Rust harness (`tests/programs.rs`) runs all of them through
 the binary. `hash` is not part of the public library (SPEC 14.1 lists no such function),
 so hashing is tested through map keys.
+
+**D50. The interactive session is the compiler in a loop, not a second language.** Each
+input becomes ordinary source: declarations are appended to one module text, statements
+become the body of a function whose parameters are the session's variables. The module is
+checked from the start at every step (about 15 ms), so the session accepts exactly what a
+file would. Values outlive the step that made them, so the session keeps one cumulative
+program with numbers that never change and renumbers each freshly checked module into it,
+finding functions and types again by their position in the source. For that the source
+only grows: a declaration that is replaced is blanked out, not removed. Rejected: an
+incremental checker (a large change to phase 3 for one command) and one module per input
+(names would have to be imported or qualified).
+
+**D51. Limits of the session that are accepted.** A variable is passed to the next step as
+a parameter, so its type must be writable in the session's module; a value of a private
+type of an imported module is not kept, with a note saying so. Diagnostics show the
+user's lines, but line numbers count the session's module, and a note may show the line
+on which the session re-declares a variable (`var n = __b2`). Tests declared in a session
+are checked but never run.

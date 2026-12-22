@@ -879,7 +879,7 @@ impl<'a> Lexer<'a> {
 
 /// True for tokens after which an expression cannot be complete, so a newline
 /// that follows them does not end the statement (SPEC 1.6, rule 2).
-fn continues_after(kind: &TokenKind) -> bool {
+pub fn continues_after(kind: &TokenKind) -> bool {
     use TokenKind::*;
     matches!(
         kind,

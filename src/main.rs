@@ -20,8 +20,9 @@ usage:
                                  (each file is a program; a directory is searched)
   tarn run   FILE [ARGS...]      run a program with the interpreter
   tarn test  PATH...             run the `test` blocks of files and directories
+  tarn repl                      interactive session
 
-not available yet: build, repl, lsp
+not available yet: build, lsp
 ";
 
 fn main() -> ExitCode {
@@ -57,7 +58,8 @@ fn run() -> ExitCode {
         }
         "run" => cmd_run(rest),
         "test" => cmd_test(rest),
-        "build" | "repl" | "lsp" => {
+        "repl" => cmd_repl(rest),
+        "build" | "lsp" => {
             eprintln!("tarn: `{command}` is not available yet");
             ExitCode::from(2)
         }
@@ -291,6 +293,56 @@ fn cmd_test(args: &[String]) -> ExitCode {
         );
     }
     ExitCode::from(if failed > 0 || broken > 0 { 1 } else { 0 })
+}
+
+fn cmd_repl(args: &[String]) -> ExitCode {
+    use std::io::{BufRead, Write};
+    // Prompts are for people: a session fed from a file or a pipe prints
+    // only what the inputs produce.
+    let interactive = std::io::stdin().is_terminal();
+    let mut session = tarn::repl::Repl::new(args.to_vec(), use_color());
+    if interactive {
+        println!("Tarn 0.1. :help for help, :quit to leave.");
+    }
+    let mut input = String::new();
+    loop {
+        if interactive {
+            print!("{}", if input.is_empty() { "tarn> " } else { "  ... " });
+            let _ = std::io::stdout().flush();
+        }
+        let mut line = String::new();
+        // The lock is taken for one line only: the program may read
+        // standard input itself.
+        let read = std::io::stdin().lock().read_line(&mut line);
+        let at_end = !matches!(read, Ok(n) if n > 0);
+        let blank = line.trim().is_empty();
+        // A command is a line of its own; it also ends an unfinished input.
+        if line.starts_with(':') && !input.is_empty() {
+            let reply = session.eval(&input);
+            input.clear();
+            print!("{}", reply.out);
+            let _ = std::io::stdout().flush();
+            eprint!("{}", reply.err);
+        }
+        input += &line;
+        // An input continues while it is unfinished; an empty line or the
+        // end of input ends it regardless.
+        if !at_end && !blank && tarn::repl::Repl::wants_more(&input) {
+            continue;
+        }
+        let reply = session.eval(&input);
+        input.clear();
+        print!("{}", reply.out);
+        let _ = std::io::stdout().flush();
+        eprint!("{}", reply.err);
+        if reply.quit || at_end {
+            break;
+        }
+    }
+    if interactive {
+        println!();
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
