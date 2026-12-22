@@ -1,0 +1,40 @@
+// Stock keeping. `Stock` has a private field, so other modules cannot build one
+// directly and must go through `Stock.new`.
+
+pub struct Item {
+  pub name: Str
+  pub count: Int
+  pub price: Int   // in cents
+}
+
+pub struct Stock {
+  by_name: Map[Str, Item]
+}
+
+pub fn Stock.new() -> Stock => Stock(by_name: [:])
+
+pub fn Stock.add(self, item: Item) {
+  self.by_name[item.name] = item
+}
+
+pub fn Stock.items(self) -> List[Item] => self.by_name.values()
+
+// Removes `count` of an item and returns what was taken.
+pub fn Stock.take(self, name: Str, count: Int) -> Result[Item, Str] {
+  let Some(item) = self.by_name.get(name) else {
+    return Err("no {name} in stock")
+  }
+  if item.count < count {
+    return Err("only {item.count} {name} left")
+  }
+  self.by_name[name] = with_count(item, item.count - count)
+  Ok(with_count(item, count))
+}
+
+pub fn Stock.total_value(self) -> Int {
+  self.items().fold(0, fn(sum, item) => sum + item.count * item.price)
+}
+
+fn with_count(item: Item, count: Int) -> Item {
+  Item(name: item.name, count: count, price: item.price)
+}

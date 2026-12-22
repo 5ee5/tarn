@@ -1,0 +1,17 @@
+// Formatting for the inventory example.
+
+use inventory.{Stock}
+
+pub fn money(cents: Int) -> Str {
+  let rest = cents % 100
+  let pad = if rest < 10 { "0" } else { "" }
+  "{cents / 100}.{pad}{rest}"
+}
+
+pub fn summary(stock: Stock) -> List[Str] {
+  let lines = stock.items().map(fn(item) {
+    "{item.name.pad_right(6)} {str(item.count).pad_left(4)} @ {money(item.price).pad_left(6)}"
+  })
+  lines.push("total {money(stock.total_value())}")
+  lines
+}

@@ -1,0 +1,84 @@
+// Counts lines, words and bytes, like wc.
+// The tests run the whole program against a sandbox world: files, arguments,
+// input and output all live in memory. Run them with `tarn test examples/wc.tarn`.
+
+struct Counts {
+  lines: Int
+  words: Int
+  bytes: Int
+}
+
+fn count(text: Str) -> Counts {
+  var lines = 0
+  var words = 0
+  var in_word = false
+  for c in text.bytes() {
+    if c == '\n' {
+      lines += 1
+    }
+    let space = c == ' ' or c == '\n' or c == '\t'
+    if not space and not in_word {
+      words += 1
+    }
+    in_word = not space
+  }
+  Counts(lines: lines, words: words, bytes: text.len())
+}
+
+fn main(w: World) -> Int {
+  if w.args.is_empty() {
+    let c = count(w.input.read_all())
+    w.out.print("{c.lines} {c.words} {c.bytes}")
+    return 0
+  }
+  var status = 0
+  for path in w.args {
+    match w.fs.read(path) {
+      Ok(text) => {
+        let c = count(text)
+        w.out.print("{c.lines} {c.words} {c.bytes} {path}")
+      }
+      Err(message) => {
+        w.err.print("wc: {message}")
+        status = 1
+      }
+    }
+  }
+  status
+}
+
+test "counts words and lines" {
+  let c = count("one two\nthree\n")
+  assert c.lines == 2
+  assert c.words == 3
+  assert c.bytes == 14
+}
+
+test "an empty text has no words" {
+  assert count("") == Counts(lines: 0, words: 0, bytes: 0)
+}
+
+test "reads files named on the command line" {
+  let box = Sandbox.new()
+  box.world.fs.write("notes.txt", "alpha beta\ngamma\n").unwrap()
+  box.world.args.push("notes.txt")
+  assert main(box.world) == 0
+  assert box.output() == "2 3 17 notes.txt\n"
+}
+
+test "reports a missing file and keeps going" {
+  let box = Sandbox.new()
+  box.world.fs.write("a.txt", "x\n").unwrap()
+  box.world.args.push("missing.txt")
+  box.world.args.push("a.txt")
+  assert main(box.world) == 1
+  assert box.errors() == "wc: missing.txt: no such file or directory\n"
+  assert box.output() == "1 1 2 a.txt\n"
+}
+
+test "reads standard input when there are no arguments" {
+  let box = Sandbox.new()
+  box.set_input("a b c\n")
+  assert main(box.world) == 0
+  assert box.output() == "1 3 6\n"
+}

@@ -1,0 +1,79 @@
+// A recursive generic enum: an immutable binary search tree.
+
+enum Tree[T] {
+  Leaf
+  Node(left: Tree[T], value: T, right: Tree[T])
+}
+
+fn insert[T](tree: Tree[T], item: T) -> Tree[T] {
+  match tree {
+    Leaf => Node(Leaf, item, Leaf)
+    Node(left, value, right) => {
+      if item < value {
+        Node(insert(left, item), value, right)
+      } else if item > value {
+        Node(left, value, insert(right, item))
+      } else {
+        tree
+      }
+    }
+  }
+}
+
+fn contains[T](tree: Tree[T], item: T) -> Bool {
+  match tree {
+    Leaf => false
+    Node(left, value, right) => {
+      if item == value {
+        true
+      } else if item < value {
+        contains(left, item)
+      } else {
+        contains(right, item)
+      }
+    }
+  }
+}
+
+fn walk[T](tree: Tree[T], out: List[T]) {
+  if let Node(left, value, right) = tree {
+    walk(left, out)
+    out.push(value)
+    walk(right, out)
+  }
+}
+
+fn depth[T](tree: Tree[T]) -> Int {
+  match tree {
+    Leaf => 0
+    Node(left, _, right) => 1 + max(depth(left), depth(right))
+  }
+}
+
+fn smallest[T](tree: Tree[T]) -> T? {
+  match tree {
+    Leaf => None
+    Node(Leaf, value, _) => Some(value)
+    Node(left, _, _) => smallest(left)
+  }
+}
+
+fn main(w: World) {
+  var numbers: Tree[Int] = Leaf
+  for n in [50, 30, 70, 20, 40, 60, 80, 30] {
+    numbers = insert(numbers, n)
+  }
+  let sorted: List[Int] = []
+  walk(numbers, sorted)
+  w.out.print("sorted: {sorted}")
+  w.out.print("depth {depth(numbers)}, smallest {smallest(numbers)}")
+  w.out.print("has 60: {contains(numbers, 60)}, has 65: {contains(numbers, 65)}")
+
+  var words: Tree[Str] = Leaf
+  for word in "the quick brown fox jumps over the lazy dog".split(" ") {
+    words = insert(words, word)
+  }
+  let ordered: List[Str] = []
+  walk(words, ordered)
+  w.out.print(", ".join(ordered))
+}

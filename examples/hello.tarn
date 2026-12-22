@@ -1,0 +1,5 @@
+// The smallest program: main is handed the world and uses one piece of it.
+
+fn main(w: World) {
+  w.out.print("Hello, world!")
+}

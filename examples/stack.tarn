@@ -1,0 +1,58 @@
+// A generic struct with methods and an associated function.
+
+struct Stack[T] {
+  items: List[T]
+}
+
+fn Stack[T].new() -> Stack[T] {
+  Stack(items: [])
+}
+
+fn Stack[T].push(self, item: T) {
+  self.items.push(item)
+}
+
+fn Stack[T].pop(self) -> T? {
+  self.items.pop()
+}
+
+fn Stack[T].peek(self) -> T? {
+  self.items.last()
+}
+
+fn Stack[T].len(self) -> Int => self.items.len()
+
+// Checks that brackets are balanced, using a stack of the expected closers.
+fn balanced(text: Str) -> Bool {
+  let open: Stack[Int] = Stack.new()
+  for c in text.bytes() {
+    match c {
+      '(' => open.push(')')
+      '[' => open.push(']')
+      '{' => open.push('}')
+      ')' | ']' | '}' => {
+        if open.pop() != Some(c) {
+          return false
+        }
+      }
+      _ => {}
+    }
+  }
+  open.len() == 0
+}
+
+fn main(w: World) {
+  let words: Stack[Str] = Stack.new()
+  words.push("one")
+  words.push("two")
+  words.push("three")
+  w.out.print("top: {words.peek().unwrap_or("-")}, size {words.len()}")
+  while let Some(word) = words.pop() {
+    w.out.print(word)
+  }
+  w.out.print("empty pop: {words.pop()}")
+
+  for text in ["(a[b]{c})", "(]", "((", ""] {
+    w.out.print("\"{text}\" balanced: {balanced(text)}")
+  }
+}

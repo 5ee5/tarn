@@ -1,0 +1,43 @@
+// Enums with data and exhaustive match.
+
+enum Shape {
+  Circle(radius: Float)
+  Rect(w: Float, h: Float)
+  Triangle(a: Float, b: Float, c: Float)
+  Empty
+}
+
+let pi = 3.141592653589793
+
+fn area(s: Shape) -> Float {
+  match s {
+    Circle(r) => pi * r * r
+    Rect(w, h) => w * h
+    Triangle(a, b, c) => {
+      let p = (a + b + c) / 2.0
+      (p * (p - a) * (p - b) * (p - c)).sqrt()
+    }
+    Empty => 0.0
+  }
+}
+
+fn describe(s: Shape) -> Str {
+  match s {
+    Circle(_) => "circle"
+    Rect(w, h) if w == h => "square"
+    Rect(_, _) => "rectangle"
+    Triangle(_, _, _) => "triangle"
+    Empty => "nothing"
+  }
+}
+
+fn main(w: World) {
+  let shapes = [Circle(1.0), Rect(2.0, 3.0), Rect(2.0, 2.0), Triangle(3.0, 4.0, 5.0), Empty]
+  var total = 0.0
+  for s in shapes {
+    w.out.print("{describe(s)}: {area(s).fixed(2)}")
+    total += area(s)
+  }
+  w.out.print("total area {total.fixed(3)}")
+  w.out.print("largest is {str(shapes[1])}")
+}

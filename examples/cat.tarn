@@ -1,0 +1,43 @@
+// Prints files, numbering lines with -n.
+// Each function receives only the capabilities it needs: `print_file` can read
+// files and write to one output, and it is handed a read-only file system.
+
+fn print_file(fs: Fs, out: Out, path: Str, numbered: Bool) -> Result[(), Str] {
+  let text = fs.read(path)?
+  if not numbered {
+    out.write(text)
+    return Ok(())
+  }
+  var n = 1
+  for line in text.lines() {
+    out.print("{str(n).pad_left(4)}  {line}")
+    n += 1
+  }
+  Ok(())
+}
+
+fn main(w: World) -> Int {
+  var numbered = false
+  let paths: List[Str] = []
+  for arg in w.args {
+    if arg == "-n" {
+      numbered = true
+    } else {
+      paths.push(arg)
+    }
+  }
+  if paths.is_empty() {
+    w.err.print("usage: cat [-n] FILE...")
+    return 2
+  }
+
+  let files = w.fs.read_only()
+  var status = 0
+  for path in paths {
+    if let Err(message) = print_file(files, w.out, path, numbered) {
+      w.err.print("cat: {message}")
+      status = 1
+    }
+  }
+  status
+}

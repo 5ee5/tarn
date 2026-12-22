@@ -1,0 +1,71 @@
+// Structs are references: every holder of an Account sees the same balance.
+// Only fields marked `var` can change.
+
+struct Account {
+  owner: Str
+  var balance: Int
+  history: List[Str]
+}
+
+struct Bank {
+  accounts: Map[Str, Account]
+  var transfers: Int
+}
+
+fn Bank.new() -> Bank => Bank(accounts: [:], transfers: 0)
+
+fn Bank.open(self, owner: Str, deposit: Int) -> Account {
+  let account = Account(owner: owner, balance: deposit, history: ["opened with {deposit}"])
+  self.accounts[owner] = account
+  account
+}
+
+fn Bank.transfer(self, from: Str, to: Str, amount: Int) -> Result[(), Str] {
+  let Some(source) = self.accounts.get(from) else {
+    return Err("no account for {from}")
+  }
+  let Some(target) = self.accounts.get(to) else {
+    return Err("no account for {to}")
+  }
+  if amount <= 0 {
+    return Err("amount must be positive")
+  }
+  if source.balance < amount {
+    return Err("{from} has only {source.balance}")
+  }
+  source.balance -= amount
+  target.balance += amount
+  source.history.push("sent {amount} to {to}")
+  target.history.push("got {amount} from {from}")
+  self.transfers += 1
+  Ok(())
+}
+
+fn Bank.total(self) -> Int {
+  var sum = 0
+  for (_, account) in self.accounts {
+    sum += account.balance
+  }
+  sum
+}
+
+fn main(w: World) {
+  let bank = Bank.new()
+  let alice = bank.open("alice", 100)
+  let bob = bank.open("bob", 20)
+
+  let attempts = [("alice", "bob", 30), ("bob", "alice", 500), ("bob", "carol", 1), ("alice", "bob", 0)]
+  for (from, to, amount) in attempts {
+    match bank.transfer(from, to, amount) {
+      Ok(_) => w.out.print("moved {amount} from {from} to {to}")
+      Err(reason) => w.out.print("refused: {reason}")
+    }
+  }
+
+  // `alice` and the account stored in the bank are the same object.
+  w.out.print("alice {alice.balance}, bob {bob.balance}, transfers {bank.transfers}")
+  assert bank.total() == 120, "money is neither created nor destroyed"
+  for line in alice.history {
+    w.out.print("  alice: {line}")
+  }
+}

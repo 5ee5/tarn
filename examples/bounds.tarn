@@ -1,0 +1,14 @@
+// Mistakes stop the program instead of corrupting it. This program ends with a
+// runtime error and exit status 101; `get` is the form that cannot fail.
+
+fn main(w: World) {
+  let primes = [2, 3, 5, 7, 11]
+  w.out.print("safe lookup: {primes.get(7)}")
+  w.out.print("third prime: {primes[2]}")
+
+  var total = 0
+  for i in 0..=primes.len() {
+    total += primes[i]
+  }
+  w.out.print("never printed: {total}")
+}

@@ -1,0 +1,83 @@
+// No exceptions: failures are values. `?` passes them up, `let ... else`
+// handles the unhappy path early, and a custom enum names what went wrong.
+
+enum ConfigError {
+  Missing(key: Str)
+  NotNumber(key: Str, value: Str)
+  OutOfRange(key: Str, value: Int)
+}
+
+fn explain(e: ConfigError) -> Str {
+  match e {
+    Missing(key) => "missing setting '{key}'"
+    NotNumber(key, value) => "'{key}' should be a number, got '{value}'"
+    OutOfRange(key, value) => "'{key}' is out of range: {value}"
+  }
+}
+
+struct Config {
+  host: Str
+  port: Int
+  retries: Int
+}
+
+// Parses "key = value" lines into a map. A line without '=' is an error.
+fn parse_pairs(text: Str) -> Result[Map[Str, Str], Str] {
+  let pairs: Map[Str, Str] = [:]
+  for line in text.lines() {
+    if line.trim().is_empty() {
+      continue
+    }
+    let Some(eq) = line.find("=") else {
+      return Err("no '=' in line: {line}")
+    }
+    pairs[line.slice(0, eq).trim()] = line.slice(eq + 1, line.len()).trim()
+  }
+  Ok(pairs)
+}
+
+fn number(pairs: Map[Str, Str], key: Str) -> Result[Int, ConfigError] {
+  let Some(text) = pairs.get(key) else {
+    return Err(Missing(key))
+  }
+  match text.to_int() {
+    Some(n) => Ok(n)
+    None => Err(NotNumber(key, text))
+  }
+}
+
+fn load(pairs: Map[Str, Str]) -> Result[Config, ConfigError] {
+  let host = pairs.get("host").ok_or(Missing("host"))?
+  let port = number(pairs, "port")?
+  if port < 1 or port > 65535 {
+    return Err(OutOfRange("port", port))
+  }
+  let retries = number(pairs, "retries")?
+  Ok(Config(host: host, port: port, retries: retries))
+}
+
+fn try_load(out: Out, text: Str) -> Result[(), Str] {
+  let pairs = parse_pairs(text)?
+  let config = load(pairs).map_err(explain)?
+  out.print("ok: {config.host}:{config.port}, {config.retries} retries")
+  Ok(())
+}
+
+fn main(w: World) -> Result[(), Str] {
+  let inputs = [
+    "host = example.org\nport = 8080\nretries = 3",
+    "host = example.org\nretries = 3",
+    "host = example.org\nport = eighty\nretries = 3",
+    "host = example.org\nport = 70000\nretries = 3",
+    "host example.org",
+  ]
+  for text in inputs {
+    match try_load(w.out, text) {
+      Ok(_) => {}
+      Err(message) => w.out.print("failed: {message}")
+    }
+  }
+  // The last one is passed up to main's caller: exit status 1.
+  try_load(w.out, "port = 1")?
+  Ok(())
+}

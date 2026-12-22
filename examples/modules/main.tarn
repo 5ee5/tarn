@@ -1,0 +1,27 @@
+// A program in three files. `use inventory` loads inventory.tarn from this
+// directory; only its `pub` items are visible here.
+
+use inventory
+use inventory.{Item}
+use report.{summary, money}
+
+fn main(w: World) {
+  let stock = inventory.Stock.new()
+  stock.add(Item(name: "bolt", count: 120, price: 5))
+  stock.add(Item(name: "gear", count: 8, price: 1250))
+  stock.add(Item(name: "belt", count: 3, price: 4099))
+
+  for line in summary(stock) {
+    w.out.print(line)
+  }
+
+  match stock.take("gear", 5) {
+    Ok(item) => w.out.print("took {item.count} x {item.name}")
+    Err(reason) => w.out.print("cannot take: {reason}")
+  }
+  match stock.take("gear", 5) {
+    Ok(item) => w.out.print("took {item.count} x {item.name}")
+    Err(reason) => w.out.print("cannot take: {reason}")
+  }
+  w.out.print("value now {money(stock.total_value())}")
+}

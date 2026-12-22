@@ -1,0 +1,153 @@
+// A calculator: tokenizer, recursive-descent parser and evaluator.
+// Every stage returns a Result, and `?` threads the first failure out.
+
+enum Token {
+  Num(Float)
+  Op(Int)
+  LParen
+  RParen
+}
+
+enum Expr {
+  Lit(Float)
+  Neg(Expr)
+  Bin(op: Int, left: Expr, right: Expr)
+}
+
+fn is_digit(c: Int) -> Bool => c >= '0' and c <= '9'
+
+fn tokenize(text: Str) -> Result[List[Token], Str] {
+  let tokens: List[Token] = []
+  var i = 0
+  while i < text.len() {
+    let c = text[i]
+    match c {
+      ' ' => {
+        i += 1
+      }
+      '(' => {
+        tokens.push(LParen)
+        i += 1
+      }
+      ')' => {
+        tokens.push(RParen)
+        i += 1
+      }
+      '+' | '-' | '*' | '/' => {
+        tokens.push(Op(c))
+        i += 1
+      }
+      _ => {
+        let start = i
+        while i < text.len() and (is_digit(text[i]) or text[i] == '.') {
+          i += 1
+        }
+        if i == start {
+          return Err("unexpected character '{text.slice(i, i + 1)}' at column {i + 1}")
+        }
+        let digits = text.slice(start, i)
+        let Some(value) = digits.to_float() else {
+          return Err("bad number '{digits}'")
+        }
+        tokens.push(Num(value))
+      }
+    }
+  }
+  Ok(tokens)
+}
+
+struct Parser {
+  tokens: List[Token]
+  var pos: Int
+}
+
+fn Parser.peek(self) -> Token? => self.tokens.get(self.pos)
+
+fn Parser.next(self) -> Token? {
+  let token = self.peek()
+  self.pos += 1
+  token
+}
+
+// expr = term { ("+" | "-") term }
+fn Parser.expr(self) -> Result[Expr, Str] {
+  var left = self.term()?
+  while let Some(Op(op)) = self.peek() {
+    if op != '+' and op != '-' {
+      break
+    }
+    self.pos += 1
+    left = Bin(op, left, self.term()?)
+  }
+  Ok(left)
+}
+
+// term = factor { ("*" | "/") factor }
+fn Parser.term(self) -> Result[Expr, Str] {
+  var left = self.factor()?
+  while let Some(Op(op)) = self.peek() {
+    if op != '*' and op != '/' {
+      break
+    }
+    self.pos += 1
+    left = Bin(op, left, self.factor()?)
+  }
+  Ok(left)
+}
+
+// factor = number | "-" factor | "(" expr ")"
+fn Parser.factor(self) -> Result[Expr, Str] {
+  match self.next() {
+    Some(Num(n)) => Ok(Lit(n))
+    Some(Op('-')) => Ok(Neg(self.factor()?))
+    Some(LParen) => {
+      let inner = self.expr()?
+      match self.next() {
+        Some(RParen) => Ok(inner)
+        _ => Err("expected ')'")
+      }
+    }
+    Some(other) => Err("unexpected {other}")
+    None => Err("unexpected end of input")
+  }
+}
+
+fn eval(e: Expr) -> Result[Float, Str] {
+  match e {
+    Lit(n) => Ok(n)
+    Neg(inner) => Ok(-eval(inner)?)
+    Bin(op, left, right) => {
+      let a = eval(left)?
+      let b = eval(right)?
+      match op {
+        '+' => Ok(a + b)
+        '-' => Ok(a - b)
+        '*' => Ok(a * b)
+        _ => if b == 0.0 { Err("division by zero") } else { Ok(a / b) }
+      }
+    }
+  }
+}
+
+fn calculate(text: Str) -> Result[Float, Str] {
+  let tokens = tokenize(text)?
+  let parser = Parser(tokens: tokens, pos: 0)
+  let tree = parser.expr()?
+  if parser.pos < tokens.len() {
+    return Err("unexpected input after the expression")
+  }
+  eval(tree)
+}
+
+fn main(w: World) {
+  var inputs = ["1 + 2 * 3", "(1 + 2) * 3", "-(4 - 6) / 0.5", "2 * (3 + ", "7 / (2 - 2)", "3 $ 4", "1 2"]
+  if not w.args.is_empty() {
+    inputs = w.args
+  }
+  for text in inputs {
+    match calculate(text) {
+      Ok(value) => w.out.print("{text} = {value}")
+      Err(message) => w.out.print("{text}: error: {message}")
+    }
+  }
+}

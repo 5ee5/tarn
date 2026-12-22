@@ -1,0 +1,52 @@
+// Functions as values. Closures copy the `let` bindings they use.
+
+fn compose[A, B, C](f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C {
+  fn(x) => g(f(x))
+}
+
+fn adder(n: Int) -> fn(Int) -> Int {
+  fn(x) => x + n
+}
+
+fn twice(f: fn(Int) -> Int) -> fn(Int) -> Int => compose(f, f)
+
+// Shared mutable state lives in an object, not in a captured variable.
+struct Counter {
+  var count: Int
+}
+
+fn make_counter() -> fn() -> Int {
+  let state = Counter(count: 0)
+  fn() {
+    state.count += 1
+    state.count
+  }
+}
+
+fn square(x: Int) -> Int => x * x
+
+fn main(w: World) {
+  let add5 = adder(5)
+  let add10 = twice(add5)
+  w.out.print("add5(1) = {add5(1)}, add10(1) = {add10(1)}")
+
+  let describe = compose(square, fn(n: Int) => "<{n}>")
+  w.out.print(describe(7))
+
+  let next = make_counter()
+  next()
+  next()
+  w.out.print("third call gives {next()}")
+
+  let numbers = [3, 1, 4, 1, 5, 9, 2, 6]
+  let evens = numbers.filter(fn(n) => n % 2 == 0)
+  let squares = numbers.map(square)
+  let sum = numbers.fold(0, fn(acc, n) => acc + n)
+  w.out.print("evens {evens}")
+  w.out.print("squares {squares}")
+  w.out.print("sum {sum}, any > 8: {numbers.any(fn(n) => n > 8)}")
+
+  let limit = 4
+  let small = numbers.filter(fn(n) => n < limit)
+  w.out.print("below {limit}: {small}")
+}

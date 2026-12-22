@@ -1,0 +1,911 @@
+# Tarn language specification
+
+Version 0.1. This document is the source of truth for the language. If the implementation
+and this document disagree, one of them has a bug; the fix is recorded in `DECISIONS.md`.
+
+Contents: [1 Lexical structure](#1-lexical-structure) ·
+[2 Grammar](#2-grammar) · [3 Modules and names](#3-modules-and-names) ·
+[4 Types](#4-types) · [5 Declarations](#5-declarations) · [6 Statements](#6-statements) ·
+[7 Expressions](#7-expressions) · [8 Patterns](#8-patterns) ·
+[9 Type inference](#9-type-inference) · [10 Universal operations](#10-universal-operations) ·
+[11 Memory](#11-memory) · [12 Runtime errors](#12-runtime-errors) ·
+[13 Programs and tests](#13-programs-and-tests) · [14 Standard library](#14-standard-library) ·
+[15 Toolchain](#15-toolchain) · [16 Limits](#16-limits)
+
+## 1 Lexical structure
+
+Source files are UTF-8 text with the extension `.tarn`. Outside string literals and
+comments only ASCII is allowed.
+
+### 1.1 Comments and whitespace
+
+`//` starts a comment that runs to the end of the line. Spaces, tabs and carriage returns
+separate tokens and are otherwise ignored. Newlines are significant (1.6).
+
+### 1.2 Names
+
+```
+LOWER = ( "a".."z" | "_" ) { letter | digit | "_" }
+UPPER = "A".."Z" { letter | digit | "_" }
+```
+
+`LOWER` names are values: variables, functions, fields, modules. `UPPER` names are types,
+enum variants and type parameters. A single `_` is not a name; it is the wildcard.
+
+### 1.3 Keywords
+
+```
+and assert break continue else enum false fn for if in let match not or pub return
+struct test true use var while
+```
+
+These 23 words cannot be used as names. `self` is not a keyword (5.2).
+
+### 1.4 Literals
+
+- **Integers**: decimal `42`, `1_000_000`; hexadecimal `0xff`; binary `0b1010`. Underscores
+  may separate digits. A literal must fit in a 64-bit signed integer. The literal
+  `9223372036854775808` is allowed only as the operand of unary minus.
+- **Floats**: `3.14`, `1e9`, `2.5e-3`. A float literal has a fraction part, an exponent, or
+  both. Digits are required on both sides of the point, so `1.max(2)` is a method call on
+  an integer.
+- **Characters**: `'a'`, `'\n'`, `'é'`. A character literal is an `Int` literal whose value
+  is the Unicode code point. It takes the same escapes as strings.
+- **Strings**: `"text"`. A string may not contain a raw newline. Escapes:
+  `\n` `\r` `\t` `\0` `\\` `\"` `\'` `\{` `\}`, `\xNN` (one byte, two hex digits) and
+  `\u{N}` (a code point, 1–6 hex digits, written as UTF-8).
+- **Booleans**: `true`, `false`.
+
+### 1.5 String interpolation
+
+Inside a string literal, `{` *expression* `}` is replaced by the text of the expression's
+value (10.4). The expression may contain nested string literals and braces. Write `\{` for
+a literal brace. A `}` outside an interpolation is ordinary text.
+
+```tarn
+"{name} has {items.len()} items, first is {items[0]}"
+```
+
+### 1.6 Newlines
+
+A newline ends a statement, a struct field, an enum variant or a match arm. A newline is
+ignored when any of these holds:
+
+1. The innermost open bracket is `(` or `[`.
+2. The token before it cannot end an expression: a binary or unary operator, `=` or a
+   compound assignment, `,` `.` `:` `->` `=>` `..` `..=`, an opening bracket, or one of the
+   keywords `and or not if else match for in while let var assert fn use pub struct enum test`.
+   `return` is not in this list: `return` followed by a newline returns `()` (6.7).
+3. The next token is `.` `?` `else` `and` `or` `=>` `->` `..` `..=` or a binary operator
+   other than `-`.
+
+Rule 3 lets method chains and long conditions be split before the operator:
+
+```tarn
+let total = prices
+  .filter(fn(p) => p > 0)
+  .fold(0, fn(a, p) => a + p)
+```
+
+A line that begins with `-`, `(` or `[` always starts a new statement.
+
+## 2 Grammar
+
+EBNF. `{ x }` is zero or more, `[ x ]` is optional. `NL` is a significant newline;
+`sep` is `NL` or `,`. Terminals are quoted.
+
+```
+file          = { item }
+item          = use | function | struct | enum | constant | test
+
+use           = "use" module_path [ "." "{" import { "," import } [ "," ] "}" ]
+module_path   = LOWER { "." LOWER }
+import        = LOWER | UPPER
+
+function      = [ "pub" ] "fn" [ UPPER [ type_params ] "." ] LOWER [ type_params ]
+                "(" [ param { "," param } [ "," ] ] ")" [ "->" type ] body
+body          = block | "=>" expr
+type_params   = "[" UPPER { "," UPPER } "]"
+param         = LOWER [ ":" type ]
+
+struct        = [ "pub" ] "struct" UPPER [ type_params ] "{" [ field { sep field } [ sep ] ] "}"
+field         = [ "pub" ] [ "var" ] LOWER ":" type
+enum          = [ "pub" ] "enum" UPPER [ type_params ] "{" [ variant { sep variant } [ sep ] ] "}"
+variant       = UPPER [ "(" variant_field { "," variant_field } [ "," ] ")" ]
+variant_field = [ LOWER ":" ] type
+constant      = [ "pub" ] "let" LOWER [ ":" type ] "=" expr
+test          = "test" STRING block
+
+type          = base_type { "?" }
+base_type     = named_type | tuple_type | fn_type
+named_type    = [ module_path "." ] UPPER [ "[" type { "," type } "]" ]
+tuple_type    = "(" [ type "," type { "," type } [ "," ] ] ")"
+fn_type       = "fn" "(" [ type { "," type } ] ")" [ "->" type ]
+
+block         = "{" { statement NL } [ statement ] "}"
+statement     = let | var | assign | while | for | "break" | "continue" | return | assert | expr
+let           = "let" pattern [ ":" type ] "=" expr [ "else" block ]
+var           = "var" LOWER [ ":" type ] "=" expr
+assign        = expr ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr
+while         = "while" condition block
+for           = "for" pattern "in" expr [ ( ".." | "..=" ) expr ] block
+return        = "return" [ expr ]
+assert        = "assert" expr [ "," expr ]
+condition     = expr | "let" pattern "=" expr
+
+expr          = or_expr
+or_expr       = and_expr { "or" and_expr }
+and_expr      = not_expr { "and" not_expr }
+not_expr      = "not" not_expr | compare
+compare       = bit_or [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) bit_or ]
+bit_or        = bit_xor { "|" bit_xor }
+bit_xor       = bit_and { "^" bit_and }
+bit_and       = shift { "&" shift }
+shift         = sum { ( "<<" | ">>" ) sum }
+sum           = product { ( "+" | "-" ) product }
+product       = unary { ( "*" | "/" | "%" ) unary }
+unary         = ( "-" | "~" ) unary | postfix
+postfix       = primary { "." LOWER | "." UPPER | "." INT | call_args | "[" expr "]" | "?" }
+call_args     = "(" [ arg { "," arg } [ "," ] ] ")"
+arg           = [ LOWER ":" ] expr
+primary       = INT | FLOAT | CHAR | STRING | "true" | "false"
+              | LOWER
+              | UPPER [ "[" type { "," type } "]" ]
+              | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } [ "," ] ")"
+              | "[" [ expr { "," expr } [ "," ] ] "]"
+              | "[" ":" "]" | "[" map_entry { "," map_entry } [ "," ] "]"
+              | if | match | lambda
+map_entry     = expr ":" expr
+if            = "if" condition block [ "else" ( if | block ) ]
+match         = "match" expr "{" [ arm { sep arm } [ sep ] ] "}"
+arm           = pattern [ "if" expr ] "=>" ( expr | block )
+lambda        = "fn" "(" [ param { "," param } [ "," ] ] ")" [ "->" type ] body
+
+pattern       = pattern_alt { "|" pattern_alt }
+pattern_alt   = "_" | LOWER | [ "-" ] INT | CHAR | STRING | "true" | "false"
+              | [ module_path "." ] [ UPPER "." ] UPPER [ "(" pattern { "," pattern } [ "," ] ")" ]
+              | "(" pattern "," pattern { "," pattern } [ "," ] ")"
+```
+
+Notes:
+
+- The comparison operators do not chain: `a < b < c` is an error.
+- A function without a body is allowed only inside the standard library, where it declares
+  an intrinsic.
+- In `postfix`, `"." INT` is tuple field access (`pair.0`).
+- A `{` that follows the expression of an `if`, `while`, `for` or `match` always opens the
+  block. Struct values are built with parentheses (7.6), so there is no ambiguity.
+
+## 3 Modules and names
+
+### 3.1 Files are modules
+
+Every `.tarn` file is a module. The *root* of a program is the directory of the file given
+to the toolchain. `use lexer` loads `lexer.tarn` from the root; `use util.text` loads
+`util/text.tarn`. Paths starting with `std` name the standard library (14).
+
+`use a.b` binds the name `b`. Members are then written `b.name` and `b.Name`.
+`use a.b.{Name, func}` also brings the listed members into scope unqualified. Importing an
+enum by name also brings in its variants (subject to 3.3). A module is loaded once however
+many times it is imported; import cycles are allowed.
+
+Only items marked `pub` are visible outside their module. A struct field is visible
+outside its module only if it is marked `pub`. All variants of a `pub` enum are visible.
+
+### 3.2 Scopes
+
+Items in a module may refer to each other in any order. Inside a function, a name is
+visible from its declaration to the end of the enclosing block. A `let` or `var` may
+shadow an earlier binding of the same name, including one in the same block.
+
+Lookup order for a `LOWER` name: local bindings (innermost first), items of the current
+module, names imported with `use m.{...}`, modules bound by `use`, the prelude (14.1).
+
+Lookup order for an `UPPER` name: type parameters, types of the current module, imported
+types, prelude types; and for variants, 3.3.
+
+### 3.3 Variant lookup
+
+A variant can always be written qualified: `Shape.Circle(1.0)`, `m.Shape.Circle(1.0)`.
+
+Unqualified, `Circle(1.0)` or the pattern `Circle(r)` is resolved as follows. Collect every
+enum in scope that has a variant with that name.
+
+1. If the expected type at that position is one of those enums, that enum is used. In a
+   pattern the expected type is the type of the matched value, so patterns never need
+   qualification.
+2. Otherwise, if exactly one enum has the variant, it is used.
+3. Otherwise the name is ambiguous and must be qualified.
+
+If a struct and a variant in scope share a name, the unqualified name means the struct.
+
+### 3.4 Privacy and construction
+
+A struct can be constructed (7.6) only where all of its fields are visible. A struct with a
+private field can therefore be constructed only in its own module.
+
+## 4 Types
+
+| Type | Values |
+|---|---|
+| `Int` | 64-bit signed integers |
+| `Float` | IEEE 754 binary64 |
+| `Bool` | `true`, `false` |
+| `Str` | immutable byte strings, conventionally UTF-8 |
+| `()` | the unit type, with the single value `()` |
+| `(A, B, ...)` | tuples of two or more values |
+| `List[T]` | growable, mutable sequences |
+| `Map[K, V]` | mutable maps that remember insertion order |
+| `Option[T]`, written `T?` | `Some(T)` or `None` |
+| `Result[T, E]` | `Ok(T)` or `Err(E)` |
+| `fn(A, B) -> R` | functions and closures |
+| `Never` | no values; the type of expressions that do not finish |
+| named types | structs and enums, possibly with type arguments |
+
+`T?` is exactly `Option[T]`; `T??` is `Option[Option[T]]`. In `fn(A) -> B?` the `?`
+belongs to `B`.
+
+There are no implicit conversions between types. `Never` is the one exception: an
+expression of type `Never` (`return`, `break`, `continue`, a call to `panic`) is accepted
+where any type is expected.
+
+`Int`, `Float`, `Bool` and `()` are plain values. All other values are references to
+objects: assigning one or passing it to a function shares the object, it does not copy it.
+`Str`, tuples and enum values are immutable, so sharing is not observable for them.
+
+Two types are the same if they have the same constructor and the same arguments. Named
+types are distinct by declaration; there are no type aliases.
+
+## 5 Declarations
+
+### 5.1 Functions
+
+```tarn
+fn area(w: Float, h: Float) -> Float {
+  w * h
+}
+
+fn double(x: Int) -> Int => x * 2
+```
+
+Parameter types and the return type are always written. An omitted return type means `()`.
+The value of a block body is the value of its last expression (6.1); `=> expr` is short for
+a block containing only `expr`. Parameters are immutable bindings.
+
+A function may have type parameters: `fn first[T](xs: List[T]) -> T?`. Type parameters
+have no bounds; see 10 for what generic code may do with a value of unknown type. Type
+arguments are never written at a call; they are inferred (9).
+
+### 5.2 Methods and associated functions
+
+```tarn
+fn Point.length(self) -> Float { (self.x * self.x + self.y * self.y).sqrt() }
+fn Point.origin() -> Point { Point(x: 0.0, y: 0.0) }
+fn Stack[T].push(self, item: T) { self.items.push(item) }
+```
+
+`fn Type.name(...)` declares a function in the namespace of `Type`. If the first parameter
+is named `self` and has no type, the function is a *method*: `self` has type `Type` (with
+the type parameters listed after the type name) and the function is called as
+`value.name(args)`. Otherwise it is an *associated function*, called as `Type.name(args)`.
+
+For a generic type, the type parameters are listed after the type name in the declaration
+and are in scope in the signature and body. The method may add its own:
+`fn List[T].map[U](self, f: fn(T) -> U) -> List[U]`.
+
+Methods may be declared only in the module that declares the type. Two functions in the
+namespace of one type may not share a name, and a method may not share a name with a field.
+
+### 5.3 Structs
+
+```tarn
+struct Account {
+  owner: Str
+  var balance: Int
+}
+```
+
+Fields are immutable unless declared `var`. A struct value is a reference to an object
+(4): `let b = a` makes `b` and `a` the same account. Generic structs list type parameters:
+`struct Pair[A, B] { first: A, second: B }`.
+
+### 5.4 Enums
+
+```tarn
+enum Shape {
+  Circle(radius: Float)
+  Rect(w: Float, h: Float)
+  Empty
+}
+```
+
+Each variant has zero or more fields. Field names are optional and are documentation only:
+variants are constructed and matched by position. Enums may be generic and recursive
+(`enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`). Enum values are immutable.
+
+### 5.5 Constants
+
+`let max_depth = 64` at the top level declares a constant. The initializer must be a
+constant expression: a literal, another constant, or a unary or binary operator applied to
+constant expressions of type `Int`, `Float`, `Bool` or `Str` (including string literals
+without interpolation). Constants are evaluated at compile time; a constant expression that
+would be a runtime error is a compile error.
+
+### 5.6 Tests
+
+`test "description" { ... }` declares a test. Tests are run by `tarn test` (13.3) and
+ignored otherwise. The body is an ordinary block of type `()`.
+
+## 6 Statements
+
+### 6.1 Blocks
+
+A block is a sequence of statements in braces. Its value is the value of its final
+statement if that is an expression, otherwise `()`. A block opens a scope.
+
+### 6.2 `let` and `var`
+
+`let pattern = expr` evaluates `expr` and binds the names in `pattern` (8). The pattern
+must be irrefutable (it must match every value of the type) unless an `else` block follows:
+
+```tarn
+let (q, r) = divmod(7, 2)
+let Some(user) = find(id) else { return Err("no such user") }
+```
+
+The `else` block must have type `Never`: it must return, break, continue or panic.
+
+`var name = expr` declares a binding that may be assigned later. A type annotation is
+optional on both: `var total: Float = 0.0`.
+
+### 6.3 Assignment
+
+The left side must be a *place*: a `var` binding, a `var` field of a struct value
+(`a.balance`), or an indexed list or map (`xs[i]`, `m[key]`). `x op= e` is `x = x op e`
+with the parts of the place evaluated once. Assignment is a statement, not an expression.
+
+Assigning to `m[key]` inserts the key if it is missing. Assigning to `xs[i]` requires
+`0 <= i < xs.len()`.
+
+### 6.4 `while`
+
+`while cond { ... }` evaluates the block while `cond` is `true`.
+`while let pattern = expr { ... }` evaluates `expr` before each round and continues while it
+matches, with the pattern's names bound in the block.
+
+### 6.5 `for`
+
+```tarn
+for x in items { ... }          // List[T]: each element
+for (key, value) in table { ... } // Map[K, V]: each entry, in insertion order
+for i in 0..n { ... }           // Int range, n excluded
+for i in 1..=n { ... }          // Int range, n included
+```
+
+The pattern must be irrefutable. Range bounds are evaluated once, before the loop.
+
+A list is iterated by index: the loop reads the length again before every element, so
+elements appended during the loop are visited, and removing elements may skip some. A map
+loop iterates over the entries the map had when the loop started; changes made during the
+loop do not affect it.
+
+### 6.6 `break` and `continue`
+
+They apply to the innermost enclosing loop and have type `Never`. They may not cross a
+function or lambda boundary.
+
+### 6.7 `return`
+
+`return expr` returns from the enclosing function or lambda. `return` alone returns `()`;
+the expression, if any, must start on the same line.
+
+### 6.8 `assert`
+
+`assert cond` stops the program with a runtime error if `cond` is `false`.
+`assert cond, message` adds a `Str` message. If the condition is a comparison, the error
+shows both operand values.
+
+## 7 Expressions
+
+Operands are evaluated left to right. Arguments are evaluated before the call.
+
+### 7.1 Operators
+
+From lowest to highest precedence; all binary operators are left-associative except
+comparison, which does not associate.
+
+| Operators | Operand types | Result |
+|---|---|---|
+| `or` | `Bool` | `Bool`; the right side is evaluated only if the left is `false` |
+| `and` | `Bool` | `Bool`; the right side is evaluated only if the left is `true` |
+| `not` | `Bool` | `Bool` |
+| `==` `!=` | any two values of the same type | `Bool` (10.1) |
+| `<` `<=` `>` `>=` | any two values of the same type | `Bool` (10.2) |
+| `\|` `^` `&` | `Int` | `Int`, bitwise |
+| `<<` `>>` | `Int` | `Int`; `>>` is arithmetic |
+| `+` `-` | `Int`, `Float`; `+` also `Str` | same type; `Str + Str` concatenates |
+| `*` `/` `%` | `Int`, `Float` | same type |
+| unary `-` | `Int`, `Float` | same type |
+| unary `~` | `Int` | `Int`, bitwise complement |
+
+Both operands of an arithmetic operator must have the same type; `1 + 2.0` is an error.
+
+**Integer arithmetic** is checked. `+`, `-`, `*` and unary `-` stop the program if the
+result does not fit in 64 bits. `/` truncates toward zero and `%` has the sign of the left
+operand; both stop the program if the right operand is zero, or for the single overflowing
+case `Int.min / -1`. A shift count outside `0..=63` stops the program; bits shifted out by
+`<<` are discarded without error.
+
+**Float arithmetic** follows IEEE 754 and never stops the program. `%` is the remainder of
+truncated division (C `fmod`).
+
+### 7.2 Calls
+
+`f(a, b)` calls a function or a value of function type. `value.name(a)` calls a method
+(5.2); the method is looked up in the namespace of the static type of `value`.
+`Type.name(a)` calls an associated function. To call a function stored in a field, write
+`(value.field)(a)`.
+
+Argument names (`name: value`) are used only when constructing a struct (7.6).
+
+### 7.3 Fields and indexing
+
+`value.field` reads a struct field. `tuple.0` reads a tuple element.
+
+`xs[i]` reads element `i` of a list, `s[i]` reads byte `i` of a string as an `Int`, and
+`m[key]` reads the value stored under a key. A list or string index outside `0..len`, or a
+missing map key, stops the program. Use `get` (14) for a lookup that may fail.
+
+### 7.4 `if`
+
+`if cond { a } else { b }` is an expression. Both blocks must have the same type, which is
+the type of the `if`. Without `else`, the block must have type `()`.
+
+`if let pattern = expr { a } else { b }` matches `expr` against `pattern`; the names bound
+by the pattern are in scope in the first block only.
+
+### 7.5 `match`
+
+```tarn
+match shape {
+  Circle(r) => 3.14159 * r * r
+  Rect(w, h) if w == h => w * w
+  Rect(w, h) => w * h
+  Empty => 0.0
+}
+```
+
+The arms are tried in order; the first whose pattern matches and whose guard (if any) is
+`true` is evaluated. All arms must have the same type. The arms must be *exhaustive*: every
+possible value must be matched by some arm without a guard, or the program is rejected
+with a message that lists a value not covered. An arm that can never be reached is also an
+error.
+
+### 7.6 Constructing values
+
+- **Structs**: `Point(x: 1.0, y: 2.0)`. Every field is given exactly once, by name, in any
+  order. Field expressions are evaluated in the order written.
+- **Enum variants**: `Circle(2.0)`; a variant without fields is written without
+  parentheses: `Empty`.
+- **Tuples**: `(1, "one")`. `(e)` is just `e`; `()` is the unit value.
+- **Lists**: `[1, 2, 3]`, `[]`.
+- **Maps**: `["one": 1, "two": 2]`, `[:]`. If a key appears twice the last value wins, at
+  the position of the first.
+
+### 7.7 Lambdas and closures
+
+`fn(x) => x + 1` and `fn(x: Int) -> Int { x + 1 }` are function values. Parameter and
+return types may be omitted when the expected type is known (9).
+
+A lambda may use `let` bindings, parameters and `self` from the enclosing functions. Their
+values are copied into the closure when the lambda expression is evaluated. A lambda may
+not use an enclosing `var` binding; copy it to a `let` first, or keep shared mutable state
+in a struct or list. `return` inside a lambda returns from the lambda.
+
+A named function may be used as a value: `xs.map(double)`. A method or associated function
+may not; wrap it in a lambda.
+
+### 7.8 The `?` operator
+
+`expr?` unwraps success or returns early with the failure.
+
+- If `expr` has type `Option[T]`: the enclosing function must return `Option[U]` for some
+  `U`. `Some(v)?` is `v`; `None?` returns `None`.
+- If `expr` has type `Result[T, E]`: the enclosing function must return `Result[U, E]` with
+  the same `E`. `Ok(v)?` is `v`; `Err(e)?` returns `Err(e)`.
+
+Inside a lambda, "the enclosing function" is the lambda. To change the error type on the
+way out, use `map_err` (14.5).
+
+## 8 Patterns
+
+| Pattern | Matches |
+|---|---|
+| `_` | anything |
+| `name` | anything, and binds it to `name` (immutable) |
+| `42`, `-1`, `'a'`, `"text"`, `true` | a value equal to the literal |
+| `Variant`, `Variant(p1, p2)` | that variant, if every field matches its sub-pattern |
+| `(p1, p2)` | a tuple whose elements match |
+| `p1 \| p2` | a value that matches either alternative |
+
+A variant pattern must give one sub-pattern per field. Alternatives of `|` may not bind
+names. A name may be bound only once in a pattern. Float literals are not patterns.
+
+Exhaustiveness (7.5, 6.2) is decided on the types alone: `Bool` is covered by `true` and
+`false`; an enum by all of its variants; a tuple when all combinations are covered; `Int`
+and `Str` only by a pattern that matches anything.
+
+## 9 Type inference
+
+Function, method, struct and enum signatures are always written in full. Inside a function
+body, types are inferred:
+
+- A binding takes the type of its initializer unless annotated.
+- Type arguments of generic functions and types are inferred from the arguments and from
+  the expected type.
+- A lambda's parameter and return types are inferred from the expected function type, or
+  from how the surrounding call uses them; otherwise they must be written.
+- The element type of `[]`, the types of `[:]`, and the argument of `None` are inferred
+  from the expected type or from later uses in the same function body.
+
+Inference never crosses a function boundary and never invents a conversion. If a type is
+still unknown at the end of the function body, the program is rejected with a request for
+an annotation.
+
+Integer literals have type `Int`, float literals `Float`; a literal is never reinterpreted
+to fit its context.
+
+## 10 Universal operations
+
+Four operations are defined for every type. Generic code may use them on values whose type
+is a type parameter.
+
+### 10.1 Equality
+
+`a == b` compares structure: numbers and booleans by value (floats by IEEE rules, so NaN is
+not equal to itself); strings byte by byte; tuples, lists, structs and enum values element
+by element (enum values must also be the same variant); maps are equal when they have the
+same keys with equal values, in any order. Two function values are equal only if they are
+the same object. `a != b` is `not (a == b)`.
+
+`same(a, b)` tests identity instead: it is `true` when `a` and `b` are the same object. For
+`Int`, `Float`, `Bool` and `()` it compares values (bit patterns for floats).
+
+Comparing structures that contain themselves does not terminate.
+
+### 10.2 Ordering
+
+`a < b` orders `Int` and `Float` numerically (IEEE for floats: every comparison with NaN is
+`false`), `Bool` with `false < true`, and strings by bytes. Tuples, lists and structs are
+ordered lexicographically, field by field; a shorter list that is a prefix of a longer one
+is smaller. Enum values are ordered first by the declaration order of their variants, then
+by their fields. Inside a structure, two floats where either is NaN count as equal.
+
+Ordering maps or function values is a runtime error.
+
+### 10.3 Hashing
+
+Any value may be a map key. Keys are equal in the sense of 10.1. A key must not be changed
+while it is in a map (for example a list used as a key); doing so makes lookups of that key
+unreliable but is otherwise safe. A float NaN key can be inserted but never found.
+
+### 10.4 Text
+
+`str(x)` and interpolation `"{x}"` produce the same text:
+
+| Type | Text |
+|---|---|
+| `Int` | decimal digits, `-` if negative |
+| `Float` | the shortest decimal that reads back as the same value; always with `.0`, a fraction or an exponent (`1.0`, `0.1`, `1e21`, `1.5e-7`); exponent form when the magnitude is below `1e-4` or at least `1e16`; `NaN`, `inf`, `-inf` |
+| `Bool` | `true`, `false` |
+| `Str` | the bytes themselves |
+| `()` | `()` |
+| tuple | `(a, b)` |
+| list | `[a, b]` |
+| map | `[k: v, k2: v2]`, or `[:]` when empty |
+| struct | `Name(field: value, ...)` |
+| enum value | `Variant` or `Variant(a, b)` |
+| function | `<fn>` |
+
+A string nested inside another value is written quoted, with `"`, `\` and control bytes
+escaped: `str(["a"])` is `["a"]` and `str(Some("x"))` is `Some("x")`.
+
+## 11 Memory
+
+Objects are reference counted. An object is freed as soon as the last reference to it
+disappears; there is no garbage collector and no finalizers, so the moment of freeing is
+not observable by a program.
+
+**Cycles leak.** If objects refer to each other in a cycle (possible only through `var`
+fields, lists and maps), none of them is ever freed. There are no weak references. Break
+the cycle by clearing a field or a collection before dropping the last outside reference.
+
+A native program run with the environment variable `TARN_LEAKS=1` prints the number of
+objects still alive when it exits normally.
+
+## 12 Runtime errors
+
+A runtime error stops the program at once. Standard output written so far is flushed, then
+this is written to standard error and the process exits with status 101:
+
+```
+runtime error: index 7 is out of bounds for a list of length 3
+  at src/main.tarn:12:9
+```
+
+The position is `path:line:column` of the operation, with the path as it was given to the
+toolchain. If the error is raised inside the standard library, the position is that of the
+call that entered the library.
+
+| Cause | Message |
+|---|---|
+| integer overflow | ``integer overflow in `+` `` (and `-`, `*`, `/`, `%`, negation, `abs`, `pow`) |
+| division or remainder by zero | `division by zero` |
+| shift count out of range | `shift count N is out of range` |
+| list index | `index N is out of bounds for a list of length M` |
+| string index | `index N is out of bounds for a string of length M` |
+| missing map key | `key K is not in the map` (K as text, strings quoted) |
+| failed `assert` | `assertion failed: SOURCE`, then the message or the operand values |
+| `panic(msg)` | `msg` |
+| `unwrap` and friends | see 14 |
+| ordering maps or functions | `values of type T cannot be ordered` |
+| float to integer | `float F does not fit in an Int` |
+| recursion too deep | `stack overflow` |
+| allocation failure | `out of memory` |
+
+Runtime errors cannot be caught.
+
+## 13 Programs and tests
+
+### 13.1 `main`
+
+A program is a module with a function `main`. Its signature is one of:
+
+```tarn
+fn main()
+fn main(w: World)
+```
+
+with return type `()`, `Int` or `Result[(), E]` for any `E`.
+
+- Returning `()` or `Ok(())` exits with status 0.
+- Returning an `Int` exits with that status (the operating system keeps the low 8 bits).
+- Returning `Err(e)` writes `error: ` followed by the text of `e` to standard error and
+  exits with status 1.
+
+### 13.2 The world
+
+`main`'s `World` is the program's only source of authority over its surroundings (14.6).
+Code that is not given a capability cannot perform the matching kind of I/O.
+
+### 13.3 Tests
+
+`tarn test path` runs every `test` block in the given file, or in all `.tarn` files under
+the given directory, each as if it were a function `fn() -> ()`. A test fails if it ends
+in a runtime error. The runner prints one line per test and a summary, and exits with
+status 1 if any test failed. Tests have no world; they build a `Sandbox` (14.6) when they
+need one.
+
+## 14 Standard library
+
+The library is written in Tarn over a small set of intrinsics. Positions inside it are
+never reported; see 12.
+
+### 14.1 Prelude
+
+These names are in scope in every module without `use`:
+
+- Types: `Int Float Bool Str List Map Option Result Never`, the variants
+  `Some None Ok Err`, and `World Out In Fs Proc Clock Env Output Sandbox`.
+- Functions:
+
+| Function | Meaning |
+|---|---|
+| `panic(message: Str) -> Never` | stop with a runtime error |
+| `str[T](value: T) -> Str` | text of any value (10.4) |
+| `same[T](a: T, b: T) -> Bool` | identity (10.1) |
+| `debug[T](value: T)` | write the text of a value and the call position to standard error |
+| `min[T](a: T, b: T) -> T`, `max[T](a: T, b: T) -> T` | by the ordering of 10.2 |
+
+### 14.2 `Int` and `Float`
+
+| Method | Meaning |
+|---|---|
+| `Int.abs() -> Int` | absolute value; overflow for `Int.min` |
+| `Int.pow(exp: Int) -> Int` | checked power; `exp` must not be negative |
+| `Int.to_float() -> Float` | nearest float |
+| `Int.wrap_add(o)`, `wrap_sub(o)`, `wrap_mul(o)` | two's-complement arithmetic without overflow checks |
+| `Int.to_hex() -> Str` | lower-case hexadecimal of the 64-bit pattern, no prefix |
+| `Float.abs()`, `floor()`, `ceil()`, `round()`, `trunc()`, `sqrt()` | `round` rounds halves away from zero |
+| `Float.pow(e: Float)`, `exp()`, `ln()`, `sin()`, `cos()` | |
+| `Float.is_nan() -> Bool` | |
+| `Float.to_int() -> Int` | truncates toward zero; runtime error for NaN or out of range |
+| `Float.fixed(digits: Int) -> Str` | text with exactly `digits` (0–30) decimals, rounded half to even on the exact binary value |
+
+Constants `Int.max` and `Int.min` are written as the associated functions `Int.max()` and
+`Int.min()`.
+
+### 14.3 `Str`
+
+Positions and lengths are in bytes.
+
+| Method | Meaning |
+|---|---|
+| `len() -> Int`, `is_empty() -> Bool` | |
+| `slice(start: Int, end: Int) -> Str` | bytes `start..end`; runtime error unless `0 <= start <= end <= len` |
+| `find(part: Str) -> Int?` | position of the first occurrence |
+| `contains(part)`, `starts_with(part)`, `ends_with(part)` | `Bool` |
+| `split(sep: Str) -> List[Str]` | pieces between separators; `sep` must not be empty |
+| `lines() -> List[Str]` | split at `\n`, dropping one trailing `\r` per line and a final empty line |
+| `trim()`, `trim_start()`, `trim_end()` | remove ASCII whitespace |
+| `replace(from: Str, to: Str) -> Str` | every occurrence |
+| `repeat(times: Int) -> Str` | |
+| `to_upper()`, `to_lower()` | ASCII letters only |
+| `pad_left(width: Int)`, `pad_right(width: Int)` | pad with spaces to at least `width` bytes |
+| `to_int() -> Int?` | optional `-`, then decimal digits; `None` on anything else or overflow |
+| `to_float() -> Float?` | decimal float syntax as in 1.4, with optional sign |
+| `bytes() -> List[Int]` | |
+| `chars() -> List[Int]` | code points; an invalid UTF-8 byte yields 65533 |
+| `join(parts: List[Str]) -> Str` | `", ".join(names)` |
+| `Str.from_bytes(bytes: List[Int]) -> Str` | each value must be in `0..=255` |
+| `Str.from_chars(chars: List[Int]) -> Str` | UTF-8 encoding; invalid code points become U+FFFD |
+
+### 14.4 `List[T]` and `Map[K, V]`
+
+| Method | Meaning |
+|---|---|
+| `len()`, `is_empty()` | |
+| `push(item: T)` | append |
+| `pop() -> T?` | remove and return the last element |
+| `get(index: Int) -> T?` | `None` when out of range |
+| `first() -> T?`, `last() -> T?` | |
+| `insert(index: Int, item: T)` | `0 <= index <= len` |
+| `remove(index: Int) -> T` | runtime error when out of range |
+| `clear()` | |
+| `extend(other: List[T])` | append all elements of `other` |
+| `slice(start: Int, end: Int) -> List[T]` | a new list |
+| `copy() -> List[T]` | a new list with the same elements |
+| `contains(item: T) -> Bool`, `index_of(item: T) -> Int?` | by `==` |
+| `reverse()` | in place |
+| `sort()` | in place, stable, by the ordering of 10.2 |
+| `sort_by(less: fn(T, T) -> Bool)` | in place, stable |
+| `map[U](f: fn(T) -> U) -> List[U]` | |
+| `filter(keep: fn(T) -> Bool) -> List[T]` | |
+| `fold[A](start: A, f: fn(A, T) -> A) -> A` | |
+| `each(f: fn(T))` | |
+| `any(test: fn(T) -> Bool)`, `all(test: fn(T) -> Bool)` | `Bool` |
+| `find(test: fn(T) -> Bool) -> T?` | first match |
+
+| Method | Meaning |
+|---|---|
+| `len()`, `is_empty()` | |
+| `get(key: K) -> V?` | |
+| `get_or(key: K, fallback: V) -> V` | |
+| `has(key: K) -> Bool` | |
+| `set(key: K, value: V)` | same as `m[key] = value` |
+| `remove(key: K) -> V?` | |
+| `keys() -> List[K]`, `values() -> List[V]`, `entries() -> List[(K, V)]` | in insertion order |
+| `clear()` | |
+
+Setting an existing key keeps its position. Removing a key and setting it again puts it at
+the end.
+
+### 14.5 `Option[T]` and `Result[T, E]`
+
+```tarn
+pub enum Option[T] { Some(T), None }
+pub enum Result[T, E] { Ok(T), Err(E) }
+```
+
+| Method | Meaning |
+|---|---|
+| `Option.is_some()`, `is_none()` | |
+| `Option.unwrap() -> T` | runtime error `unwrap on None` |
+| `Option.expect(message: Str) -> T` | runtime error `message` |
+| `Option.unwrap_or(fallback: T) -> T` | |
+| `Option.map[U](f: fn(T) -> U) -> U?` | |
+| `Option.ok_or[E](error: E) -> Result[T, E]` | |
+| `Result.is_ok()`, `is_err()` | |
+| `Result.unwrap() -> T` | runtime error `unwrap on Err(...)` with the text of the error |
+| `Result.expect(message: Str) -> T` | runtime error `message: ...` |
+| `Result.unwrap_or(fallback: T) -> T` | |
+| `Result.map[U](f: fn(T) -> U) -> Result[U, E]` | |
+| `Result.map_err[F](f: fn(E) -> F) -> Result[T, F]` | |
+| `Result.ok() -> T?` | |
+
+### 14.6 The world (`std.world`, in the prelude)
+
+```tarn
+pub struct World {
+  pub args: List[Str]   // arguments after the program name
+  pub env: Env
+  pub out: Out          // standard output
+  pub err: Out          // standard error
+  pub input: In         // standard input
+  pub fs: Fs
+  pub proc: Proc
+  pub clock: Clock
+}
+```
+
+The capability types `Out`, `In`, `Fs`, `Proc`, `Clock` and `Env` have private fields, so
+they cannot be constructed outside `std.world` (3.4).
+
+| Method | Meaning |
+|---|---|
+| `Out.write(text: Str)` | write bytes |
+| `Out.print(text: Str)` | write bytes and a newline |
+| `Out.flush()` | output is buffered; it is flushed at exit and before reading input |
+| `In.read_line() -> Str?` | next line without its newline; `None` at end of input |
+| `In.read_all() -> Str` | everything that remains |
+| `In.lines() -> List[Str]` | everything that remains, as lines |
+| `Fs.read(path: Str) -> Result[Str, Str]` | whole file |
+| `Fs.write(path: Str, data: Str) -> Result[(), Str]` | create or replace |
+| `Fs.append(path: Str, data: Str) -> Result[(), Str]` | |
+| `Fs.exists(path: Str) -> Bool`, `Fs.is_dir(path: Str) -> Bool` | |
+| `Fs.list(path: Str) -> Result[List[Str], Str]` | entry names, sorted |
+| `Fs.make_dir(path: Str) -> Result[(), Str]` | |
+| `Fs.remove(path: Str) -> Result[(), Str]` | a file or an empty directory |
+| `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`; paths are relative to it and may not leave it |
+| `Fs.read_only() -> Fs` | the same file system without the writing operations |
+| `Proc.run(program: Str, args: List[Str]) -> Result[Output, Str]` | run to completion, capturing output |
+| `Clock.now_ms() -> Int` | milliseconds since the Unix epoch |
+| `Clock.sleep_ms(ms: Int)` | |
+| `Env.get(name: Str) -> Str?` | |
+
+`Output` is `pub struct Output { pub code: Int, pub out: Str, pub err: Str }`.
+
+Error strings have the form `path: reason`, where the reason is one of
+`no such file or directory`, `permission denied`, `is a directory`, `not a directory`,
+`already exists`, `directory not empty`, `read-only file system`,
+`path leaves the sandbox`, or `error N` with the system error number.
+
+**Sandbox.** `Sandbox.new()` builds a world that is entirely in memory: an empty file
+system, no arguments, no environment, empty input, a clock that starts at 0 and advances
+only by `sleep_ms`, and a `Proc` whose `run` always fails. It needs no capability, because
+it grants none.
+
+| Member | Meaning |
+|---|---|
+| `box.world` | the sandbox `World` |
+| `box.output() -> Str` | everything written to `world.out` so far |
+| `box.errors() -> Str` | everything written to `world.err` so far |
+| `box.set_input(text: Str)` | the contents of `world.input` |
+| `box.set_env(name: Str, value: Str)` | |
+
+Files are seeded through `box.world.fs`, arguments through `box.world.args`.
+
+### 14.7 Other modules
+
+These are imported with `use`.
+
+- `std.json`: `enum Json { Null, Bool(Bool), Num(Float), Text(Str), Arr(List[Json]), Obj(Map[Str, Json]) }`,
+  `parse(text: Str) -> Result[Json, Str]`, `Json.to_str() -> Str` (compact),
+  `Json.pretty(indent: Int) -> Str`.
+- `std.path`: `join(a: Str, b: Str) -> Str`, `base(path: Str) -> Str`,
+  `dir(path: Str) -> Str`, `ext(path: Str) -> Str`.
+- `std.args`: a small flag parser for `World.args`:
+  `parse(args: List[Str], flags: List[Str]) -> Result[Parsed, Str]`.
+
+## 15 Toolchain
+
+```
+tarn run   FILE [ARGS...]     run with the interpreter (--native: compile, then run)
+tarn build FILE [-o OUT]      compile to a static executable (--target linux | aetheros)
+tarn check FILE               report errors without running
+tarn fmt   [--check] FILES    rewrite files in the standard style
+tarn test  PATH               run tests
+tarn repl                     interactive session
+tarn lsp                      language server on standard input/output
+```
+
+Diagnostics go to standard error. `check`, `run` and `build` exit with status 1 if the
+program has errors. The formatter is idempotent: formatting formatted code changes nothing.
+
+## 16 Limits
+
+- Source files up to 4 GiB; at most 255 parameters and 255 fields.
+- The native stack is finite; deep recursion ends in the `stack overflow` runtime error.
+  The depth at which this happens is not specified and differs between backends.
+- On AetherOS: programs have a fixed heap, at most 16 arguments, and no environment
+  variables or wall clock (`now_ms` counts from program start).

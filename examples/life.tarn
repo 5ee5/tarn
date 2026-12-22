@@ -1,0 +1,59 @@
+// Conway's Game of Life on a small grid: nested lists and loops.
+
+fn parse(rows: List[Str]) -> List[List[Bool]] {
+  rows.map(fn(row) => row.bytes().map(fn(c) => c == '#'))
+}
+
+fn neighbours(grid: List[List[Bool]], row: Int, col: Int) -> Int {
+  var count = 0
+  for dr in -1..=1 {
+    for dc in -1..=1 {
+      let r = row + dr
+      let c = col + dc
+      let inside = r >= 0 and r < grid.len() and c >= 0 and c < grid[0].len()
+      if inside and not (dr == 0 and dc == 0) and grid[r][c] {
+        count += 1
+      }
+    }
+  }
+  count
+}
+
+fn step(grid: List[List[Bool]]) -> List[List[Bool]] {
+  let next: List[List[Bool]] = []
+  for r in 0..grid.len() {
+    let line: List[Bool] = []
+    for c in 0..grid[r].len() {
+      let n = neighbours(grid, r, c)
+      line.push(n == 3 or (grid[r][c] and n == 2))
+    }
+    next.push(line)
+  }
+  next
+}
+
+fn show(out: Out, grid: List[List[Bool]]) {
+  for row in grid {
+    out.print("".join(row.map(fn(alive) => if alive { "#" } else { "." })))
+  }
+}
+
+fn population(grid: List[List[Bool]]) -> Int {
+  grid.fold(0, fn(total, row) => total + row.filter(fn(alive) => alive).len())
+}
+
+fn main(w: World) {
+  var grid = parse([
+    ".#....",
+    "..#...",
+    "###...",
+    "......",
+    "......",
+    "......",
+  ])
+  for generation in 0..5 {
+    w.out.print("generation {generation}, population {population(grid)}")
+    show(w.out, grid)
+    grid = step(grid)
+  }
+}
