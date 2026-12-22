@@ -1,0 +1,13 @@
+error: a string pattern is written with double quotes
+ --> tests/errors/syntax/raw_string_pattern.tarn:3:5
+  |
+3 |     `a\b` => 1
+  |     ^^^^^ this is a raw string
+help: write the text as "...", with `\\` for a backslash and `\{` for a brace
+
+error: a test description is written with double quotes
+ --> tests/errors/syntax/raw_string_pattern.tarn:9:6
+  |
+9 | test `raw name` {
+  |      ^^^^^^^^^^ this is a raw string
+help: write `test "what it checks" { ... }`

@@ -1,0 +1,59 @@
+// Characters. A character is its code point, an `Int`, and a character
+// literal such as 'a' is an `Int` literal. These functions sort the ASCII
+// characters into kinds; a code point outside ASCII is of no kind.
+
+pub fn is_digit(c: Int) -> Bool => c >= '0' and c <= '9'
+
+pub fn is_upper(c: Int) -> Bool => c >= 'A' and c <= 'Z'
+
+pub fn is_lower(c: Int) -> Bool => c >= 'a' and c <= 'z'
+
+pub fn is_alpha(c: Int) -> Bool => is_upper(c) or is_lower(c)
+
+pub fn is_alnum(c: Int) -> Bool => is_alpha(c) or is_digit(c)
+
+// A letter, a digit or `_`: what names are made of.
+pub fn is_word(c: Int) -> Bool => is_alnum(c) or c == '_'
+
+// A space, a tab, a line break, or one of the three rarer ones
+// (vertical tab, form feed, carriage return).
+pub fn is_space(c: Int) -> Bool => c == ' ' or (c >= 9 and c <= 13)
+
+// Visible and neither a letter nor a digit.
+pub fn is_punct(c: Int) -> Bool => c > ' ' and c < 127 and not is_alnum(c)
+
+pub fn to_upper(c: Int) -> Int {
+  if is_lower(c) {
+    c - 32
+  } else {
+    c
+  }
+}
+
+pub fn to_lower(c: Int) -> Int {
+  if is_upper(c) {
+    c + 32
+  } else {
+    c
+  }
+}
+
+// What a digit is worth in the given base (2 to 36): `digit('7', 10)` is 7,
+// `digit('f', 16)` is 15, `digit('8', 8)` is nothing.
+pub fn digit(c: Int, base: Int) -> Int? {
+  let value = if is_digit(c) {
+    c - '0'
+  } else if is_alpha(c) {
+    to_lower(c) - 'a' + 10
+  } else {
+    return None
+  }
+  if value < base {
+    Some(value)
+  } else {
+    None
+  }
+}
+
+// The character as a string of its own.
+pub fn to_str(c: Int) -> Str => Str.from_chars([c])

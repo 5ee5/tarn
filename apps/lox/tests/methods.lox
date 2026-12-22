@@ -1,0 +1,63 @@
+// Methods are found when they are used, on the class as it is.
+class Shape {
+  init(name) { this.name = name; }
+  area() { return 0; }
+  describe() { return this.name + " with area " + this.text(this.area()); }
+  text(n) {
+    if (n == 0) return "0";
+    if (n == 12) return "12";
+    if (n == 25) return "25";
+    return "?";
+  }
+}
+class Rect < Shape {
+  init(w, h) { super.init("rect"); this.w = w; this.h = h; }
+  area() { return this.w * this.h; }
+}
+class Square < Rect {
+  init(side) { super.init(side, side); this.name = "square"; }
+}
+print Shape("blob").describe();   // expect: blob with area 0
+print Rect(3, 4).describe();      // expect: rect with area 12
+print Square(5).describe();       // expect: square with area 25
+
+// A method taken out of its instance still belongs to it.
+var r = Rect(3, 4);
+var area = r.area;
+r.w = 6;
+print area();                     // expect: 24
+var other = Rect(1, 1);
+other.borrowed = area;
+print other.borrowed();           // expect: 24
+
+// Methods can be handed around like functions.
+fun twice(f) { return f() + f(); }
+print twice(r.area);              // expect: 48
+print r.area;                     // expect: <fn area>
+print r.init;                     // expect: <fn init>
+
+// Fields are per instance; methods are shared.
+class Tally {
+  init() { this.count = 0; }
+  add() { this.count = this.count + 1; return this.count; }
+}
+var t1 = Tally();
+var t2 = Tally();
+t1.add(); t1.add();
+print t1.add();                   // expect: 3
+print t2.add();                   // expect: 1
+
+// A field can hold anything, also a class or an instance.
+class Holder {}
+var h = Holder();
+h.kind = Tally;
+h.made = h.kind();
+print h.made.add();               // expect: 1
+h.inner = Holder();
+h.inner.value = "deep";
+print h.inner.value;              // expect: deep
+
+// Calling the result of a call of a field.
+fun maker() { fun inner() { return "made"; } return inner; }
+h.maker = maker;
+print h.maker()();                // expect: made

@@ -130,6 +130,11 @@ impl Body<'_, '_> {
                 ast::StrPiece::Lit { value, .. } => {
                     parts.push(self.mk(hir::ExprKind::Str(Rc::from(&value[..])), Ty::Str, span))
                 }
+                ast::StrPiece::Raw(text) => parts.push(self.mk(
+                    hir::ExprKind::Str(Rc::from(text.as_bytes())),
+                    Ty::Str,
+                    span,
+                )),
                 ast::StrPiece::Expr(x) => {
                     let h = self.expr(x, None);
                     if self.shallow(&h.ty) == Ty::Str {

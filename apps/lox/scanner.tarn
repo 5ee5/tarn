@@ -1,0 +1,217 @@
+// Lox source text to tokens.
+
+use std.char
+
+pub enum Kind {
+  LeftParen
+  RightParen
+  LeftBrace
+  RightBrace
+  Comma
+  Dot
+  Minus
+  Plus
+  Semicolon
+  Slash
+  Star
+  Bang
+  BangEqual
+  Equal
+  EqualEqual
+  Greater
+  GreaterEqual
+  Less
+  LessEqual
+  Identifier
+  StringLit
+  NumberLit
+  KwAnd
+  KwClass
+  KwElse
+  KwFalse
+  KwFun
+  KwFor
+  KwIf
+  KwNil
+  KwOr
+  KwPrint
+  KwReturn
+  KwSuper
+  KwThis
+  KwTrue
+  KwVar
+  KwWhile
+  Eof
+}
+
+pub struct Token {
+  pub kind: Kind
+  // The token as written; a string keeps its quotes.
+  pub text: Str
+  pub line: Int
+}
+
+struct Scanner {
+  source: Str
+  tokens: List[Token]
+  errors: List[Str]
+  keywords: Map[Str, Kind]
+  var start: Int
+  var at: Int
+  var line: Int
+}
+
+fn keywords() -> Map[Str, Kind] {
+  [
+    "and": KwAnd,
+    "class": KwClass,
+    "else": KwElse,
+    "false": KwFalse,
+    "for": KwFor,
+    "fun": KwFun,
+    "if": KwIf,
+    "nil": KwNil,
+    "or": KwOr,
+    "print": KwPrint,
+    "return": KwReturn,
+    "super": KwSuper,
+    "this": KwThis,
+    "true": KwTrue,
+    "var": KwVar,
+    "while": KwWhile,
+  ]
+}
+
+// The tokens of a program, ending with `Eof`. What cannot be a token is
+// reported in `errors` and left out.
+pub fn scan(source: Str, errors: List[Str]) -> List[Token] {
+  let s = Scanner(
+    source: source,
+    tokens: [],
+    errors: errors,
+    keywords: keywords(),
+    start: 0,
+    at: 0,
+    line: 1,
+  )
+  while s.at < source.len() {
+    s.start = s.at
+    s.token()
+  }
+  s.tokens.push(Token(kind: Eof, text: "", line: s.line))
+  s.tokens
+}
+
+fn is_alpha(c: Int) -> Bool => char.is_alpha(c) or c == '_'
+
+fn Scanner.add(self, kind: Kind) {
+  self.tokens.push(Token(kind: kind, text: self.source.slice(self.start, self.at), line: self.line))
+}
+
+// The byte at the position, or 0 at the end.
+fn Scanner.peek(self) -> Int {
+  if self.at < self.source.len() {
+    self.source[self.at]
+  } else {
+    0
+  }
+}
+
+fn Scanner.peek_next(self) -> Int {
+  if self.at + 1 < self.source.len() {
+    self.source[self.at + 1]
+  } else {
+    0
+  }
+}
+
+fn Scanner.take(self, c: Int) -> Bool {
+  if self.peek() == c {
+    self.at += 1
+    true
+  } else {
+    false
+  }
+}
+
+fn Scanner.token(self) {
+  let c = self.source[self.at]
+  self.at += 1
+  match c {
+    '(' => self.add(LeftParen)
+    ')' => self.add(RightParen)
+    '\{' => self.add(LeftBrace)
+    '\}' => self.add(RightBrace)
+    ',' => self.add(Comma)
+    '.' => self.add(Dot)
+    '-' => self.add(Minus)
+    '+' => self.add(Plus)
+    ';' => self.add(Semicolon)
+    '*' => self.add(Star)
+    '!' => self.add(if self.take('=') { BangEqual } else { Bang })
+    '=' => self.add(if self.take('=') { EqualEqual } else { Equal })
+    '<' => self.add(if self.take('=') { LessEqual } else { Less })
+    '>' => self.add(if self.take('=') { GreaterEqual } else { Greater })
+    '/' => {
+      if self.take('/') {
+        // A comment runs to the end of the line.
+        while self.at < self.source.len() and self.peek() != '\n' {
+          self.at += 1
+        }
+      } else {
+        self.add(Slash)
+      }
+    }
+    ' ' | '\r' | '\t' => {}
+    '\n' => {
+      self.line += 1
+    }
+    '"' => self.string()
+    _ => {
+      if char.is_digit(c) {
+        self.number()
+      } else if is_alpha(c) {
+        self.identifier()
+      } else {
+        self.errors.push("[line {self.line}] Error: Unexpected character.")
+      }
+    }
+  }
+}
+
+fn Scanner.string(self) {
+  while self.at < self.source.len() and self.peek() != '"' {
+    if self.peek() == '\n' {
+      self.line += 1
+    }
+    self.at += 1
+  }
+  if self.at >= self.source.len() {
+    self.errors.push("[line {self.line}] Error: Unterminated string.")
+    return
+  }
+  self.at += 1
+  self.add(StringLit)
+}
+
+fn Scanner.number(self) {
+  while char.is_digit(self.peek()) {
+    self.at += 1
+  }
+  // A fraction needs a digit after the dot: `1.` is a number and a dot.
+  if self.peek() == '.' and char.is_digit(self.peek_next()) {
+    self.at += 1
+    while char.is_digit(self.peek()) {
+      self.at += 1
+    }
+  }
+  self.add(NumberLit)
+}
+
+fn Scanner.identifier(self) {
+  while is_alpha(self.peek()) or char.is_digit(self.peek()) {
+    self.at += 1
+  }
+  let word = self.source.slice(self.start, self.at)
+  self.add(self.keywords.get_or(word, Identifier))
+}

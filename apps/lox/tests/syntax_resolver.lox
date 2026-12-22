@@ -1,0 +1,19 @@
+// Mistakes found before running, in a program that parses.
+return 1;                 // Error at 'return': Can't return from top-level code.
+{
+  var a = 1;
+  var a = 2;              // Error at 'a': Already a variable with this name in this scope.
+}
+{
+  var b = b;              // Error at 'b': Can't read local variable in its own initializer.
+}
+fun f(x, x) {}            // Error at 'x': Already a variable with this name in this scope.
+print this;               // Error at 'this': Can't use 'this' outside of a class.
+fun g() { return this; }  // Error at 'this': Can't use 'this' outside of a class.
+print super.x;            // Error at 'super': Can't use 'super' outside of a class.
+class A < A {}            // Error at 'A': A class can't inherit from itself.
+class B {
+  init() { return 1; }    // Error at 'return': Can't return a value from an initializer.
+  m() { super.m(); }      // Error at 'super': Can't use 'super' in a class with no superclass.
+}
+print "never runs";

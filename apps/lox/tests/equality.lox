@@ -1,0 +1,41 @@
+// == never fails and never converts.
+print nil == nil;             // expect: true
+print nil == false;           // expect: false
+print true == true;           // expect: true
+print true == 1;              // expect: false
+print 0 == false;             // expect: false
+print "" == false;            // expect: false
+print 1 == 1.0;               // expect: true
+print "1" == 1;               // expect: false
+print "ab" == "a" + "b";      // expect: true
+print nil != nil;             // expect: false
+print 1 != 2;                 // expect: true
+
+fun f() {}
+fun g() {}
+print f == f;                 // expect: true
+print f == g;                 // expect: false
+print clock == clock;         // expect: true
+print f == clock;             // expect: false
+
+class A {}
+class B {}
+print A == A;                 // expect: true
+print A == B;                 // expect: false
+var a = A();
+var same = a;
+print a == same;              // expect: true
+print a == A();               // expect: false
+print a == A;                 // expect: false
+print a != nil;               // expect: true
+
+// Truth: only nil and false are false.
+print !nil;                   // expect: true
+print !false;                 // expect: true
+print !true;                  // expect: false
+print !0;                     // expect: false
+print !"";                    // expect: false
+print !f;                     // expect: false
+print !A;                     // expect: false
+print !a;                     // expect: false
+print !!nil;                  // expect: false

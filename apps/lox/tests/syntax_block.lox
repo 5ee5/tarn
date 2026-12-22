@@ -1,0 +1,8 @@
+{
+  print 1;
+  print ;                 // Error at ';': Expect expression.
+  print 2
+}                         // Error at '}': Expect ';' after value.
+{
+  var a = 1;
+// [line 9] Error at end: Expect '}' after block.

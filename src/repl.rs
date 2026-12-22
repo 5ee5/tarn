@@ -163,8 +163,8 @@ impl Repl {
         self.state = Some(machine.into_state());
     }
 
-    /// True if `input` is not finished: a bracket is still open, or it ends
-    /// in a token that cannot end a statement.
+    /// True if `input` is not finished: a bracket or a raw string is still
+    /// open, or it ends in a token that cannot end a statement.
     pub fn wants_more(input: &str) -> bool {
         let lexed = lexer::lex(FileId(0), input);
         let mut depth = 0i32;
@@ -178,7 +178,7 @@ impl Repl {
             }
             last = Some(&t.kind);
         }
-        depth > 0 || last.is_some_and(lexer::continues_after)
+        depth > 0 || lexed.unclosed_raw || last.is_some_and(lexer::continues_after)
     }
 
     /// Runs one input: a command, or declarations and statements.

@@ -1,0 +1,4 @@
+// The target of an assignment to a field is checked before the value is computed.
+fun value() { print "computed"; return 1; }
+var notAnObject = 1;
+notAnObject.field = value();   // expect runtime error: Only instances have fields.

@@ -1,0 +1,8 @@
+class Base {}
+class Derived < Base {
+  go() {
+    print "going";        // expect: going
+    super.nothing();      // expect runtime error: Undefined property 'nothing'.
+  }
+}
+Derived().go();

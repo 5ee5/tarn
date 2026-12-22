@@ -598,9 +598,10 @@ impl Gen {
     /// (After a number, `.name` would be read as part of the number.)
     fn atom(&mut self, depth: u32) -> (String, bool) {
         if depth >= 5 || !self.spend() {
-            return match self.r.below(5) {
+            return match self.r.below(6) {
                 0 => (self.r.range(0, 1000).to_string(), false),
                 1 => (self.string(depth), true),
+                2 => (self.raw_string(), true),
                 _ => (self.name(), true),
             };
         }
@@ -668,6 +669,39 @@ impl Gen {
             // operator follows it.
             _ => (format!("({})", self.lambda(depth)), true),
         }
+    }
+
+    /// A raw string. Whatever is in it must come out of the formatter
+    /// unchanged, also spaces at the ends of its lines.
+    fn raw_string(&mut self) -> String {
+        let mut s = String::from("`");
+        for _ in 0..self.r.range(0, 4) {
+            s.push_str(self.r.pick(&[
+                "a",
+                "raw",
+                " ",
+                "  ",
+                "\\n",
+                "\\",
+                "{x}",
+                "{",
+                "}",
+                "\"",
+                "'",
+                "// no comment",
+                "\n",
+                " \n",
+                "\n  ",
+                "\n\n",
+                "\t",
+                "(",
+                "]",
+                "\u{e9}",
+                ";",
+            ]));
+        }
+        s.push('`');
+        s
     }
 
     fn string(&mut self, depth: u32) -> String {

@@ -1,0 +1,537 @@
+// Regular expressions, matched without backtracking: the pattern becomes a
+// small program, and the matcher follows all the ways through it at once, so
+// the time is at most (length of text) x (size of pattern).
+//
+// Syntax, close to POSIX extended:
+//
+//   a  .  [a-z0-9_]  [^"]       one character
+//   [[:alpha:][:digit:]_]       named sets inside a class: alpha digit alnum upper
+//                               lower space blank punct xdigit
+//   \d \w \s  \D \W \S          digit, word character, space, and their opposites
+//   \n \t \r  \. \\ \[ ...      escapes; any other escaped character is itself
+//   ^  $  \b                    start and end of the text, edge of a word
+//   ab  a|b  (ab)               sequence, choice, group
+//   a*  a+  a?  a{3}  a{2,}  a{2,5}
+//
+// Text is matched byte by byte, except that `.` takes a whole UTF-8
+// character. A character class holds ASCII characters only.
+
+use std.char
+
+enum Node {
+  Empty
+  Byte(Int)
+  // For each of the 256 bytes, whether it is in the set.
+  Set(List[Bool])
+  Start
+  End
+  WordEdge
+  Cat(List[Node])
+  Alt(List[Node])
+  // At least `min` times, at most `max` times; -1 for no upper limit.
+  Repeat(Node, Int, Int)
+}
+
+enum Inst {
+  One(Int)
+  OneOf(List[Bool])
+  // Try both.
+  Split(Int, Int)
+  Jump(Int)
+  AtStart
+  AtEnd
+  AtWordEdge
+  Match
+}
+
+// A set of positions in the program, in the order they were added.
+struct Threads {
+  at: List[Int]
+  // seen[pc] == stamp: pc is in the set.
+  seen: List[Int]
+  var stamp: Int
+}
+
+pub struct Regex {
+  code: List[Inst]
+  var now: Threads
+  var next: Threads
+}
+
+pub struct Options {
+  pub ignore_case: Bool
+  // The pattern is plain text, not an expression.
+  pub fixed: Bool
+  // A match must not have a word character directly before or after it.
+  pub word: Bool
+  // A match must be the whole text.
+  pub line: Bool
+}
+
+pub fn Options.none() -> Options =>
+  Options(ignore_case: false, fixed: false, word: false, line: false)
+
+// ---- Reading a pattern ----
+
+struct Parser {
+  text: Str
+  fold: Bool
+  var at: Int
+}
+
+// How often a counted repetition may repeat.
+let max_count = 1000
+
+fn empty_set() -> List[Bool] => List.filled(256, false)
+
+fn set_where(member: fn(Int) -> Bool) -> List[Bool] {
+  let set: List[Bool] = []
+  for c in 0..256 {
+    set.push(member(c))
+  }
+  set
+}
+
+fn other_case(c: Int) -> Int {
+  if char.is_lower(c) {
+    char.to_upper(c)
+  } else {
+    char.to_lower(c)
+  }
+}
+
+fn Parser.byte(self, c: Int) -> Node {
+  if self.fold and other_case(c) != c {
+    let set = empty_set()
+    set[c] = true
+    set[other_case(c)] = true
+    Set(set)
+  } else {
+    Byte(c)
+  }
+}
+
+fn Parser.peek(self) -> Int {
+  if self.at < self.text.len() {
+    self.text[self.at]
+  } else {
+    -1
+  }
+}
+
+fn Parser.fail(self, what: Str) -> Str => "{what} (at character {self.at + 1} of the pattern)"
+
+fn Parser.alt(self) -> Result[Node, Str] {
+  let options = [self.cat()?]
+  while self.peek() == '|' {
+    self.at += 1
+    options.push(self.cat()?)
+  }
+  if options.len() == 1 {
+    Ok(options[0])
+  } else {
+    Ok(Alt(options))
+  }
+}
+
+fn Parser.cat(self) -> Result[Node, Str] {
+  let parts: List[Node] = []
+  while self.peek() >= 0 and self.peek() != '|' and self.peek() != ')' {
+    parts.push(self.repeat()?)
+  }
+  if parts.len() == 1 {
+    Ok(parts[0])
+  } else {
+    Ok(Cat(parts))
+  }
+}
+
+fn Parser.repeat(self) -> Result[Node, Str] {
+  var node = self.atom()?
+  while true {
+    let c = self.peek()
+    if c == '*' {
+      node = Repeat(node, 0, -1)
+    } else if c == '+' {
+      node = Repeat(node, 1, -1)
+    } else if c == '?' {
+      node = Repeat(node, 0, 1)
+    } else if c == '\{' {
+      let (min, max) = self.counts()?
+      node = Repeat(node, min, max)
+      continue
+    } else {
+      break
+    }
+    self.at += 1
+  }
+  Ok(node)
+}
+
+fn Parser.count(self) -> Result[Int, Str] {
+  let start = self.at
+  while self.peek() >= '0' and self.peek() <= '9' {
+    self.at += 1
+  }
+  match self.text.slice(start, self.at).to_int() {
+    Some(n) if n <= max_count => Ok(n)
+    Some(_) => Err(self.fail("a repetition count can be at most {max_count}"))
+    None => Err(self.fail("expected a number in `\{...\}`"))
+  }
+}
+
+// At `{`: reads `{m}`, `{m,}` or `{m,n}`.
+fn Parser.counts(self) -> Result[(Int, Int), Str] {
+  self.at += 1
+  let min = self.count()?
+  var max = min
+  if self.peek() == ',' {
+    self.at += 1
+    max = if self.peek() == '\}' { -1 } else { self.count()? }
+  }
+  if self.peek() != '\}' {
+    return Err(self.fail("expected `\}` to close the repetition count"))
+  }
+  self.at += 1
+  if max >= 0 and max < min {
+    return Err(self.fail("the counts of a repetition are the wrong way round"))
+  }
+  Ok((min, max))
+}
+
+fn Parser.atom(self) -> Result[Node, Str] {
+  let c = self.peek()
+  self.at += 1
+  match c {
+    '(' => {
+      let inner = self.alt()?
+      if self.peek() != ')' {
+        return Err(self.fail("expected `)` to close the group"))
+      }
+      self.at += 1
+      Ok(inner)
+    }
+    '[' => self.class()
+    '.' => Ok(any_char())
+    '^' => Ok(Start)
+    '$' => Ok(End)
+    '\\' => self.escape()
+    '*' | '+' | '?' | '\{' => {
+      self.at -= 1
+      Err(self.fail("nothing to repeat"))
+    }
+    _ => Ok(self.byte(c))
+  }
+}
+
+// One whole UTF-8 character other than a newline: a byte that starts a
+// character, then the bytes that continue it.
+fn any_char() -> Node {
+  let first = set_where(fn(c) => c != '\n' and (c & 0xc0) != 0x80)
+  let more = set_where(fn(c) => (c & 0xc0) == 0x80)
+  Cat([Set(first), Repeat(Set(more), 0, -1)])
+}
+
+// The set a letter after a backslash stands for, if it stands for one.
+fn named_set(c: Int) -> List[Bool]? {
+  match c {
+    'd' => Some(set_where(char.is_digit))
+    'D' => Some(set_where(fn(c) => not char.is_digit(c)))
+    'w' => Some(set_where(char.is_word))
+    'W' => Some(set_where(fn(c) => not char.is_word(c)))
+    's' => Some(set_where(char.is_space))
+    'S' => Some(set_where(fn(c) => not char.is_space(c)))
+    _ => None
+  }
+}
+
+// The set with a name in `[:name:]`, if there is one of that name.
+fn posix_set(name: Str) -> List[Bool]? {
+  match name {
+    "alpha" => Some(set_where(char.is_alpha))
+    "digit" => Some(set_where(char.is_digit))
+    "alnum" => Some(set_where(char.is_alnum))
+    "upper" => Some(set_where(char.is_upper))
+    "lower" => Some(set_where(char.is_lower))
+    "space" => Some(set_where(char.is_space))
+    "blank" => Some(set_where(fn(c) => c == ' ' or c == '\t'))
+    "punct" => Some(set_where(char.is_punct))
+    "xdigit" => Some(set_where(fn(c) => char.digit(c, 16).is_some()))
+    _ => None
+  }
+}
+
+// The byte an escaped character stands for.
+fn escaped(c: Int) -> Int {
+  match c {
+    'n' => '\n'
+    't' => '\t'
+    'r' => '\r'
+    _ => c
+  }
+}
+
+// After a backslash.
+fn Parser.escape(self) -> Result[Node, Str] {
+  let c = self.peek()
+  if c < 0 {
+    return Err(self.fail("a pattern cannot end with `\\`"))
+  }
+  self.at += 1
+  if c == 'b' {
+    return Ok(WordEdge)
+  }
+  match named_set(c) {
+    Some(set) => Ok(Set(set))
+    None => Ok(self.byte(escaped(c)))
+  }
+}
+
+// After `[`.
+fn Parser.class(self) -> Result[Node, Str] {
+  let set = empty_set()
+  var negated = false
+  if self.peek() == '^' {
+    negated = true
+    self.at += 1
+  }
+  var first = true
+  while true {
+    var c = self.peek()
+    if c < 0 {
+      return Err(self.fail("expected `]` to close the character class"))
+    }
+    self.at += 1
+    // A `]` directly after the opening is an ordinary character.
+    if c == ']' and not first {
+      break
+    }
+    first = false
+    if c == '[' and self.peek() == ':' {
+      let Some(end) = self.text.slice(self.at, self.text.len()).find(":]") else {
+        return Err(self.fail("expected `:]` to close the name of a set"))
+      }
+      let name = self.text.slice(self.at + 1, self.at + end)
+      let Some(named) = posix_set(name) else {
+        return Err(self.fail("there is no set named `{name}`"))
+      }
+      self.at += end + 2
+      for i in 0..256 {
+        set[i] = set[i] or named[i] or (self.fold and named[other_case(i)])
+      }
+      continue
+    }
+    if c == '\\' {
+      c = self.peek()
+      if c < 0 {
+        return Err(self.fail("expected `]` to close the character class"))
+      }
+      self.at += 1
+      if let Some(named) = named_set(c) {
+        for i in 0..256 {
+          set[i] = set[i] or named[i]
+        }
+        continue
+      }
+      c = escaped(c)
+    }
+    if c >= 128 {
+      return Err(self.fail("a character class can hold ASCII characters only"))
+    }
+    var last = c
+    // `a-z`, but a `-` before the closing `]` is an ordinary character.
+    if self.peek() == '-' and self.at + 1 < self.text.len() and self.text[self.at + 1] != ']' {
+      self.at += 1
+      last = self.peek()
+      self.at += 1
+      if last == '\\' {
+        last = escaped(self.peek())
+        self.at += 1
+      }
+      if last < c or last >= 128 {
+        return Err(self.fail("the ends of a range are the wrong way round"))
+      }
+    }
+    for member in c..=last {
+      set[member] = true
+      if self.fold {
+        set[other_case(member)] = true
+      }
+    }
+  }
+  if negated {
+    for i in 0..256 {
+      set[i] = not set[i]
+    }
+    // A negated set never matches a line break.
+    set['\n'] = false
+  }
+  Ok(Set(set))
+}
+
+fn parse(pattern: Str, options: Options) -> Result[Node, Str] {
+  let p = Parser(text: pattern, fold: options.ignore_case, at: 0)
+  if options.fixed {
+    let bytes: List[Node] = []
+    for i in 0..pattern.len() {
+      bytes.push(p.byte(pattern[i]))
+    }
+    return Ok(Cat(bytes))
+  }
+  let node = p.alt()?
+  if p.at < pattern.len() {
+    // Only a `)` stops the parser early.
+    return Err(p.fail("`)` without a `(` before it"))
+  }
+  Ok(node)
+}
+
+// ---- From a pattern to a program ----
+
+fn emit(code: List[Inst], inst: Inst) -> Int {
+  code.push(inst)
+  code.len() - 1
+}
+
+fn compile(node: Node, code: List[Inst]) {
+  match node {
+    Empty => {}
+    Byte(c) => code.push(One(c))
+    Set(set) => code.push(OneOf(set))
+    Start => code.push(AtStart)
+    End => code.push(AtEnd)
+    WordEdge => code.push(AtWordEdge)
+    Cat(parts) => {
+      for part in parts {
+        compile(part, code)
+      }
+    }
+    Alt(options) => {
+      // split A, next; A; jump end; next: split B, ...; last; end:
+      let jumps: List[Int] = []
+      for i in 0..options.len() {
+        if i + 1 == options.len() {
+          compile(options[i], code)
+        } else {
+          let split = emit(code, Split(0, 0))
+          compile(options[i], code)
+          jumps.push(emit(code, Jump(0)))
+          code[split] = Split(split + 1, code.len())
+        }
+      }
+      for jump in jumps {
+        code[jump] = Jump(code.len())
+      }
+    }
+    Repeat(inner, min, max) => {
+      for _ in 0..min {
+        compile(inner, code)
+      }
+      if max < 0 {
+        // loop: split body, end; body; jump loop; end:
+        let split = emit(code, Split(0, 0))
+        compile(inner, code)
+        code.push(Jump(split))
+        code[split] = Split(split + 1, code.len())
+      } else {
+        // Each further copy may be skipped, to the end.
+        let splits: List[Int] = []
+        for _ in min..max {
+          splits.push(emit(code, Split(0, 0)))
+          compile(inner, code)
+        }
+        for split in splits {
+          code[split] = Split(split + 1, code.len())
+        }
+      }
+    }
+  }
+}
+
+fn Threads.new(size: Int) -> Threads => Threads(at: [], seen: List.filled(size, 0), stamp: 1)
+
+fn Threads.clear(self) {
+  self.at.clear()
+  self.stamp += 1
+}
+
+// The largest program a pattern may become.
+let max_code = 100000
+
+pub fn Regex.new(pattern: Str, options: Options) -> Result[Regex, Str] {
+  var node = parse(pattern, options)?
+  if options.word {
+    let edge = Alt([Start, Set(set_where(fn(c) => not char.is_word(c)))])
+    let other_edge = Alt([End, Set(set_where(fn(c) => not char.is_word(c)))])
+    node = Cat([edge, node, other_edge])
+  }
+  if options.line {
+    node = Cat([Start, node, End])
+  }
+  let code: List[Inst] = []
+  compile(node, code)
+  code.push(Match)
+  if code.len() > max_code {
+    return Err("the pattern is too large")
+  }
+  Ok(Regex(code: code, now: Threads.new(code.len()), next: Threads.new(code.len())))
+}
+
+// ---- Matching ----
+
+fn word_at(text: Str, i: Int) -> Bool => i >= 0 and i < text.len() and char.is_word(text[i])
+
+// Adds the position `pc` to `set`, following everything that takes no
+// character. `at` is where in the text the matcher stands. True if the end of
+// the program can be reached.
+fn Regex.add(self, set: Threads, pc: Int, text: Str, at: Int) -> Bool {
+  if set.seen[pc] == set.stamp {
+    return false
+  }
+  set.seen[pc] = set.stamp
+  match self.code[pc] {
+    Jump(to) => self.add(set, to, text, at)
+    Split(a, b) => self.add(set, a, text, at) or self.add(set, b, text, at)
+    AtStart => at == 0 and self.add(set, pc + 1, text, at)
+    AtEnd => at == text.len() and self.add(set, pc + 1, text, at)
+    AtWordEdge => word_at(text, at - 1) != word_at(text, at) and self.add(set, pc + 1, text, at)
+    Match => true
+    _ => {
+      set.at.push(pc)
+      false
+    }
+  }
+}
+
+// Whether the pattern matches anywhere in `text`.
+pub fn Regex.matches(self, text: Str) -> Bool {
+  let n = text.len()
+  self.now.clear()
+  self.next.clear()
+  for at in 0..=n {
+    // A match may start here.
+    if self.add(self.now, 0, text, at) {
+      return true
+    }
+    if at == n {
+      break
+    }
+    let c = text[at]
+    let threads = self.now.at
+    for pc in threads {
+      let step = match self.code[pc] {
+        One(want) => want == c
+        OneOf(set) => set[c]
+        _ => false
+      }
+      if step and self.add(self.next, pc + 1, text, at + 1) {
+        return true
+      }
+    }
+    let done = self.now
+    self.now = self.next
+    self.next = done
+    self.next.clear()
+  }
+  false
+}

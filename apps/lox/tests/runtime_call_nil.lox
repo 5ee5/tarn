@@ -1,0 +1,4 @@
+class Box {}
+var box = Box();
+box.missing = nil;
+box.missing();            // expect runtime error: Can only call functions and classes.

@@ -1,0 +1,225 @@
+// grep: print the lines that match a pattern.
+//
+//   tarn run apps/grep/grep.tarn [OPTIONS] PATTERN [FILE...]
+//
+// Without files, or for the file `-`, standard input is searched. The exit
+// status is 0 if a line was selected, 1 if none was, 2 if something went
+// wrong.
+
+use std.args
+use regex.{Regex, Options}
+
+let usage = `usage: grep [OPTIONS] PATTERN [FILE...]
+
+  -i, --ignore-case         ASCII letters match either case
+  -v, --invert-match        select the lines that do not match
+  -w, --word-regexp         match whole words only
+  -x, --line-regexp         match whole lines only
+  -F, --fixed-strings       PATTERN is plain text
+  -E, --extended-regexp     accepted and ignored: this is the only syntax
+  -n, --line-number         print the line number with each line
+  -c, --count               print only how many lines were selected
+  -l, --files-with-matches  print only the names of files with selected lines
+  -q, --quiet               print nothing; the exit status tells
+  -r, --recursive           search the files below each directory
+      --help                show this text
+`
+
+fn flags() -> List[Str] =>
+  [
+    "ignore-case|i",
+    "invert-match|v",
+    "word-regexp|w",
+    "line-regexp|x",
+    "fixed-strings|F",
+    "extended-regexp|E",
+    "line-number|n",
+    "count|c",
+    "files-with-matches|l",
+    "quiet|q",
+    "recursive|r",
+    "help",
+  ]
+
+struct Search {
+  out: Out
+  err: Out
+  fs: Fs
+  regex: Regex
+  // Plain text to look for, when no expression is needed for it.
+  literal: Str?
+  invert: Bool
+  numbers: Bool
+  count: Bool
+  names_only: Bool
+  quiet: Bool
+  var with_names: Bool
+  var selected: Bool
+  var failed: Bool
+}
+
+fn has_meta(pattern: Str) -> Bool {
+  for i in 0..pattern.len() {
+    if `.[]()*+?{}|^$\`.contains(pattern.slice(i, i + 1)) {
+      return true
+    }
+  }
+  false
+}
+
+fn Search.line_matches(self, line: Str) -> Bool {
+  let found = match self.literal {
+    Some(text) => line.contains(text)
+    None => self.regex.matches(line)
+  }
+  found != self.invert
+}
+
+// Searches one text. `name` is what to call it in the output.
+fn Search.text(self, name: Str, text: Str) {
+  let binary = text.contains("\0")
+  var count = 0
+  var number = 0
+  for line in text.lines() {
+    number += 1
+    if not self.line_matches(line) {
+      continue
+    }
+    count += 1
+    self.selected = true
+    if self.quiet or self.names_only or binary {
+      break
+    }
+    if self.count {
+      continue
+    }
+    var prefix = ""
+    if self.with_names {
+      prefix = name + ":"
+    }
+    if self.numbers {
+      prefix = "{prefix}{number}:"
+    }
+    self.out.print(prefix + line)
+  }
+  if self.quiet {
+    return
+  }
+  if self.names_only {
+    if count > 0 {
+      self.out.print(name)
+    }
+  } else if self.count {
+    if self.with_names {
+      self.out.print("{name}:{count}")
+    } else {
+      self.out.print(str(count))
+    }
+  } else if binary and count > 0 {
+    self.out.print("Binary file {name} matches")
+  }
+}
+
+fn Search.path(self, path: Str, recursive: Bool) {
+  if self.quiet and self.selected {
+    return
+  }
+  if self.fs.is_dir(path) {
+    if not recursive {
+      self.err.print("grep: {path}: is a directory")
+      self.failed = true
+      return
+    }
+    match self.fs.list(path) {
+      Ok(names) => {
+        for name in names {
+          self.path(if path.ends_with("/") { path + name } else { path + "/" + name }, true)
+        }
+      }
+      Err(reason) => {
+        self.err.print("grep: {reason}")
+        self.failed = true
+      }
+    }
+    return
+  }
+  match self.fs.read(path) {
+    Ok(text) => self.text(path, text)
+    Err(reason) => {
+      self.err.print("grep: {reason}")
+      self.failed = true
+    }
+  }
+}
+
+fn main(w: World) -> Int {
+  let parsed = match args.parse(w.args, flags()) {
+    Ok(p) => p
+    Err(reason) => {
+      w.err.print("grep: {reason}")
+      w.err.print("Try `grep --help`.")
+      return 2
+    }
+  }
+  if parsed.has("help") {
+    w.out.write(usage)
+    return 0
+  }
+  if parsed.rest.is_empty() {
+    w.err.print("grep: no pattern given")
+    w.err.print("Try `grep --help`.")
+    return 2
+  }
+  let pattern = parsed.rest[0]
+  let files = parsed.rest.slice(1, parsed.rest.len())
+  let options = Options(
+    ignore_case: parsed.has("ignore-case"),
+    fixed: parsed.has("fixed-strings"),
+    word: parsed.has("word-regexp"),
+    line: parsed.has("line-regexp"),
+  )
+  let regex = match Regex.new(pattern, options) {
+    Ok(r) => r
+    Err(reason) => {
+      w.err.print("grep: {reason}")
+      return 2
+    }
+  }
+  let special = options.ignore_case or options.word or options.line
+  let plain = not special and (options.fixed or not has_meta(pattern))
+  let recursive = parsed.has("recursive")
+  let search = Search(
+    out: w.out,
+    err: w.err,
+    fs: w.fs,
+    regex: regex,
+    literal: if plain { Some(pattern) } else { None },
+    invert: parsed.has("invert-match"),
+    numbers: parsed.has("line-number"),
+    count: parsed.has("count"),
+    names_only: parsed.has("files-with-matches"),
+    quiet: parsed.has("quiet"),
+    with_names: files.len() > 1 or recursive,
+    selected: false,
+    failed: false,
+  )
+  if files.is_empty() and recursive {
+    search.path(".", true)
+  } else if files.is_empty() {
+    search.text("(standard input)", w.input.read_all())
+  }
+  for file in files {
+    if file == "-" {
+      search.text("(standard input)", w.input.read_all())
+    } else {
+      search.path(file, recursive)
+    }
+  }
+  if search.failed {
+    2
+  } else if search.selected {
+    0
+  } else {
+    1
+  }
+}

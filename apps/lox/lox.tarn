@@ -1,0 +1,53 @@
+// A tree-walking interpreter for Lox, the language of the book "Crafting
+// Interpreters" by Robert Nystrom.
+//
+//   tarn run apps/lox/lox.tarn script.lox
+//
+// Exit status: 0, 65 if the script has syntax errors, 70 if it stopped with
+// a runtime error, 64 for wrong usage and 66 if the file cannot be read.
+
+use scanner
+use parser
+use resolver
+use interp.{Lox}
+
+// Runs a Lox program with the given world; returns the exit status.
+pub fn run(source: Str, w: World) -> Int {
+  let errors: List[Str] = []
+  let tokens = scanner.scan(source, errors)
+  let program = parser.parse(tokens, errors)
+  if not errors.is_empty() {
+    for e in errors {
+      w.err.print(e)
+    }
+    return 65
+  }
+  let places = resolver.resolve(program, errors)
+  if not errors.is_empty() {
+    for e in errors {
+      w.err.print(e)
+    }
+    return 65
+  }
+  match Lox.new(w.out, w.clock, places).run(program) {
+    Ok(_) => 0
+    Err(failure) => {
+      w.err.print("{failure.message}\n[line {failure.line}]")
+      70
+    }
+  }
+}
+
+fn main(w: World) -> Int {
+  if w.args.len() != 1 {
+    w.err.print("usage: lox SCRIPT")
+    return 64
+  }
+  match w.fs.read(w.args[0]) {
+    Ok(source) => run(source, w)
+    Err(reason) => {
+      w.err.print(reason)
+      66
+    }
+  }
+}

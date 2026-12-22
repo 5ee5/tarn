@@ -1,0 +1,6 @@
+// The line is where the error happened, however deep in calls.
+fun inner(x) {
+  return x + nil;         // expect runtime error: Operands must be two numbers or two strings.
+}
+fun outer(x) { return inner(x); }
+print outer(1);

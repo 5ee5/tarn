@@ -36,7 +36,7 @@ fn main(w: World) -> Result[(), Str] {
     "first: {first.get("name").unwrap().as_str().unwrap()}, {first.get("size").unwrap().as_int().unwrap()} bytes",
   )
 
-  match json.parse("\{\"a\": [1, 2,, 3]\}") {
+  match json.parse(`{"a": [1, 2,, 3]}`) {
     Ok(_) => w.out.print("accepted?")
     Err(e) => w.out.print("refused: {e}")
   }

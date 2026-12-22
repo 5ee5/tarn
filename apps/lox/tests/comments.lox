@@ -1,0 +1,6 @@
+// Comments end with their line, and may contain anything: "unclosed, @, {.
+print "a"; // expect: a
+print "b // not a comment"; // expect: b // not a comment
+print 4 / 2; // expect: 2
+//
+print "end"; // expect: end

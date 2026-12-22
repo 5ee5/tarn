@@ -102,6 +102,7 @@ impl Checker<'_> {
                 for p in pieces {
                     match p {
                         ast::StrPiece::Lit { value, .. } => bytes.extend_from_slice(value),
+                        ast::StrPiece::Raw(text) => bytes.extend_from_slice(text.as_bytes()),
                         ast::StrPiece::Expr(_) => return not_const(self, "string interpolation"),
                     }
                 }

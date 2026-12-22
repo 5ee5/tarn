@@ -1,4 +1,5 @@
 fn main(w: World) {
   w.out.print('hello')
-  let s = `raw`
+  let s = `raw strings need two backquotes
+  w.out.print(s)
 }

@@ -104,6 +104,8 @@ pub enum StrTok {
     },
     /// `{ ... }`: the tokens between the braces, ending in `Eof`.
     Interp { tokens: Vec<Token>, span: Span },
+    /// The whole of a raw string, `` `text` ``: no escapes, no interpolation.
+    Raw { text: String, span: Span },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +125,8 @@ pub struct Lexed {
     pub tokens: Vec<Token>,
     pub comments: Vec<Comment>,
     pub errors: Vec<Diagnostic>,
+    /// The text ends inside a raw string: more lines may close it.
+    pub unclosed_raw: bool,
 }
 
 /// Lexes a whole file. The result always ends with an `Eof` token.
@@ -137,6 +141,7 @@ pub fn lex(file: FileId, text: &str) -> Lexed {
         errors: Vec::new(),
         semicolons: 0,
         interp_depth: 0,
+        unclosed_raw: false,
     };
     let mut tokens = Vec::new();
     loop {
@@ -152,6 +157,7 @@ pub fn lex(file: FileId, text: &str) -> Lexed {
         tokens,
         comments: lx.comments,
         errors: lx.errors,
+        unclosed_raw: lx.unclosed_raw,
     }
 }
 
@@ -198,6 +204,7 @@ struct Lexer<'a> {
     semicolons: usize,
     /// How many string interpolations enclose the cursor.
     interp_depth: u32,
+    unclosed_raw: bool,
 }
 
 /// Interpolations nest by recursion; this bound keeps hostile input from
@@ -306,6 +313,10 @@ impl<'a> Lexer<'a> {
             b'"' => {
                 self.pos += 1;
                 self.string(start)
+            }
+            b'`' => {
+                self.pos += 1;
+                self.raw_string(start)
             }
             b'\'' => {
                 self.pos += 1;
@@ -421,21 +432,6 @@ impl<'a> Lexer<'a> {
                 // lexer stays on a boundary.
                 let ch = self.text[start..].chars().next().unwrap_or('?');
                 self.pos += ch.len_utf8();
-                if ch == '`' {
-                    // Take a whole `quoted` word as one mistake.
-                    let rest = &self.text[self.pos..];
-                    let line = rest.find('\n').map_or(rest, |i| &rest[..i]);
-                    if let Some(close) = line.find('`') {
-                        self.pos += close + 1;
-                    }
-                    let span = self.span(start, self.pos);
-                    self.error(
-                        Diagnostic::error(span, "backquotes are not used in Tarn")
-                            .label("not a string")
-                            .help("strings are written with double quotes: \"text\""),
-                    );
-                    return Error;
-                }
                 let span = self.span(start, self.pos);
                 let d = if ch.is_ascii() {
                     Diagnostic::error(
@@ -673,6 +669,35 @@ impl<'a> Lexer<'a> {
                 return None;
             }
         })
+    }
+
+    /// Lexes the rest of a raw string; the opening backquote is consumed.
+    /// Everything up to the next backquote is the string, line breaks
+    /// included.
+    fn raw_string(&mut self, start: usize) -> TokenKind {
+        let Some(len) = self.text[self.pos..].find('`') else {
+            // Report it where it opens: the rest of the file is no help.
+            let line_end = self.text[start..]
+                .find('\n')
+                .map_or(self.text.len(), |i| start + i);
+            let span = self.span(start, line_end);
+            self.error(
+                Diagnostic::error(span, "this raw string is never closed")
+                    .label("the closing backquote is missing")
+                    .help("a raw string runs from one ` to the next, also over several lines"),
+            );
+            // Go on with the next line, so that this mistake does not hide
+            // the brackets and the errors of the rest of the file.
+            self.pos = line_end;
+            self.unclosed_raw = true;
+            return TokenKind::Error;
+        };
+        let text = self.text[self.pos..self.pos + len].to_string();
+        self.pos += len + 1;
+        TokenKind::Str(vec![StrTok::Raw {
+            text,
+            span: self.span(start, self.pos),
+        }])
     }
 
     /// Lexes the rest of a string literal; the opening quote is consumed.
@@ -1088,6 +1113,42 @@ mod tests {
 
     fn lower(s: &str) -> TokenKind {
         Lower(s.to_string())
+    }
+
+    #[test]
+    fn raw_strings_take_everything_up_to_the_next_backquote() {
+        let text_of = |src: &str| match kinds(src).first() {
+            Some(Str(parts)) => match parts.as_slice() {
+                [StrTok::Raw { text, .. }] => text.clone(),
+                other => panic!("not a raw string: {other:?}"),
+            },
+            other => panic!("not a string: {other:?}"),
+        };
+        assert_eq!(text_of("`plain`"), "plain");
+        assert_eq!(text_of("``"), "");
+        assert_eq!(
+            text_of(r#"`a\nb {c} "d" 'e' // f`"#),
+            r#"a\nb {c} "d" 'e' // f"#
+        );
+        assert_eq!(text_of("`one\n  two\n`"), "one\n  two\n");
+        assert_eq!(text_of("`h\u{e9}`"), "h\u{e9}");
+        // The line breaks inside are not statement ends, and what follows is.
+        assert_eq!(kinds("a = `x\ny`\nb").len(), kinds("a = \"x y\"\nb").len());
+        // Two raw strings side by side are two tokens.
+        assert_eq!(kinds("`a``b`").len(), 3);
+    }
+
+    #[test]
+    fn a_raw_string_without_an_end_is_one_error() {
+        assert_eq!(
+            errors("x = `open\nmore\n\"text\""),
+            vec!["this raw string is never closed"]
+        );
+        // The lines after it are read as usual.
+        assert_eq!(errors("x = `open\ny = 'ab'").len(), 2);
+        assert!(lex(FileId(0), "`open").unclosed_raw);
+        assert!(!lex(FileId(0), "`closed`").unclosed_raw);
+        assert!(!lex(FileId(0), "\"open").unclosed_raw);
     }
 
     #[test]

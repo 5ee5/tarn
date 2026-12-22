@@ -1155,6 +1155,16 @@ impl<'a> Parser<'a> {
             [StrTok::Lit { raw, value, .. }] => {
                 (raw.clone(), String::from_utf8_lossy(value).into_owned())
             }
+            [StrTok::Raw { .. }] => {
+                let d = Diagnostic::error(
+                    name_span,
+                    "a test description is written with double quotes",
+                )
+                .label("this is a raw string")
+                .help("write `test \"what it checks\" { ... }`");
+                self.soft(d);
+                (String::new(), String::new())
+            }
             _ => {
                 let d = Diagnostic::error(name_span, "a test description cannot contain `{...}`")
                     .label("plain text expected")
@@ -2037,6 +2047,7 @@ impl<'a> Parser<'a> {
                         StrTok::Interp { tokens, .. } => {
                             pieces.push(StrPiece::Expr(self.interpolated(tokens)));
                         }
+                        StrTok::Raw { text, .. } => pieces.push(StrPiece::Raw(text)),
                     }
                 }
                 self.mk(ExprKind::Str(pieces), start)
@@ -2637,6 +2648,13 @@ impl<'a> Parser<'a> {
                         },
                         start,
                     ),
+                    [StrTok::Raw { .. }] => {
+                        let d = Diagnostic::error(start, "a string pattern is written with double quotes")
+                            .label("this is a raw string")
+                            .help("write the text as \"...\", with `\\\\` for a backslash and `\\{` for a brace");
+                        self.soft(d);
+                        self.mk_pat(PatKind::Error, start)
+                    }
                     _ => {
                         let d = Diagnostic::error(start, "a string pattern cannot contain `{...}`")
                             .label("patterns compare against fixed text")

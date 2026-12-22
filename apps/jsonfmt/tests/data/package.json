@@ -1,0 +1,6 @@
+{"name":"tarn-example","version":"1.2.3","private":true,
+ "scripts":{"build":"tarn build src/main.tarn","test":"tarn test tests"},
+ "keywords":[],"authors":[{"name":"Ada","email":null},{"name":"Grace","email":"grace@example.org"}],
+ "limits":{"depth":500,"ratio":0.75,"big":1e21,"small":-2.5e-7,"zero":0,"negative":-12},
+   "nested":[[1,[2,[3,[]]]],{}],
+ "text":"quotes \" and \\ and \u00e9 and \ud83c\udf89 and tab\t"}

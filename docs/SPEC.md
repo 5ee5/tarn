@@ -54,6 +54,11 @@ These 23 words cannot be used as names. `self` is not a keyword (5.2).
 - **Strings**: `"text"`. A string may not contain a raw newline. Escapes:
   `\n` `\r` `\t` `\0` `\\` `\"` `\'` `\{` `\}`, `\xNN` (one byte, two hex digits) and
   `\u{N}` (a code point, 1–6 hex digits, written as UTF-8).
+- **Raw strings**: `` `text` ``. Everything between the two backquotes is the string,
+  exactly as written: a backslash is a backslash, a brace is a brace, and line breaks are
+  part of the text, so a raw string may run over several lines. It cannot contain a
+  backquote. A raw string is a `Str` literal like any other and may be used in a
+  constant (5.4); it cannot be a pattern or the description of a test.
 - **Booleans**: `true`, `false`.
 
 ### 1.5 String interpolation
@@ -148,7 +153,7 @@ unary         = ( "-" | "~" ) unary | postfix
 postfix       = primary { "." LOWER | "." UPPER | "." INT | call_args | "[" expr "]" | "?" }
 call_args     = "(" [ arg { "," arg } [ "," ] ] ")"
 arg           = [ LOWER ":" ] expr
-primary       = INT | FLOAT | CHAR | STRING | "true" | "false"
+primary       = INT | FLOAT | CHAR | STRING | RAW_STRING | "true" | "false"
               | LOWER
               | UPPER [ "[" type { "," type } "]" ]
               | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } [ "," ] ")"
@@ -922,7 +927,7 @@ Files are seeded through `box.world.fs`, arguments through `box.world.args`.
 
 ### 14.7 Other modules
 
-These are imported with `use`. All three are written in Tarn.
+These are imported with `use`. All four are written in Tarn.
 
 **`std.json`** reads and writes JSON (RFC 8259).
 
@@ -965,6 +970,22 @@ the file system.
 | `stem(path: Str) -> Str` | the last piece without its extension |
 | `is_absolute(path: Str) -> Bool` | starts with `/` |
 | `clean(path: Str) -> Str` | the shortest path that means the same: no empty pieces, no `.`, and `..` removes the piece before it. A relative path may keep `..` at its start; the result is never empty (`"."`) |
+
+**`std.char`** sorts characters into kinds. A character is its code point, an `Int`
+(1.4). These functions know the ASCII characters; a code point outside ASCII is of no
+kind and has no other case.
+
+| Function | Meaning |
+|---|---|
+| `is_digit(c: Int) -> Bool` | `0` to `9` |
+| `is_upper(c)`, `is_lower(c)`, `is_alpha(c)` | letters `A` to `Z`, `a` to `z`, either |
+| `is_alnum(c)` | a letter or a digit |
+| `is_word(c)` | a letter, a digit or `_` |
+| `is_space(c)` | space, tab, line feed, vertical tab, form feed, carriage return |
+| `is_punct(c)` | visible and neither a letter nor a digit |
+| `to_upper(c: Int) -> Int`, `to_lower(c: Int) -> Int` | the other case of a letter; anything else unchanged |
+| `digit(c: Int, base: Int) -> Int?` | what the digit is worth in a base from 2 to 36: `digit('f', 16) == Some(15)`, `digit('8', 8) == None` |
+| `to_str(c: Int) -> Str` | the character as a string, in UTF-8 |
 
 **`std.args`** is a small parser for `World.args`.
 
@@ -1040,6 +1061,8 @@ file with syntax errors is reported and left alone.
   inside a string interpolation, which has to stay on its line.
 - Comments stay where they are: before the line they precede, or at the end of the line
   they follow.
+- A raw string is kept character for character, also where it runs over several lines:
+  its lines are text, not code, and are never indented or trimmed.
 - The layout depends only on the code and its comments, with two exceptions: blank lines
   between statements are kept (at most one in a row), and a list or map literal written
   with a line break after `[` stays one element per line.
@@ -1062,7 +1085,7 @@ meaning of a program: the formatted file has the same syntax tree as the origina
   from: a closure made from a function that was later replaced still runs the old code.
   A variable whose type is declared again is forgotten, with a note.
 - The session has a `World`, in the variable `w`.
-- An input goes on to the next line while a bracket is open or the line ends in a token
+- An input goes on to the next line while a bracket or a raw string is open or the line ends in a token
   that cannot end a statement (1.6); an empty line ends it regardless.
 - An input with errors changes nothing. A runtime error ends the input, not the session;
   variables keep the values they had before the input, but changes already made to shared

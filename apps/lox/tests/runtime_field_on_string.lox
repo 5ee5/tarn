@@ -1,0 +1,2 @@
+var s = "text";
+s.length = 4;             // expect runtime error: Only instances have fields.

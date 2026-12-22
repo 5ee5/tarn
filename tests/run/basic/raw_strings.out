@@ -1,0 +1,14 @@
+usage: tool [OPTIONS]
+
+  -h   show this {text}, with "quotes" and \n kept
+pattern: [\d+\.\d+] 8
+empty: [] 0
+json: [{"a": [1, 2], "b": "x"}] 23
+joined: [a\\b] 4
+unicode: [héllo → ✓] 14
+3 ["first", "  second, indented", "third"]
+inside 18 too
+true true true true
+["key": "value", "{": "}"]
+quoted "text" and a \ backslash
+["\n", "\t"]

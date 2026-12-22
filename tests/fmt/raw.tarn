@@ -1,0 +1,18 @@
+// Raw strings are kept exactly as written; the code around them is laid out as usual.
+let   usage = `usage: tool [OPTIONS]
+
+  -h    help   
+	a tab, and spaces at the end of the line above
+`
+
+fn main(w: World) {
+        let pattern   =   `\d+ {x} "q"`
+    w.out.print( `one line`  )
+  let rows = [ `a`, `b
+c`, `d` ]
+      let long = some_function_with_a_long_name(first_argument, `a raw string that makes this call too wide for one line`, third)
+  let text = f(`first line
+second line`, 2)
+  if pattern == `` { w.out.print(`empty`) }
+  let x = `a` + `b` // a comment after raw strings
+}

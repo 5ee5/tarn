@@ -57,8 +57,33 @@ core::arch::global_asm!(
     .globl memcpy
 memcpy:
     mov rax, rdi
+    cmp rdx, 64
+    ja 3f
+    // Short copies, which are most of them: eight bytes at a time, then
+    // the rest one by one. `rep movsb` takes long to start.
+    cmp rdx, 8
+    jb 2f
+1:
+    mov rcx, [rsi]
+    mov [rdi], rcx
+    add rsi, 8
+    add rdi, 8
+    sub rdx, 8
+    cmp rdx, 8
+    jae 1b
+2:
+    test rdx, rdx
+    jz 4f
+    movzx ecx, byte ptr [rsi]
+    mov [rdi], cl
+    inc rsi
+    inc rdi
+    dec rdx
+    jmp 2b
+3:
     mov rcx, rdx
     rep movsb
+4:
     ret
 
     .globl memmove
@@ -91,15 +116,32 @@ memset:
 memcmp:
 bcmp:
     xor eax, eax
+    cmp rdx, 8
+    jb 2f
+1:
+    // Eight bytes at a time while they are equal.
+    mov rcx, [rdi]
+    cmp rcx, [rsi]
+    jne 3f
+    add rdi, 8
+    add rsi, 8
+    sub rdx, 8
+    cmp rdx, 8
+    jae 1b
+2:
     test rdx, rdx
-    jz 3f
-    mov rcx, rdx
-    repe cmpsb
-    je 3f
-    movzx eax, byte ptr [rdi - 1]
-    movzx ecx, byte ptr [rsi - 1]
-    sub eax, ecx
+    jz 4f
 3:
+    // The rest, or the eight bytes that hold the difference, one by one.
+    movzx eax, byte ptr [rdi]
+    movzx ecx, byte ptr [rsi]
+    sub eax, ecx
+    jne 4f
+    inc rdi
+    inc rsi
+    dec rdx
+    jnz 3b
+4:
     ret
 
     .globl strlen

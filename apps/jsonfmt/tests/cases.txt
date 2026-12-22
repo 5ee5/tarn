@@ -1,0 +1,227 @@
+# jsonfmt, run on the files in apps/jsonfmt/tests/data. See tests/apps.rs for the format.
+
+$ jsonfmt apps/jsonfmt/tests/data/package.json
+> {
+>   "name": "tarn-example",
+>   "version": "1.2.3",
+>   "private": true,
+>   "scripts": {
+>     "build": "tarn build src/main.tarn",
+>     "test": "tarn test tests"
+>   },
+>   "keywords": [],
+>   "authors": [
+>     {
+>       "name": "Ada",
+>       "email": null
+>     },
+>     {
+>       "name": "Grace",
+>       "email": "grace@example.org"
+>     }
+>   ],
+>   "limits": {
+>     "depth": 500,
+>     "ratio": 0.75,
+>     "big": 1e21,
+>     "small": -2.5e-7,
+>     "zero": 0,
+>     "negative": -12
+>   },
+>   "nested": [
+>     [
+>       1,
+>       [
+>         2,
+>         [
+>           3,
+>           []
+>         ]
+>       ]
+>     ],
+>     {}
+>   ],
+>   "text": "quotes \" and \\ and é and 🎉 and tab\t"
+> }
+
+$ jsonfmt --compact apps/jsonfmt/tests/data/package.json
+> {"name":"tarn-example","version":"1.2.3","private":true,"scripts":{"build":"tarn build src/main.tarn","test":"tarn test tests"},"keywords":[],"authors":[{"name":"Ada","email":null},{"name":"Grace","email":"grace@example.org"}],"limits":{"depth":500,"ratio":0.75,"big":1e21,"small":-2.5e-7,"zero":0,"negative":-12},"nested":[[1,[2,[3,[]]]],{}],"text":"quotes \" and \\ and é and 🎉 and tab\t"}
+
+$ jsonfmt -n 4 apps/jsonfmt/tests/data/keys.json
+> {
+>     "b": 1,
+>     "a": {
+>         "z": [],
+>         "y": {
+>             "k": 2,
+>             "j": 1
+>         }
+>     },
+>     "c": [
+>         {
+>             "q": 1,
+>             "p": 2
+>         }
+>     ]
+> }
+
+$ jsonfmt --indent=0 apps/jsonfmt/tests/data/keys.json
+> {
+> "b": 1,
+> "a": {
+> "z": [],
+> "y": {
+> "k": 2,
+> "j": 1
+> }
+> },
+> "c": [
+> {
+> "q": 1,
+> "p": 2
+> }
+> ]
+> }
+
+$ jsonfmt -s apps/jsonfmt/tests/data/keys.json
+> {
+>   "a": {
+>     "y": {
+>       "j": 1,
+>       "k": 2
+>     },
+>     "z": []
+>   },
+>   "b": 1,
+>   "c": [
+>     {
+>       "p": 2,
+>       "q": 1
+>     }
+>   ]
+> }
+
+$ jsonfmt -sc apps/jsonfmt/tests/data/keys.json
+> {"a":{"y":{"j":1,"k":2},"z":[]},"b":1,"c":[{"p":2,"q":1}]}
+
+$ jsonfmt apps/jsonfmt/tests/data/tidy.json
+> {
+>   "a": 1,
+>   "b": [
+>     true,
+>     false,
+>     null
+>   ]
+> }
+
+$ jsonfmt apps/jsonfmt/tests/data/scalar.json
+> "just a string"
+
+$ jsonfmt -c apps/jsonfmt/tests/data/tidy.json apps/jsonfmt/tests/data/scalar.json
+> {"a":1,"b":[true,false,null]}
+> "just a string"
+
+$ jsonfmt --check apps/jsonfmt/tests/data/tidy.json
+
+$ jsonfmt --check apps/jsonfmt/tests/data/tidy.json apps/jsonfmt/tests/data/keys.json apps/jsonfmt/tests/data/package.json
+> apps/jsonfmt/tests/data/keys.json
+> apps/jsonfmt/tests/data/package.json
+? 1
+
+$ jsonfmt --check -n 3 apps/jsonfmt/tests/data/tidy.json
+> apps/jsonfmt/tests/data/tidy.json
+? 1
+
+$ jsonfmt apps/jsonfmt/tests/data/broken.json
+! jsonfmt: apps/jsonfmt/tests/data/broken.json: line 1, column 6: expected `,` or `]` after a value of the array
+? 2
+
+$ jsonfmt apps/jsonfmt/tests/data/broken.json apps/jsonfmt/tests/data/tidy.json
+> {
+>   "a": 1,
+>   "b": [
+>     true,
+>     false,
+>     null
+>   ]
+> }
+! jsonfmt: apps/jsonfmt/tests/data/broken.json: line 1, column 6: expected `,` or `]` after a value of the array
+? 2
+
+$ jsonfmt --check apps/jsonfmt/tests/data/broken.json
+! jsonfmt: apps/jsonfmt/tests/data/broken.json: line 1, column 6: expected `,` or `]` after a value of the array
+? 2
+
+$ jsonfmt apps/jsonfmt/tests/data/no-such.json
+! jsonfmt: apps/jsonfmt/tests/data/no-such.json: no such file or directory
+? 2
+
+$ jsonfmt
+< {"from": "standard input",
+<  "list": [1, 2, 3]}
+> {
+>   "from": "standard input",
+>   "list": [
+>     1,
+>     2,
+>     3
+>   ]
+> }
+
+$ jsonfmt -c
+< [ 1 , [ 2 , { "three" : 3.0 } ] , "4" ]
+> [1,[2,{"three":3}],"4"]
+
+$ jsonfmt
+< [1, 2,, 3]
+! jsonfmt: line 1, column 7: a value starts with `{`, `[`, `"`, a digit, `-`, `true`, `false` or `null`
+? 2
+
+$ jsonfmt
+! jsonfmt: line 1, column 1: the text ends where a value should be
+? 2
+
+$ jsonfmt -c
+< {"a": 1} trailing
+! jsonfmt: line 1, column 10: unexpected text after the value
+? 2
+
+$ jsonfmt -n x
+< 1
+! jsonfmt: option `--indent` needs a whole number, not `x`
+? 2
+
+$ jsonfmt -n 99
+< 1
+! jsonfmt: the indent is between 0 and 16
+? 2
+
+$ jsonfmt --check
+! jsonfmt: --check and --write need a FILE
+? 2
+
+$ jsonfmt --write
+! jsonfmt: --check and --write need a FILE
+? 2
+
+$ jsonfmt --colour
+! jsonfmt: unknown option `--colour`
+? 2
+
+$ jsonfmt -n
+! jsonfmt: option `-n` needs a value
+? 2
+
+$ jsonfmt --help
+> usage: jsonfmt [OPTIONS] [FILE...]
+>
+>   -n, --indent N    spaces per level (default 2)
+>   -c, --compact     everything on one line
+>   -s, --sort-keys   fields of every object in alphabetical order
+>   -w, --write       rewrite each FILE in place instead of printing
+>       --check       print only the names of the FILEs that are not formatted
+>       --help        show this text
+>
+> Exit status: 0, 1 if --check found an unformatted file, 2 if a file cannot be
+> read or is not JSON.
+

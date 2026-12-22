@@ -5,9 +5,9 @@ error: a character literal holds exactly one character
   |               ^^^^^^^ more than one character
 help: strings use double quotes: "hello"
 
-error: backquotes are not used in Tarn
+error: this raw string is never closed
  --> tests/errors/syntax/string_quotes.tarn:3:11
   |
-3 |   let s = `raw`
-  |           ^^^^^ not a string
-help: strings are written with double quotes: "text"
+3 |   let s = `raw strings need two backquotes
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the closing backquote is missing
+help: a raw string runs from one ` to the next, also over several lines

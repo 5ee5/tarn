@@ -1,0 +1,38 @@
+// Globals may be declared again; locals shadow; every block is a scope.
+var a;
+print a;                  // expect: nil
+a = 1;
+print a;                  // expect: 1
+var a = "again";
+print a;                  // expect: again
+print a = "assigned";     // expect: assigned
+
+var x = "global";
+{
+  var x = "outer";
+  {
+    var x = "inner";
+    print x;              // expect: inner
+  }
+  print x;                // expect: outer
+  x = "changed";
+  {
+    print x;              // expect: changed
+    x = "from inside";
+  }
+  print x;                // expect: from inside
+}
+print x;                  // expect: global
+
+{
+  var a = 1;
+  var b = a + 1;
+  var c = a + b;
+  a = b = c;
+  print a + b + c;        // expect: 9
+}
+
+// A global may be used by a function before it is defined.
+fun show() { print later; }
+var later = "defined in time";
+show();                   // expect: defined in time

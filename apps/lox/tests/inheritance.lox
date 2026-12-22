@@ -1,0 +1,65 @@
+// Subclasses, overriding and `super`.
+class Animal {
+  init(name) { this.name = name; }
+  speak() { return this.name + " makes a sound"; }
+  kind() { return "animal"; }
+  describe() { return this.name + " is a " + this.kind(); }
+}
+class Dog < Animal {
+  speak() { return super.speak() + ", a bark"; }
+  kind() { return "dog"; }
+}
+class Puppy < Dog {
+  init(name, age) {
+    super.init(name);
+    this.age = age;
+  }
+  speak() { return super.speak() + ", then a squeak"; }
+}
+
+var a = Animal("Generic");
+var d = Dog("Rex");
+var p = Puppy("Bit", 1);
+print a.speak();          // expect: Generic makes a sound
+print d.speak();          // expect: Rex makes a sound, a bark
+print p.speak();          // expect: Bit makes a sound, a bark, then a squeak
+print a.describe();       // expect: Generic is a animal
+print d.describe();       // expect: Rex is a dog
+print p.describe();       // expect: Bit is a dog
+print p.age;              // expect: 1
+print p;                  // expect: Puppy instance
+
+// `super` starts at the superclass of the class the method is written in,
+// not of the instance's class.
+class A { who() { return "A"; } }
+class B < A {
+  who() { return "B"; }
+  test() { return super.who(); }
+}
+class C < B { who() { return "C"; } }
+print C().test();         // expect: A
+print C().who();          // expect: C
+
+// A method taken from `super` is bound to this instance.
+class Base {
+  init() { this.tag = "base"; }
+  tagged() { return this.tag; }
+}
+class Derived < Base {
+  init() { super.init(); this.tag = "derived"; }
+  viaSuper() { var m = super.tagged; return m(); }
+  inClosure() { fun f() { return super.tagged(); } return f(); }
+}
+print Derived().viaSuper();     // expect: derived
+print Derived().inClosure();    // expect: derived
+
+// An inherited init decides the number of arguments.
+class Named { init(name) { this.name = name; } }
+class Child < Named {}
+print Child("kid").name;        // expect: kid
+
+// The superclass is any expression that gives a class.
+fun pick() { return A; }
+var Chosen = pick();
+class D < Chosen {}
+print D().who();                // expect: A

@@ -368,3 +368,33 @@ them finite: short loops, calls only to earlier functions, lists that grow only 
 loop over a list can see them, strings clipped wherever they are stored. A program may
 end in a runtime error; message, position and exit status are part of the comparison.
 
+**D62. Raw strings, written with backquotes.** Found in phase 7: the usage text of a tool,
+a regular expression and a piece of JSON are all painful as ordinary string literals,
+because a string ends on its line and `{`, `}`, `\` and `"` each need a backslash
+(`"a\{3\}"`, `"\{\"a\": 1\}"`). A raw string is everything between two backquotes,
+with no escapes at all, over as many lines as it takes. Rejected: triple quotes with
+indentation stripping (the formatter would have to rewrite the inside of a string, and
+the rules for it take a page), and a prefix like `r"..."` (still cannot hold a `"`).
+The cost: a raw string cannot contain a backquote, and one that spans lines starts at
+the left margin whatever the code around it is indented to. The lexer used to answer a
+backquote with "backquotes are not used in Tarn"; that message and its test are gone,
+and an unclosed raw string is reported at the line it opens on.
+
+**D63. `std.char`.** The Lox scanner, the regular expressions and the JSON reader each
+wrote their own `is_digit` and `is_alpha`. Characters are `Int`s, so these are functions
+of a module, not methods: `char.is_digit(c)`.
+
+**D64. The programs of phase 7 live in `apps/` and are tests.** Each has its own
+directory and its own kind of expectation: Lox scripts say in comments what they print,
+grep and jsonfmt have transcripts of commands with their output. `tests/apps.rs` runs
+all of them on the interpreter, as machine code and as checked machine code. The grep
+transcript was compared with GNU grep when it was recorded; the nine differences are
+listed at its top.
+
+**D65. The Lox interpreter empties its environments at the end.** A Lox function refers
+to the environment it was declared in, and that environment holds the function: a ring,
+which reference counting never frees (SPEC 11). The interpreter keeps a list of the
+environments in which a function or class was declared and clears them when the script
+is over, so the leak check can still say that nothing else leaked. A Lox program that
+builds a ring out of its own objects still leaks them; none of the test scripts does.
+

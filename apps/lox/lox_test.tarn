@@ -1,0 +1,61 @@
+// The interpreter as a library: a script runs in a sandbox, and what it
+// wrote can be read back.
+
+use lox
+
+// Output, error output and exit status of a script.
+fn run(source: Str) -> (Str, Str, Int) {
+  let box = Sandbox.new()
+  let status = lox.run(source, box.world)
+  (box.output(), box.errors(), status)
+}
+
+test "a script prints" {
+  assert run(`print 1 + 2; print "x";`) == ("3\nx\n", "", 0)
+  assert run("") == ("", "", 0)
+}
+
+test "output before a runtime error is kept" {
+  let (out, err, status) = run("print 1;\nprint nil + 1;\nprint 2;")
+  assert out == "1\n"
+  assert err == "Operands must be two numbers or two strings.\n[line 2]\n"
+  assert status == 70
+}
+
+test "a script with a syntax error does not run" {
+  let (out, err, status) = run("print 1;\nprint ;")
+  assert out == ""
+  assert err == "[line 2] Error at ';': Expect expression.\n"
+  assert status == 65
+}
+
+test "the clock is the one of the world it is given" {
+  // The clock of a sandbox starts at 0 and does not move by itself.
+  assert run("print clock(); print clock() == clock();") == ("0\ntrue\n", "", 0)
+}
+
+test "one interpreter does not see another" {
+  assert run("var a = 1; print a;").0 == "1\n"
+  let (_, err, status) = run("print a;")
+  assert err == "Undefined variable 'a'.\n[line 1]\n"
+  assert status == 70
+}
+
+test "a long loop" {
+  let source = "var n = 0; for (var i = 0; i < 20000; i = i + 1) n = n + i; print n;"
+  assert run(source) == ("199990000\n", "", 0)
+}
+
+test "many objects are freed along the way" {
+  let lines = [
+    `class Node { init(v, next) { this.v = v; this.next = next; } }`,
+    "var total = 0;",
+    `for (var round = 0; round < 50; round = round + 1) {`,
+    "  var list = nil;",
+    "  for (var i = 0; i < 100; i = i + 1) list = Node(i, list);",
+    `  while (list != nil) { total = total + list.v; list = list.next; }`,
+    `}`,
+    "print total;",
+  ]
+  assert run("\n".join(lines)) == ("247500\n", "", 0)
+}

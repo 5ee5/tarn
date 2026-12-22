@@ -1,0 +1,11 @@
+fn kind(name: Str) -> Int {
+  match name {
+    `a\b` => 1
+    "plain" => 2
+    _ => 0
+  }
+}
+
+test `raw name` {
+  assert kind("plain") == 2
+}

@@ -1,0 +1,94 @@
+// Larger pieces: a list, a stack machine, sorting, primes.
+class Node {
+  init(value, next) { this.value = value; this.next = next; }
+}
+class List {
+  init() { this.head = nil; this.size = 0; }
+  push(value) { this.head = Node(value, this.head); this.size = this.size + 1; }
+  each(f) { var n = this.head; while (n != nil) { f(n.value); n = n.next; } }
+  reversed() {
+    var out = List();
+    fun add(v) { out.push(v); }
+    this.each(add);
+    return out;
+  }
+  sorted() {
+    // Insertion sort into a new list, largest first, so that pushing reverses it.
+    var out = List();
+    fun insert(v) {
+      if (out.head == nil or out.head.value <= v) { out.push(v); return; }
+      var n = out.head;
+      while (n.next != nil and n.next.value > v) n = n.next;
+      n.next = Node(v, n.next);
+      out.size = out.size + 1;
+    }
+    this.each(insert);
+    return out.reversed();
+  }
+}
+
+var list = List();
+list.push(3); list.push(1); list.push(4); list.push(1); list.push(5); list.push(9); list.push(2); list.push(6);
+var text = "";
+fun join(v) { if (text != "") text = text + " "; text = text + toText(v); }
+
+// Lox has no way to turn a number into a string, so build one digit by digit.
+fun digit(d) {
+  if (d == 0) return "0"; if (d == 1) return "1"; if (d == 2) return "2";
+  if (d == 3) return "3"; if (d == 4) return "4"; if (d == 5) return "5";
+  if (d == 6) return "6"; if (d == 7) return "7"; if (d == 8) return "8";
+  return "9";
+}
+fun floor(x) { var n = 0; while (n + 1 <= x) n = n + 1; return n; }
+fun toText(n) {
+  if (n < 10) return digit(n);
+  var last = n - floor(n / 10) * 10;
+  return toText(floor(n / 10)) + digit(last);
+}
+
+list.each(join);
+print text;                         // expect: 6 2 9 5 1 4 1 3
+text = "";
+list.sorted().each(join);
+print text;                         // expect: 1 1 2 3 4 5 6 9
+print list.size;                    // expect: 8
+print toText(1234567);              // expect: 1234567
+
+// Primes below 60.
+fun isPrime(n) {
+  if (n < 2) return false;
+  for (var d = 2; d * d <= n; d = d + 1) {
+    if (n - floor(n / d) * d == 0) return false;
+  }
+  return true;
+}
+text = "";
+for (var n = 0; n < 60; n = n + 1) if (isPrime(n)) join(n);
+print text;                         // expect: 2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59
+
+// A bank account with a closure for its history.
+class Account {
+  init(owner) { this.owner = owner; this.balance = 0; this.count = 0; }
+  deposit(amount) { this.balance = this.balance + amount; this.count = this.count + 1; return this; }
+  withdraw(amount) {
+    if (amount > this.balance) return "insufficient funds";
+    this.balance = this.balance - amount;
+    this.count = this.count + 1;
+    return this.balance;
+  }
+}
+var account = Account("ada").deposit(100).deposit(50);
+print account.withdraw(30);         // expect: 120
+print account.withdraw(500);        // expect: insufficient funds
+print account.count;                // expect: 3
+
+// Hanoi, counting moves.
+var moves = 0;
+fun hanoi(n, from, to, via) {
+  if (n == 0) return;
+  hanoi(n - 1, from, via, to);
+  moves = moves + 1;
+  hanoi(n - 1, via, to, from);
+}
+hanoi(10, "a", "c", "b");
+print moves;                        // expect: 1023

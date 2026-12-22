@@ -6,6 +6,8 @@
 //   let doc = json.parse(text)?
 //   let name = doc.get("name")
 
+use std.char
+
 pub enum Json {
   Null
   Bool(Bool)
@@ -221,8 +223,8 @@ fn Reader.escape(self) -> Result[Str, Str] {
   let c = self.peek()
   self.at += 1
   match c {
-    '"' => Ok("\"")
-    '\\' => Ok("\\")
+    '"' => Ok(`"`)
+    '\\' => Ok(`\`)
     '/' => Ok("/")
     'b' => Ok("\x08")
     'f' => Ok("\x0c")
@@ -239,15 +241,8 @@ fn Reader.escape(self) -> Result[Str, Str] {
 
 fn Reader.hex4(self) -> Result[Int, Str] {
   var n = 0
-  for i in 0..4 {
-    let c = self.peek()
-    let digit = if c >= '0' and c <= '9' {
-      c - '0'
-    } else if c >= 'a' and c <= 'f' {
-      c - 'a' + 10
-    } else if c >= 'A' and c <= 'F' {
-      c - 'A' + 10
-    } else {
+  for _ in 0..4 {
+    let Some(digit) = char.digit(self.peek(), 16) else {
       return Err(self.fail("`\\u` is followed by four hex digits"))
     }
     n = n * 16 + digit
@@ -260,7 +255,7 @@ fn Reader.hex4(self) -> Result[Int, Str] {
 // half a pair on its own becomes U+FFFD, the replacement character.
 fn Reader.unicode(self) -> Result[Str, Str] {
   var code = self.hex4()?
-  if code >= 0xd800 and code < 0xdc00 and self.word("\\u") {
+  if code >= 0xd800 and code < 0xdc00 and self.word(`\u`) {
     let low = self.hex4()?
     if low >= 0xdc00 and low < 0xe000 {
       code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)
@@ -324,7 +319,7 @@ fn Reader.number(self) -> Result[Json, Str] {
 let hex_digits = "0123456789abcdef"
 
 fn quote(text: Str, out: List[Str]) {
-  out.push("\"")
+  out.push(`"`)
   var from = 0
   for i in 0..text.len() {
     let c = text[i]
@@ -334,16 +329,16 @@ fn quote(text: Str, out: List[Str]) {
     out.push(text.slice(from, i))
     from = i + 1
     out.push(match c {
-      '"' => "\\\""
-      '\\' => "\\\\"
-      '\n' => "\\n"
-      '\r' => "\\r"
-      '\t' => "\\t"
-      _ => "\\u00" + hex_digits.slice(c >> 4, (c >> 4) + 1) + hex_digits.slice(c & 15, (c & 15) + 1)
+      '"' => `\"`
+      '\\' => `\\`
+      '\n' => `\n`
+      '\r' => `\r`
+      '\t' => `\t`
+      _ => `\u00` + hex_digits.slice(c >> 4, (c >> 4) + 1) + hex_digits.slice(c & 15, (c & 15) + 1)
     })
   }
   out.push(text.slice(from, text.len()))
-  out.push("\"")
+  out.push(`"`)
 }
 
 // JSON has no NaN and no infinity: they are written as `null`. A whole
@@ -389,10 +384,10 @@ fn Json.write(self, out: List[Str], indent: Int, level: Int) {
     }
     Obj(fields) => {
       if fields.is_empty() {
-        out.push("\{\}")
+        out.push(`{}`)
         return
       }
-      out.push("\{")
+      out.push(`{`)
       var first = true
       for (name, value) in fields {
         if not first {
@@ -405,7 +400,7 @@ fn Json.write(self, out: List[Str], indent: Int, level: Int) {
         value.write(out, indent, level + 1)
       }
       new_line(out, indent, level)
-      out.push("\}")
+      out.push(`}`)
     }
   }
 }

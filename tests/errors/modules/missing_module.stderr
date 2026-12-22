@@ -10,4 +10,4 @@ error: the standard library has no module `std.http`
   |
 3 | use std.http
   |     ^^^^^^^^ not found
-help: its modules are: std.world, std.json, std.path, std.args
+help: its modules are: std.world, std.json, std.path, std.args, std.char

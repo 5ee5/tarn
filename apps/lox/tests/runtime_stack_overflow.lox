@@ -1,0 +1,7 @@
+// Recursion without an end is stopped by the interpreter.
+var depth = 0;
+fun down() {
+  depth = depth + 1;
+  down();                 // expect runtime error: Stack overflow.
+}
+down();

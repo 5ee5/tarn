@@ -1,0 +1,265 @@
+// The regular expressions of grep.
+
+use regex.{Regex, Options}
+
+fn hit(pattern: Str, text: Str) -> Bool => Regex.new(pattern, Options.none()).unwrap().matches(text)
+
+fn hit_with(pattern: Str, text: Str, options: Options) -> Bool =>
+  Regex.new(pattern, options).unwrap().matches(text)
+
+fn error(pattern: Str) -> Str {
+  match Regex.new(pattern, Options.none()) {
+    Ok(_) => "no error"
+    Err(e) => e
+  }
+}
+
+test "plain text is found anywhere" {
+  assert hit("abc", "abc")
+  assert hit("abc", "xxabcxx")
+  assert not hit("abc", "ab")
+  assert not hit("abc", "acb")
+  assert hit("", "anything")
+  assert hit("", "")
+  assert hit("a", "bbbbbbba")
+  assert not hit("a", "")
+}
+
+test "any character" {
+  assert hit("a.c", "abc")
+  assert hit("a.c", "a c")
+  assert not hit("a.c", "ac")
+  assert not hit("a.c", "a\nc")
+  assert hit("a.c", "aéc")
+  assert not hit("a..c", "aéc")
+  assert hit("^.$", "€")
+  assert not hit("^.$", "€€")
+  assert hit("^...$", "a€b")
+}
+
+test "anchors" {
+  assert hit("^abc", "abcdef")
+  assert not hit("^abc", "xabc")
+  assert hit("def$", "abcdef")
+  assert not hit("def$", "defx")
+  assert hit("^abc$", "abc")
+  assert not hit("^abc$", "abcc")
+  assert hit("^$", "")
+  assert not hit("^$", "a")
+  assert hit("^", "a")
+  assert hit("$", "a")
+  assert not hit("a^b", "ab")
+}
+
+test "repetition" {
+  assert hit("ab*c", "ac")
+  assert hit("ab*c", "abbbbc")
+  assert not hit("ab+c", "ac")
+  assert hit("ab+c", "abc")
+  assert hit("ab?c", "ac")
+  assert hit("ab?c", "abc")
+  assert not hit("^ab?c$", "abbc")
+  assert hit("^a*$", "")
+  assert hit("^a*$", "aaaa")
+  assert not hit("^a*$", "aaba")
+  assert hit("^(ab)*$", "ababab")
+  assert not hit("^(ab)*$", "ababa")
+  assert hit("^(a|b)*c$", "abbac")
+  assert hit("^a**$", "aaa")
+  assert hit("^(a*)*$", "aaa")
+  assert hit("^(a*)+b$", "b")
+}
+
+test "counted repetition" {
+  assert hit(`^a{3}$`, "aaa")
+  assert not hit(`^a{3}$`, "aa")
+  assert not hit(`^a{3}$`, "aaaa")
+  assert hit(`^a{2,}$`, "aaaaa")
+  assert not hit(`^a{2,}$`, "a")
+  assert hit(`^a{2,4}$`, "aa")
+  assert hit(`^a{2,4}$`, "aaaa")
+  assert not hit(`^a{2,4}$`, "aaaaa")
+  assert hit(`^a{0}b$`, "b")
+  assert hit(`^a{0,1}b$`, "ab")
+  assert hit(`^(ab){2}$`, "abab")
+  assert hit(`^[0-9]{4}-[0-9]{2}$`, "2026-12")
+  assert not hit(`^[0-9]{4}-[0-9]{2}$`, "2026-1")
+}
+
+test "choice and groups" {
+  assert hit("cat|dog", "hotdog")
+  assert hit("cat|dog", "concat")
+  assert not hit("cat|dog", "cow")
+  assert hit("^(cat|dog)s?$", "dogs")
+  assert not hit("^(cat|dog)s?$", "cats!")
+  assert hit("a(b|c)d", "acd")
+  assert not hit("a(b|c)d", "ad")
+  assert hit("a(|b)c", "ac")
+  assert hit("^(a|ab)(c|bcd)$", "abcd")
+  assert hit("x|", "anything")
+  assert hit("((a))", "a")
+}
+
+test "character classes" {
+  assert hit("[abc]", "xbx")
+  assert not hit("[abc]", "xyz")
+  assert hit("[a-c]x", "bx")
+  assert not hit("[a-c]x", "dx")
+  assert hit("[^a-c]", "d")
+  assert not hit("^[^a-c]+$", "abd")
+  assert hit("^[a-zA-Z_][a-zA-Z0-9_]*$", "snake_case9")
+  assert not hit("^[a-zA-Z_][a-zA-Z0-9_]*$", "9lives")
+  assert hit("[]]", "a]b")
+  assert hit("[^]]", "a")
+  assert not hit("[^]]", "]")
+  assert hit("[a-]", "-")
+  assert hit("[-a]", "-")
+  assert hit("[.]", ".")
+  assert not hit("[.]", "a")
+  assert hit(`[\]]`, "]")
+  assert hit(`[\d-]`, "-")
+  assert hit(`^[\w.]+@[\w.]+$`, "ada@example.org")
+  assert not hit("[^x]", "\n")
+}
+
+test "escapes" {
+  assert hit(`\d+`, "abc123")
+  assert not hit(`\d`, "abc")
+  assert hit(`^\D+$`, "abc")
+  assert hit(`^\w+$`, "ab_12")
+  assert not hit(`^\w+$`, "ab-12")
+  assert hit(`\W`, "ab-12")
+  assert hit(`a\sb`, "a b")
+  assert hit(`a\sb`, "a\tb")
+  assert not hit(`a\Sb`, "a b")
+  assert hit(`a\.b`, "a.b")
+  assert not hit(`a\.b`, "axb")
+  assert hit(`\(x\)`, "f(x)")
+  assert hit(`a\\b`, `a\b`)
+  assert hit(`\*`, "2*3")
+  assert hit(`a\tb`, "a\tb")
+  assert hit(`\{`, `{`)
+  assert hit(`a\|b`, "a|b")
+  assert not hit(`a\|b`, "a")
+}
+
+test "word edges" {
+  assert hit(`\bcat\b`, "a cat sat")
+  assert hit(`\bcat\b`, "cat")
+  assert not hit(`\bcat\b`, "concat")
+  assert not hit(`\bcat\b`, "cats")
+  assert hit(`\bcat`, "cats")
+  assert hit(`cat\b`, "concat!")
+  assert not hit(`\b`, "   ")
+  assert hit(`\b`, " a ")
+}
+
+test "options" {
+  let fold = Options(ignore_case: true, fixed: false, word: false, line: false)
+  assert hit_with("hello", "Say HELLO", fold)
+  assert hit_with("[a-c]+z", "ABCZ", fold)
+  assert hit_with("H.LLO", "hello", fold)
+  assert not hit_with("hello", "help", fold)
+  assert hit_with("é", "é", fold)
+
+  let fixed = Options(ignore_case: false, fixed: true, word: false, line: false)
+  assert hit_with("a.c", "xa.cx", fixed)
+  assert not hit_with("a.c", "abc", fixed)
+  assert hit_with("(x", "f(x)", fixed)
+  assert hit_with("", "abc", fixed)
+
+  let word = Options(ignore_case: false, fixed: false, word: true, line: false)
+  assert hit_with("cat", "a cat sat", word)
+  assert hit_with("cat", "cat", word)
+  assert hit_with("cat", "(cat)", word)
+  assert not hit_with("cat", "concat", word)
+  assert not hit_with("cat", "cat_", word)
+  assert hit_with("a|b", "x b y", word)
+  assert not hit_with("a|b", "ab", word)
+
+  let all = Options(ignore_case: true, fixed: true, word: true, line: false)
+  assert hit_with("a.b", "x A.B y", all)
+  assert not hit_with("a.b", "xA.By", all)
+}
+
+test "named sets" {
+  assert hit("^[[:alpha:]]+$", "abcXYZ")
+  assert not hit("^[[:alpha:]]+$", "abc1")
+  assert hit("^[[:digit:]]+$", "0123456789")
+  assert hit("^[[:alnum:]_]+$", "a_1")
+  assert hit("^[[:upper:]][[:lower:]]+$", "Tarn")
+  assert not hit("^[[:upper:]][[:lower:]]+$", "tarn")
+  assert hit("a[[:space:]]b", "a\tb")
+  assert hit("a[[:blank:]]b", "a b")
+  assert not hit("a[[:blank:]]b", "a\nb")
+  assert hit("^[[:punct:]]+$", "!?.,;[]")
+  assert not hit("[[:punct:]]", "abc 123")
+  assert hit("^[[:xdigit:]]+$", "09afAF")
+  assert not hit("^[[:xdigit:]]+$", "0g")
+  assert hit("^[^[:digit:]]+$", "abc")
+  assert not hit("^[^[:digit:]]+$", "ab1")
+  assert hit("^[[:digit:].-]+$", "-1.5")
+  assert error("[[:nope:]]") == "there is no set named `nope` (at character 3 of the pattern)"
+  assert error("[[:alpha")
+    == "expected `:]` to close the name of a set (at character 3 of the pattern)"
+  let fold = Options(ignore_case: true, fixed: false, word: false, line: false)
+  assert hit_with("^[[:upper:]]+$", "abc", fold)
+}
+
+test "whole lines" {
+  let line = Options(ignore_case: false, fixed: false, word: false, line: true)
+  assert hit_with("abc", "abc", line)
+  assert not hit_with("abc", "abcd", line)
+  assert not hit_with("abc", "xabc", line)
+  assert hit_with("a|bc", "bc", line)
+  assert not hit_with("a|bc", "abc", line)
+  assert hit_with("", "", line)
+  assert not hit_with("", "a", line)
+  let fixed_line = Options(ignore_case: false, fixed: true, word: false, line: true)
+  assert hit_with("a.c", "a.c", fixed_line)
+  assert not hit_with("a.c", "abc", fixed_line)
+}
+
+test "patterns that are refused" {
+  assert error("a(b") == "expected `)` to close the group (at character 4 of the pattern)"
+  assert error("ab)") == "`)` without a `(` before it (at character 3 of the pattern)"
+  assert error("[abc")
+    == "expected `]` to close the character class (at character 5 of the pattern)"
+  assert error("*a") == "nothing to repeat (at character 1 of the pattern)"
+  assert error("a|+") == "nothing to repeat (at character 3 of the pattern)"
+  assert error(`a\`) == "a pattern cannot end with `\\` (at character 3 of the pattern)"
+  assert error("[z-a]")
+    == "the ends of a range are the wrong way round (at character 5 of the pattern)"
+  assert error(`a{2`)
+    == "expected `\}` to close the repetition count (at character 4 of the pattern)"
+  assert error(`a{x}`) == "expected a number in `\{...\}` (at character 3 of the pattern)"
+  assert error(`a{3,2}`)
+    == "the counts of a repetition are the wrong way round (at character 7 of the pattern)"
+  assert error(`a{2000}`)
+    == "a repetition count can be at most 1000 (at character 7 of the pattern)"
+  assert error("[é]")
+    == "a character class can hold ASCII characters only (at character 3 of the pattern)"
+  assert error(`(a{1000}){1000}`) == "the pattern is too large"
+}
+
+test "no pattern takes more than its size times the text" {
+  // Backtracking matchers need 2^30 steps for this one.
+  let n = 30
+  let pattern = "a?".repeat(n) + "a".repeat(n)
+  assert hit(pattern, "a".repeat(n))
+  assert not hit("^" + pattern + "$", "a".repeat(n - 1))
+  assert not hit("(a*)*b", "a".repeat(2000))
+  assert hit("(x+x+)+y", "x".repeat(2000) + "y")
+  assert not hit("(x+x+)+y", "x".repeat(2000))
+}
+
+test "one expression is used for many texts" {
+  let r = Regex.new("^[a-z]+[0-9]$", Options.none()).unwrap()
+  var hits = 0
+  for i in 0..200 {
+    if r.matches("line{i}") {
+      hits += 1
+    }
+  }
+  assert hits == 10
+}

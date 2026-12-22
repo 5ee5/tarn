@@ -1,0 +1,2 @@
+var nothing;
+nothing.x = 1;            // expect runtime error: Only instances have fields.

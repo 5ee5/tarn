@@ -1,0 +1,44 @@
+// Functions are values; without `return` they give nil.
+fun add(a, b) { return a + b; }
+print add(1, 2);                 // expect: 3
+print add;                       // expect: <fn add>
+print clock;                     // expect: <native fn>
+print clock() > 0;               // expect: true
+
+fun nothing() {}
+print nothing();                 // expect: nil
+fun early(n) { if (n > 0) return; print "not reached"; }
+print early(1);                  // expect: nil
+
+fun fib(n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2); }
+print fib(20);                   // expect: 6765
+
+fun isEven(n) { if (n == 0) return true; return isOdd(n - 1); }
+fun isOdd(n) { if (n == 0) return false; return isEven(n - 1); }
+print isEven(10);                // expect: true
+print isOdd(7);                  // expect: true
+
+fun apply(f, x) { return f(x); }
+fun double(x) { return x * 2; }
+print apply(double, 21);         // expect: 42
+var alias = double;
+print alias(4);                  // expect: 8
+print alias == double;           // expect: true
+print add == double;             // expect: false
+
+// Arguments are evaluated left to right, before the call.
+var order = "";
+fun note(s) { order = order + s; return s; }
+fun three(a, b, c) { return a + b + c; }
+print three(note("x"), note("y"), note("z"));    // expect: xyz
+print order;                     // expect: xyz
+
+// Parameters are locals of the call.
+fun change(n) { n = n + 1; return n; }
+var n = 1;
+print change(n);                 // expect: 2
+print n;                         // expect: 1
+
+// Recursion as deep as a list is long.
+fun count(n) { if (n == 0) return 0; return 1 + count(n - 1); }
+print count(1000);               // expect: 1000

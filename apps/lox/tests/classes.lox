@@ -1,0 +1,81 @@
+// Classes, instances, fields, methods and `this`.
+class Point {
+  init(x, y) { this.x = x; this.y = y; }
+  sum() { return this.x + this.y; }
+  moved(dx) { return Point(this.x + dx, this.y); }
+}
+var p = Point(1, 2);
+print p;                      // expect: Point instance
+print Point;                  // expect: Point
+print p.x;                    // expect: 1
+print p.sum();                // expect: 3
+print p.moved(10).sum();      // expect: 13
+p.x = 5;
+print p.sum();                // expect: 7
+print p.z = "new field";      // expect: new field
+print p.z;                    // expect: new field
+
+// A class without init takes no arguments.
+class Empty {}
+var e = Empty();
+e.anything = 1;
+print e.anything;             // expect: 1
+
+// A method remembers its instance.
+var sum = p.sum;
+p.x = 100;
+print sum();                  // expect: 102
+print p.sum == p.sum;         // expect: false
+print p == p;                 // expect: true
+print Point(1, 2) == Point(1, 2);   // expect: false
+
+// A field hides a method of the same name.
+class Greeter {
+  hello() { return "method"; }
+}
+var g = Greeter();
+print g.hello();              // expect: method
+fun other() { return "field"; }
+g.hello = other;
+print g.hello();              // expect: field
+
+// init returns the instance, also when called again or left early.
+class Once {
+  init(n) {
+    this.n = n;
+    if (n > 0) return;
+    this.n = "not positive";
+  }
+}
+var o = Once(1);
+print o.n;                    // expect: 1
+print o.init(2) == o;         // expect: true
+print o.n;                    // expect: 2
+print Once(0).n;              // expect: not positive
+
+// `this` inside a function inside a method.
+class Button {
+  init(label) { this.label = label; }
+  handler() {
+    fun onClick() { return "clicked " + this.label; }
+    return onClick;
+  }
+}
+print Button("ok").handler()();    // expect: clicked ok
+
+// Classes are values, and may be local.
+fun make() {
+  class Local { name() { return "local"; } }
+  return Local;
+}
+var L = make();
+print L().name();             // expect: local
+print L;                      // expect: Local
+
+// Methods calling each other, and chains.
+class Counter {
+  init() { this.n = 0; }
+  inc() { this.n = this.n + 1; return this; }
+  get() { return this.n; }
+}
+print Counter().inc().inc().inc().get();   // expect: 3

@@ -173,9 +173,15 @@ fn fits(first: &Doc, rest: &[(usize, Mode, &Doc)], remaining: usize) -> bool {
         };
         match doc {
             Doc::Text(s) => {
-                remaining -= width(s) as isize;
+                // Of a text of several lines (a raw string) only the first
+                // has to fit: what follows is on lines of its own.
+                let first = s.split('\n').next().unwrap_or("");
+                remaining -= width(first) as isize;
                 if remaining < 0 {
                     return false;
+                }
+                if first.len() < s.len() {
+                    return true;
                 }
             }
             Doc::Line => {
@@ -244,7 +250,10 @@ impl<'d> Printer<'d> {
         }
         self.start_line();
         self.out.push_str(s);
-        self.col += width(s);
+        match s.rfind('\n') {
+            Some(at) => self.col = width(&s[at + 1..]),
+            None => self.col += width(s),
+        }
     }
 
     fn trim_line_end(&mut self) {
@@ -931,11 +940,15 @@ impl<'a> Formatter<'a> {
         match &e.kind {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Char(_) => text(self.slice(e.span)),
             ExprKind::Bool(b) => text(b.to_string()),
+            ExprKind::Str(pieces) if matches!(pieces.as_slice(), [StrPiece::Raw(_)]) => {
+                // Kept exactly as written: every character is content.
+                text(self.slice(e.span))
+            }
             ExprKind::Str(pieces) => {
                 let mut s = String::from("\"");
                 for p in pieces {
                     match p {
-                        StrPiece::Lit { raw, .. } => s.push_str(raw),
+                        StrPiece::Lit { raw, .. } | StrPiece::Raw(raw) => s.push_str(raw),
                         StrPiece::Expr(inner) => {
                             self.inline += 1;
                             let doc = self.expr(inner);

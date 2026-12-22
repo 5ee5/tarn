@@ -1,0 +1,24 @@
+error: expected `Int`, found `Str`
+ --> tests/errors/types/raw_string_type.tarn:2:18
+  |
+2 | let width: Int = `80`
+  |                  ^^^^ this is a `Str`
+note: the constant is declared with this type
+ --> tests/errors/types/raw_string_type.tarn:2:12
+  |
+2 | let width: Int = `80`
+  |            ^^^
+
+error: `+` needs two values of the same type
+ --> tests/errors/types/raw_string_type.tarn:5:16
+  |
+5 |   let n: Int = `12` + 1
+  |                ^^^^^^^^ `Str` on the left, `Int` on the right
+help: to build text, put the values in a string: `"{a}{b}"`, or convert with `str(...)`
+
+error: `+` needs two values of the same type
+ --> tests/errors/types/raw_string_type.tarn:6:15
+  |
+6 |   w.out.print(`{n}`.len() + "x")
+  |               ^^^^^^^^^^^^^^^^^ `Int` on the left, `Str` on the right
+help: to build text, put the values in a string: `"{a}{b}"`, or convert with `str(...)`

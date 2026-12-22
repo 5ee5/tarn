@@ -1,0 +1,19 @@
+// Every statement with a mistake is reported, and nothing runs.
+print "not printed";
+print 1 +;                // Error at ';': Expect expression.
+var = 3;                  // Error at '=': Expect variable name.
+print (1 + 2;             // Error at ';': Expect ')' after expression.
+var ok = 1;
+1 = 2;                    // Error at '=': Invalid assignment target.
+ok + 1 = 3;               // Error at '=': Invalid assignment target.
+fun (a) {}                // Error at '(': Expect function name.
+fun f(a b) {}             // Error at 'b': Expect ')' after parameters.
+class {}                  // Error at '{': Expect class name.
+class A < {}              // Error at '{': Expect superclass name.
+if true print 1;          // Error at 'true': Expect '(' after 'if'.
+while (true print 1;      // Error at 'print': Expect ')' after condition.
+for (var i = 0; i < 1) {} // Error at ')': Expect ';' after loop condition.
+print this.;              // Error at ';': Expect property name after '.'.
+super;                    // Error at ';': Expect '.' after 'super'.
+var x = 1                 
+print x;                  // Error at 'print': Expect ';' after variable declaration.

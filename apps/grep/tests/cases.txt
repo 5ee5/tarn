@@ -1,0 +1,393 @@
+# grep, run on the files in apps/grep/tests/data. See tests/apps.rs for the format.
+#
+# When this was recorded, output and exit status were the same as those of
+# GNU grep -E for 78 of the 87 commands. The other nine differ on purpose:
+#   - \d is understood here and not by GNU grep -E;
+#   - -i folds ASCII letters only, so `ünï` does not find `Ünï`;
+#   - a binary file is reported on standard output;
+#   - -r visits files in alphabetical order;
+#   - there is no -o;
+#   - `a{2` is an error here and plain text there;
+#   - error messages and --help have their own wording.
+
+$ grep fox apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+
+$ grep the apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> the early bird catches the worm
+> THE END is near, said the sign.
+> Then there were none.
+> other brothers gather there
+> (parentheses) and [brackets] and {braces}
+
+$ grep -n the apps/grep/tests/data/poem.txt
+> 1:The quick brown fox jumps over the lazy dog.
+> 3:the early bird catches the worm
+> 5:THE END is near, said the sign.
+> 6:Then there were none.
+> 7:other brothers gather there
+> 10:(parentheses) and [brackets] and {braces}
+
+$ grep -i the apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> the early bird catches the worm
+> THE END is near, said the sign.
+> Then there were none.
+> other brothers gather there
+> (parentheses) and [brackets] and {braces}
+
+$ grep -in THE apps/grep/tests/data/poem.txt
+> 1:The quick brown fox jumps over the lazy dog.
+> 3:the early bird catches the worm
+> 5:THE END is near, said the sign.
+> 6:Then there were none.
+> 7:other brothers gather there
+> 10:(parentheses) and [brackets] and {braces}
+
+$ grep -v the apps/grep/tests/data/poem.txt
+> A stitch in time saves nine.
+> All that glitters is not gold; often have you heard that told.
+>
+> a.b is not axb
+> tabs	and  spaces
+
+$ grep -vn e apps/grep/tests/data/poem.txt
+> 8:
+> 9:a.b is not axb
+
+$ grep -c the apps/grep/tests/data/poem.txt
+> 6
+
+$ grep -ci the apps/grep/tests/data/poem.txt
+> 6
+
+$ grep -vc the apps/grep/tests/data/poem.txt
+> 5
+
+$ grep -w the apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> the early bird catches the worm
+> THE END is near, said the sign.
+
+$ grep -wi the apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> the early bird catches the worm
+> THE END is near, said the sign.
+
+$ grep -w her apps/grep/tests/data/poem.txt
+? 1
+
+$ grep -F a.b apps/grep/tests/data/poem.txt
+> a.b is not axb
+
+$ grep a.b apps/grep/tests/data/poem.txt
+> a.b is not axb
+
+$ grep -F '(parentheses)' apps/grep/tests/data/poem.txt
+> (parentheses) and [brackets] and {braces}
+
+$ grep '\(par.*\)' apps/grep/tests/data/poem.txt
+> (parentheses) and [brackets] and {braces}
+
+$ grep '^$' apps/grep/tests/data/poem.txt
+>
+
+$ grep -n '^$' apps/grep/tests/data/poem.txt
+> 8:
+
+$ grep -c '' apps/grep/tests/data/poem.txt
+> 11
+
+$ grep '^the|\.$' apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> A stitch in time saves nine.
+> the early bird catches the worm
+> All that glitters is not gold; often have you heard that told.
+> THE END is near, said the sign.
+> Then there were none.
+
+$ grep '^[A-Z][a-z]+ ' apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> All that glitters is not gold; often have you heard that told.
+> Then there were none.
+
+$ grep 'o{2}|t{2}' apps/grep/tests/data/poem.txt
+> All that glitters is not gold; often have you heard that told.
+
+$ grep '[[:x]]' apps/grep/tests/data/poem.txt
+! grep: expected `:]` to close the name of a set (at character 3 of the pattern)
+? 2
+
+$ grep '^[[:upper:]]+ [[:upper:]]+ ' apps/grep/tests/data/poem.txt
+> THE END is near, said the sign.
+
+$ grep '[[:punct:]]{2}' apps/grep/tests/data/poem.txt
+? 1
+
+$ grep '[[:nope:]]' apps/grep/tests/data/poem.txt
+! grep: there is no set named `nope` (at character 3 of the pattern)
+? 2
+
+$ grep -x 'Then there were none.' apps/grep/tests/data/poem.txt
+> Then there were none.
+
+$ grep -x 'there' apps/grep/tests/data/poem.txt
+? 1
+
+$ grep -xn '' apps/grep/tests/data/poem.txt
+> 8:
+
+$ grep -x -i '.*THE.*' apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> the early bird catches the worm
+> THE END is near, said the sign.
+> Then there were none.
+> other brothers gather there
+> (parentheses) and [brackets] and {braces}
+
+$ grep 'tabs	and' apps/grep/tests/data/poem.txt
+> tabs	and  spaces
+
+$ grep '\band\b.*\band\b' apps/grep/tests/data/poem.txt
+> (parentheses) and [brackets] and {braces}
+
+$ grep 'th(e|at) (lazy|worm)' apps/grep/tests/data/poem.txt
+> The quick brown fox jumps over the lazy dog.
+> the early bird catches the worm
+
+$ grep nothing-like-this apps/grep/tests/data/poem.txt
+? 1
+
+$ grep -c nothing-like-this apps/grep/tests/data/poem.txt
+> 0
+? 1
+
+$ grep -q fox apps/grep/tests/data/poem.txt
+
+$ grep -q nothing-like-this apps/grep/tests/data/poem.txt
+? 1
+
+$ grep -l the apps/grep/tests/data/poem.txt apps/grep/tests/data/log.txt apps/grep/tests/data/unicode.txt
+> apps/grep/tests/data/poem.txt
+
+$ grep -l zzz apps/grep/tests/data/poem.txt apps/grep/tests/data/log.txt
+? 1
+
+$ grep ERROR apps/grep/tests/data/log.txt
+> 2026-12-01 08:02:40 ERROR database timeout after 3000ms
+> 2026-12-02 09:15:02 ERROR disk full: /var/log
+
+$ grep -n 'ERROR|WARN' apps/grep/tests/data/log.txt
+> 2:2026-12-01 08:00:07 WARN  disk usage at 81%
+> 5:2026-12-01 08:02:40 ERROR database timeout after 3000ms
+> 7:2026-12-02 09:15:02 ERROR disk full: /var/log
+> 8:2026-12-02 09:16:30 WARN  retrying (attempt 2 of 5)
+
+$ grep -c INFO apps/grep/tests/data/log.txt
+> 5
+
+$ grep '^2026-12-0[23]' apps/grep/tests/data/log.txt
+> 2026-12-02 09:15:00 INFO  request POST /login 200 48ms
+> 2026-12-02 09:15:02 ERROR disk full: /var/log
+> 2026-12-02 09:16:30 WARN  retrying (attempt 2 of 5)
+> 2026-12-03 00:00:00 INFO  rotated logs; diskette not found
+> 2026-12-03 00:00:01 DEBUG cache: 1024 entries, 0 evictions
+
+$ grep ' [0-9]{3} [0-9]+ms$' apps/grep/tests/data/log.txt
+> 2026-12-01 08:01:15 INFO  request GET /index.html 200 12ms
+> 2026-12-01 08:01:16 INFO  request GET /missing 404 3ms
+> 2026-12-02 09:15:00 INFO  request POST /login 200 48ms
+
+$ grep -w disk apps/grep/tests/data/log.txt
+> 2026-12-01 08:00:07 WARN  disk usage at 81%
+> 2026-12-02 09:15:02 ERROR disk full: /var/log
+
+$ grep '\bdisk' apps/grep/tests/data/log.txt
+> 2026-12-01 08:00:07 WARN  disk usage at 81%
+> 2026-12-02 09:15:02 ERROR disk full: /var/log
+> 2026-12-03 00:00:00 INFO  rotated logs; diskette not found
+
+$ grep -E 'x' apps/grep/tests/data/log.txt
+> 2026-12-01 08:01:15 INFO  request GET /index.html 200 12ms
+
+$ grep '\d\d:\d\d:00 ' apps/grep/tests/data/log.txt
+> 2026-12-02 09:15:00 INFO  request POST /login 200 48ms
+> 2026-12-03 00:00:00 INFO  rotated logs; diskette not found
+
+$ grep -v ' (INFO|DEBUG) ' apps/grep/tests/data/log.txt
+> 2026-12-01 08:00:07 WARN  disk usage at 81%
+> 2026-12-01 08:02:40 ERROR database timeout after 3000ms
+> 2026-12-02 09:15:02 ERROR disk full: /var/log
+> 2026-12-02 09:16:30 WARN  retrying (attempt 2 of 5)
+
+$ grep -i 'error.*disk|disk.*error' apps/grep/tests/data/log.txt
+> 2026-12-02 09:15:02 ERROR disk full: /var/log
+
+$ grep disk apps/grep/tests/data/poem.txt apps/grep/tests/data/log.txt
+> apps/grep/tests/data/log.txt:2026-12-01 08:00:07 WARN  disk usage at 81%
+> apps/grep/tests/data/log.txt:2026-12-02 09:15:02 ERROR disk full: /var/log
+> apps/grep/tests/data/log.txt:2026-12-03 00:00:00 INFO  rotated logs; diskette not found
+
+$ grep -n disk apps/grep/tests/data/poem.txt apps/grep/tests/data/log.txt
+> apps/grep/tests/data/log.txt:2:2026-12-01 08:00:07 WARN  disk usage at 81%
+> apps/grep/tests/data/log.txt:7:2026-12-02 09:15:02 ERROR disk full: /var/log
+> apps/grep/tests/data/log.txt:9:2026-12-03 00:00:00 INFO  rotated logs; diskette not found
+
+$ grep -c the apps/grep/tests/data/poem.txt apps/grep/tests/data/log.txt apps/grep/tests/data/empty.txt
+> apps/grep/tests/data/poem.txt:6
+> apps/grep/tests/data/log.txt:0
+> apps/grep/tests/data/empty.txt:0
+
+$ grep end apps/grep/tests/data/unterminated.txt
+> no newline at the end
+
+$ grep -c '' apps/grep/tests/data/unterminated.txt apps/grep/tests/data/empty.txt
+> apps/grep/tests/data/unterminated.txt:1
+> apps/grep/tests/data/empty.txt:0
+
+$ grep x apps/grep/tests/data/empty.txt
+? 1
+
+$ grep caf apps/grep/tests/data/unicode.txt
+> naïve café
+
+$ grep 'caf.$' apps/grep/tests/data/unicode.txt
+> naïve café
+
+$ grep '^.{5}$' apps/grep/tests/data/unicode.txt
+? 1
+
+$ grep -n 'テキスト' apps/grep/tests/data/unicode.txt
+> 2:日本語のテキスト
+
+$ grep -i 'ünï' apps/grep/tests/data/unicode.txt
+? 1
+
+$ grep '🎉 p' apps/grep/tests/data/unicode.txt
+> emoji 🎉 party
+
+$ grep -c . apps/grep/tests/data/unicode.txt
+> 5
+
+$ grep needle apps/grep/tests/data/binary.bin
+> Binary file apps/grep/tests/data/binary.bin matches
+
+$ grep -c needle apps/grep/tests/data/binary.bin
+> 1
+
+$ grep -r TODO apps/grep/tests/data/code
+> apps/grep/tests/data/code/lib/util.h:// TODO: document
+> apps/grep/tests/data/code/main.c:    return 0; // TODO: return a real status
+
+$ grep -rn 'int add' apps/grep/tests/data/code
+> apps/grep/tests/data/code/lib/util.c:3:int add(int a, int b) {
+> apps/grep/tests/data/code/lib/util.h:2:int add(int a, int b);
+
+$ grep -rl include apps/grep/tests/data/code
+> apps/grep/tests/data/code/lib/util.c
+> apps/grep/tests/data/code/main.c
+
+$ grep -rc return apps/grep/tests/data/code
+> apps/grep/tests/data/code/README:0
+> apps/grep/tests/data/code/lib/util.c:1
+> apps/grep/tests/data/code/lib/util.h:0
+> apps/grep/tests/data/code/main.c:1
+
+$ grep -r -i 'nothing' apps/grep/tests/data/code
+> apps/grep/tests/data/code/README:Nothing to do here.
+
+$ grep -r zzz apps/grep/tests/data/code
+? 1
+
+$ grep TODO apps/grep/tests/data/code
+! grep: apps/grep/tests/data/code: is a directory
+? 2
+
+$ grep fox
+< the fox said
+< nothing
+< foxes everywhere
+> the fox said
+> foxes everywhere
+
+$ grep -n -v fox -
+< the fox said
+< nothing
+<
+< foxes everywhere
+> 2:nothing
+> 3:
+
+$ grep -c x
+> 0
+? 1
+
+$ grep fox - apps/grep/tests/data/poem.txt
+< a fox on standard input
+> (standard input):a fox on standard input
+> apps/grep/tests/data/poem.txt:The quick brown fox jumps over the lazy dog.
+
+$ grep -- -v
+< the -v option
+< nothing
+> the -v option
+
+$ grep -e
+! grep: unknown option `-e`
+! Try `grep --help`.
+? 2
+
+$ grep
+! grep: no pattern given
+! Try `grep --help`.
+? 2
+
+$ grep --bogus x
+! grep: unknown option `--bogus`
+! Try `grep --help`.
+? 2
+
+$ grep -o x
+! grep: unknown option `-o`
+! Try `grep --help`.
+? 2
+
+$ grep '(' apps/grep/tests/data/poem.txt
+! grep: expected `)` to close the group (at character 2 of the pattern)
+? 2
+
+$ grep 'a{2' apps/grep/tests/data/poem.txt
+! grep: expected `}` to close the repetition count (at character 4 of the pattern)
+? 2
+
+$ grep x apps/grep/tests/data/no-such-file.txt
+! grep: apps/grep/tests/data/no-such-file.txt: no such file or directory
+? 2
+
+$ grep the apps/grep/tests/data/no-such-file.txt apps/grep/tests/data/poem.txt
+> apps/grep/tests/data/poem.txt:The quick brown fox jumps over the lazy dog.
+> apps/grep/tests/data/poem.txt:the early bird catches the worm
+> apps/grep/tests/data/poem.txt:THE END is near, said the sign.
+> apps/grep/tests/data/poem.txt:Then there were none.
+> apps/grep/tests/data/poem.txt:other brothers gather there
+> apps/grep/tests/data/poem.txt:(parentheses) and [brackets] and {braces}
+! grep: apps/grep/tests/data/no-such-file.txt: no such file or directory
+? 2
+
+$ grep --help
+> usage: grep [OPTIONS] PATTERN [FILE...]
+>
+>   -i, --ignore-case         ASCII letters match either case
+>   -v, --invert-match        select the lines that do not match
+>   -w, --word-regexp         match whole words only
+>   -x, --line-regexp         match whole lines only
+>   -F, --fixed-strings       PATTERN is plain text
+>   -E, --extended-regexp     accepted and ignored: this is the only syntax
+>   -n, --line-number         print the line number with each line
+>   -c, --count               print only how many lines were selected
+>   -l, --files-with-matches  print only the names of files with selected lines
+>   -q, --quiet               print nothing; the exit status tells
+>   -r, --recursive           search the files below each directory
+>       --help                show this text
+

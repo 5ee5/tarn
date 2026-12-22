@@ -1,0 +1,427 @@
+// Tokens to a syntax tree, by recursive descent.
+
+use scanner.{Token, Kind}
+use ast.{Expr, Stmt, FunDecl}
+
+struct Parser {
+  tokens: List[Token]
+  errors: List[Str]
+  var at: Int
+  var ids: Int
+}
+
+// The statements of a program. After a syntax error the parser skips to the
+// next statement and goes on, so that one run reports every error.
+pub fn parse(tokens: List[Token], errors: List[Str]) -> List[Stmt] {
+  let p = Parser(tokens: tokens, errors: errors, at: 0, ids: 0)
+  let statements: List[Stmt] = []
+  while not p.at_end() {
+    match p.declaration() {
+      Ok(s) => statements.push(s)
+      Err(e) => {
+        errors.push(e)
+        p.synchronize()
+      }
+    }
+  }
+  statements
+}
+
+fn Parser.peek(self) -> Token => self.tokens[self.at]
+
+fn Parser.previous(self) -> Token => self.tokens[self.at - 1]
+
+fn Parser.at_end(self) -> Bool => self.peek().kind == Eof
+
+fn Parser.check(self, kind: Kind) -> Bool => self.peek().kind == kind
+
+fn Parser.advance(self) -> Token {
+  if not self.at_end() {
+    self.at += 1
+  }
+  self.previous()
+}
+
+fn Parser.take(self, kind: Kind) -> Bool {
+  if self.check(kind) {
+    self.at += 1
+    true
+  } else {
+    false
+  }
+}
+
+fn Parser.id(self) -> Int {
+  self.ids += 1
+  self.ids
+}
+
+fn Parser.error_at(self, token: Token, message: Str) -> Str {
+  if token.kind == Eof {
+    "[line {token.line}] Error at end: {message}"
+  } else {
+    "[line {token.line}] Error at '{token.text}': {message}"
+  }
+}
+
+fn Parser.expect(self, kind: Kind, message: Str) -> Result[Token, Str] {
+  if self.check(kind) {
+    return Ok(self.advance())
+  }
+  Err(self.error_at(self.peek(), message))
+}
+
+// Skips to where the next statement probably starts.
+fn Parser.synchronize(self) {
+  self.advance()
+  while not self.at_end() {
+    if self.previous().kind == Semicolon {
+      return
+    }
+    match self.peek().kind {
+      KwClass | KwFun | KwVar | KwFor | KwIf | KwWhile | KwPrint | KwReturn => {
+        return
+      }
+      _ => {}
+    }
+    self.advance()
+  }
+}
+
+// ---- Declarations and statements ----
+
+fn Parser.declaration(self) -> Result[Stmt, Str] {
+  if self.take(KwClass) {
+    return self.class_declaration()
+  }
+  if self.take(KwFun) {
+    return Ok(FunStmt(self.function("function")?))
+  }
+  if self.take(KwVar) {
+    return self.var_declaration()
+  }
+  self.statement()
+}
+
+fn Parser.class_declaration(self) -> Result[Stmt, Str] {
+  let name = self.expect(Identifier, "Expect class name.")?
+  var superclass: Expr? = None
+  if self.take(Less) {
+    let parent = self.expect(Identifier, "Expect superclass name.")?
+    superclass = Some(Variable(parent, self.id()))
+  }
+  self.expect(LeftBrace, "Expect '\{' before class body.")?
+  let methods: List[FunDecl] = []
+  while not self.check(RightBrace) and not self.at_end() {
+    methods.push(self.function("method")?)
+  }
+  self.expect(RightBrace, "Expect '\}' after class body.")?
+  Ok(ClassStmt(name, superclass, methods))
+}
+
+fn Parser.function(self, kind: Str) -> Result[FunDecl, Str] {
+  let name = self.expect(Identifier, "Expect {kind} name.")?
+  self.expect(LeftParen, "Expect '(' after {kind} name.")?
+  let params: List[Token] = []
+  if not self.check(RightParen) {
+    while true {
+      if params.len() >= 255 {
+        self.errors.push(self.error_at(self.peek(), "Can't have more than 255 parameters."))
+      }
+      params.push(self.expect(Identifier, "Expect parameter name.")?)
+      if not self.take(Comma) {
+        break
+      }
+    }
+  }
+  self.expect(RightParen, "Expect ')' after parameters.")?
+  self.expect(LeftBrace, "Expect '\{' before {kind} body.")?
+  let body = self.block()?
+  Ok(FunDecl(name: name, params: params, body: body))
+}
+
+fn Parser.var_declaration(self) -> Result[Stmt, Str] {
+  let name = self.expect(Identifier, "Expect variable name.")?
+  var initializer: Expr? = None
+  if self.take(Equal) {
+    initializer = Some(self.expression()?)
+  }
+  self.expect(Semicolon, "Expect ';' after variable declaration.")?
+  Ok(VarStmt(name, initializer))
+}
+
+fn Parser.statement(self) -> Result[Stmt, Str] {
+  if self.take(KwFor) {
+    return self.for_statement()
+  }
+  if self.take(KwIf) {
+    return self.if_statement()
+  }
+  if self.take(KwPrint) {
+    let value = self.expression()?
+    self.expect(Semicolon, "Expect ';' after value.")?
+    return Ok(PrintStmt(value))
+  }
+  if self.take(KwReturn) {
+    return self.return_statement()
+  }
+  if self.take(KwWhile) {
+    self.expect(LeftParen, "Expect '(' after 'while'.")?
+    let condition = self.expression()?
+    self.expect(RightParen, "Expect ')' after condition.")?
+    let body = self.statement()?
+    return Ok(WhileStmt(condition, body))
+  }
+  if self.take(LeftBrace) {
+    return Ok(Block(self.block()?))
+  }
+  let expr = self.expression()?
+  self.expect(Semicolon, "Expect ';' after expression.")?
+  Ok(ExprStmt(expr))
+}
+
+// `for` is written in terms of `while`:
+//   for (init; cond; step) body   becomes   { init; while (cond) { body; step; } }
+fn Parser.for_statement(self) -> Result[Stmt, Str] {
+  self.expect(LeftParen, "Expect '(' after 'for'.")?
+  var initializer: Stmt? = None
+  if self.take(Semicolon) {
+    // No initializer.
+  } else if self.take(KwVar) {
+    initializer = Some(self.var_declaration()?)
+  } else {
+    let expr = self.expression()?
+    self.expect(Semicolon, "Expect ';' after expression.")?
+    initializer = Some(ExprStmt(expr))
+  }
+  var condition = BoolLit(true)
+  if not self.check(Semicolon) {
+    condition = self.expression()?
+  }
+  self.expect(Semicolon, "Expect ';' after loop condition.")?
+  var increment: Expr? = None
+  if not self.check(RightParen) {
+    increment = Some(self.expression()?)
+  }
+  self.expect(RightParen, "Expect ')' after for clauses.")?
+  var body = self.statement()?
+  if let Some(step) = increment {
+    body = Block([body, ExprStmt(step)])
+  }
+  body = WhileStmt(condition, body)
+  if let Some(first) = initializer {
+    body = Block([first, body])
+  }
+  Ok(body)
+}
+
+fn Parser.if_statement(self) -> Result[Stmt, Str] {
+  self.expect(LeftParen, "Expect '(' after 'if'.")?
+  let condition = self.expression()?
+  self.expect(RightParen, "Expect ')' after if condition.")?
+  let then = self.statement()?
+  var otherwise: Stmt? = None
+  if self.take(KwElse) {
+    otherwise = Some(self.statement()?)
+  }
+  Ok(IfStmt(condition, then, otherwise))
+}
+
+fn Parser.return_statement(self) -> Result[Stmt, Str] {
+  let keyword = self.previous()
+  var value: Expr? = None
+  if not self.check(Semicolon) {
+    value = Some(self.expression()?)
+  }
+  self.expect(Semicolon, "Expect ';' after return value.")?
+  Ok(ReturnStmt(keyword, value))
+}
+
+fn Parser.block(self) -> Result[List[Stmt], Str] {
+  let statements: List[Stmt] = []
+  while not self.check(RightBrace) and not self.at_end() {
+    // An error inside a block is reported and the block goes on.
+    match self.declaration() {
+      Ok(s) => statements.push(s)
+      Err(e) => {
+        self.errors.push(e)
+        self.synchronize()
+      }
+    }
+  }
+  self.expect(RightBrace, "Expect '\}' after block.")?
+  Ok(statements)
+}
+
+// ---- Expressions, loosest binding first ----
+
+fn Parser.expression(self) -> Result[Expr, Str] => self.assignment()
+
+fn Parser.assignment(self) -> Result[Expr, Str] {
+  let expr = self.logic_or()?
+  if self.take(Equal) {
+    let equals = self.previous()
+    let value = self.assignment()?
+    match expr {
+      Variable(name, _) => {
+        return Ok(Assign(name, value, self.id()))
+      }
+      Get(object, name) => {
+        return Ok(Set(object, name, value))
+      }
+      _ => {
+        // Reported, but not a reason to skip anything.
+        self.errors.push(self.error_at(equals, "Invalid assignment target."))
+      }
+    }
+  }
+  Ok(expr)
+}
+
+fn Parser.logic_or(self) -> Result[Expr, Str] {
+  var expr = self.logic_and()?
+  while self.take(KwOr) {
+    let op = self.previous()
+    let right = self.logic_and()?
+    expr = Logical(expr, op, right)
+  }
+  Ok(expr)
+}
+
+fn Parser.logic_and(self) -> Result[Expr, Str] {
+  var expr = self.equality()?
+  while self.take(KwAnd) {
+    let op = self.previous()
+    let right = self.equality()?
+    expr = Logical(expr, op, right)
+  }
+  Ok(expr)
+}
+
+fn Parser.equality(self) -> Result[Expr, Str] {
+  var expr = self.comparison()?
+  while self.take(BangEqual) or self.take(EqualEqual) {
+    let op = self.previous()
+    let right = self.comparison()?
+    expr = Binary(expr, op, right)
+  }
+  Ok(expr)
+}
+
+fn Parser.comparison(self) -> Result[Expr, Str] {
+  var expr = self.term()?
+  while self.take(Greater) or self.take(GreaterEqual) or self.take(Less) or self.take(LessEqual) {
+    let op = self.previous()
+    let right = self.term()?
+    expr = Binary(expr, op, right)
+  }
+  Ok(expr)
+}
+
+fn Parser.term(self) -> Result[Expr, Str] {
+  var expr = self.factor()?
+  while self.take(Minus) or self.take(Plus) {
+    let op = self.previous()
+    let right = self.factor()?
+    expr = Binary(expr, op, right)
+  }
+  Ok(expr)
+}
+
+fn Parser.factor(self) -> Result[Expr, Str] {
+  var expr = self.unary()?
+  while self.take(Slash) or self.take(Star) {
+    let op = self.previous()
+    let right = self.unary()?
+    expr = Binary(expr, op, right)
+  }
+  Ok(expr)
+}
+
+fn Parser.unary(self) -> Result[Expr, Str] {
+  if self.take(Bang) or self.take(Minus) {
+    let op = self.previous()
+    let right = self.unary()?
+    return Ok(Unary(op, right))
+  }
+  self.call()
+}
+
+fn Parser.call(self) -> Result[Expr, Str] {
+  var expr = self.primary()?
+  while true {
+    if self.take(LeftParen) {
+      expr = self.finish_call(expr)?
+    } else if self.take(Dot) {
+      let name = self.expect(Identifier, "Expect property name after '.'.")?
+      expr = Get(expr, name)
+    } else {
+      break
+    }
+  }
+  Ok(expr)
+}
+
+fn Parser.finish_call(self, callee: Expr) -> Result[Expr, Str] {
+  let arguments: List[Expr] = []
+  if not self.check(RightParen) {
+    while true {
+      if arguments.len() >= 255 {
+        self.errors.push(self.error_at(self.peek(), "Can't have more than 255 arguments."))
+      }
+      arguments.push(self.expression()?)
+      if not self.take(Comma) {
+        break
+      }
+    }
+  }
+  let paren = self.expect(RightParen, "Expect ')' after arguments.")?
+  Ok(Call(callee, paren, arguments))
+}
+
+fn Parser.primary(self) -> Result[Expr, Str] {
+  let token = self.peek()
+  match token.kind {
+    KwFalse => {
+      self.at += 1
+      Ok(BoolLit(false))
+    }
+    KwTrue => {
+      self.at += 1
+      Ok(BoolLit(true))
+    }
+    KwNil => {
+      self.at += 1
+      Ok(NilLit)
+    }
+    NumberLit => {
+      self.at += 1
+      Ok(NumLit(token.text.to_float().unwrap_or(0.0)))
+    }
+    StringLit => {
+      self.at += 1
+      Ok(StrLit(token.text.slice(1, token.text.len() - 1)))
+    }
+    KwSuper => {
+      self.at += 1
+      self.expect(Dot, "Expect '.' after 'super'.")?
+      let method = self.expect(Identifier, "Expect superclass method name.")?
+      Ok(Super(token, method, self.id()))
+    }
+    KwThis => {
+      self.at += 1
+      Ok(This(token, self.id()))
+    }
+    Identifier => {
+      self.at += 1
+      Ok(Variable(token, self.id()))
+    }
+    LeftParen => {
+      self.at += 1
+      let expr = self.expression()?
+      self.expect(RightParen, "Expect ')' after expression.")?
+      Ok(Grouping(expr))
+    }
+    _ => Err(self.error_at(token, "Expect expression."))
+  }
+}

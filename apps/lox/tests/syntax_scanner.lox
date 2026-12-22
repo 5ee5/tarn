@@ -1,0 +1,9 @@
+// Characters that are not Lox are reported first, all of them; then what the parser finds in the rest.
+print 1 @ 2;
+var a = #1;
+print "never closed;
+// [line 2] Error: Unexpected character.
+// [line 3] Error: Unexpected character.
+// [line 10] Error: Unterminated string.
+// [line 2] Error at '2': Expect ';' after value.
+// [line 10] Error at end: Expect expression.

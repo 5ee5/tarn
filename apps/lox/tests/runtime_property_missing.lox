@@ -1,0 +1,5 @@
+class Box {}
+var box = Box();
+box.present = 1;
+print box.present;        // expect: 1
+print box.absent;         // expect runtime error: Undefined property 'absent'.

@@ -1,0 +1,7 @@
+// A raw string is a Str like any other.
+let width: Int = `80`
+
+fn main(w: World) {
+  let n: Int = `12` + 1
+  w.out.print(`{n}`.len() + "x")
+}

@@ -35,6 +35,7 @@ pub const STD: &[(&str, &str)] = &[
     ("std.json", include_str!("../../std/json.tarn")),
     ("std.path", include_str!("../../std/path.tarn")),
     ("std.args", include_str!("../../std/args.tarn")),
+    ("std.char", include_str!("../../std/char.tarn")),
 ];
 
 const PRELUDE: usize = 0;

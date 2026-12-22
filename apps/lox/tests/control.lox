@@ -1,0 +1,50 @@
+// if, while, for, and the short-circuit operators.
+if (true) print "then"; else print "else";      // expect: then
+if (false) print "then"; else print "else";     // expect: else
+if (nil) print "nil is true"; else print "nil is false";   // expect: nil is false
+if (0) print "0 is true";                        // expect: 0 is true
+if ("") print "empty is true";                   // expect: empty is true
+
+// An else belongs to the nearest if.
+if (true) if (false) print "no"; else print "nearest";     // expect: nearest
+
+var i = 0;
+while (i < 3) { print i; i = i + 1; }
+// expect: 0
+// expect: 1
+// expect: 2
+
+var sum = 0;
+for (var j = 1; j <= 100; j = j + 1) sum = sum + j;
+print sum;                                       // expect: 5050
+
+// Every part of a for is optional.
+var k = 0;
+for (; k < 2;) k = k + 1;
+print k;                                         // expect: 2
+
+fun firstOver(limit) {
+  for (var n = 0;; n = n + 7) {
+    if (n > limit) return n;
+  }
+}
+print firstOver(30);                             // expect: 35
+
+print 1 and 2;            // expect: 2
+print nil and 2;          // expect: nil
+print false and 2;        // expect: false
+print 1 or 2;             // expect: 1
+print nil or "x";         // expect: x
+print false or nil;       // expect: nil
+print nil or false or 3;  // expect: 3
+print 1 and 2 and 3;      // expect: 3
+print nil or 1 and 2;     // expect: 2
+
+// The right side is not evaluated when the left decides.
+var touched = "no";
+fun touch() { touched = "yes"; return true; }
+false and touch();
+true or touch();
+print touched;            // expect: no
+true and touch();
+print touched;            // expect: yes

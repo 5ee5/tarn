@@ -1,0 +1,10 @@
+2026-12-01 08:00:01 INFO  server started on port 8080
+2026-12-01 08:00:07 WARN  disk usage at 81%
+2026-12-01 08:01:15 INFO  request GET /index.html 200 12ms
+2026-12-01 08:01:16 INFO  request GET /missing 404 3ms
+2026-12-01 08:02:40 ERROR database timeout after 3000ms
+2026-12-02 09:15:00 INFO  request POST /login 200 48ms
+2026-12-02 09:15:02 ERROR disk full: /var/log
+2026-12-02 09:16:30 WARN  retrying (attempt 2 of 5)
+2026-12-03 00:00:00 INFO  rotated logs; diskette not found
+2026-12-03 00:00:01 DEBUG cache: 1024 entries, 0 evictions

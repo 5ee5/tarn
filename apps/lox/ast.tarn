@@ -1,0 +1,45 @@
+// The syntax tree of Lox.
+
+use scanner.{Token}
+
+pub enum Expr {
+  NilLit
+  BoolLit(Bool)
+  NumLit(Float)
+  StrLit(Str)
+  // A use of a variable. The number names this use: the resolver records
+  // under it how many scopes away the variable is.
+  Variable(Token, Int)
+  Assign(Token, Expr, Int)
+  Unary(Token, Expr)
+  Binary(Expr, Token, Expr)
+  Logical(Expr, Token, Expr)
+  Grouping(Expr)
+  // The callee, the closing parenthesis (for error messages), the arguments.
+  Call(Expr, Token, List[Expr])
+  Get(Expr, Token)
+  Set(Expr, Token, Expr)
+  This(Token, Int)
+  // `super.method`: the keyword, the method name.
+  Super(Token, Token, Int)
+}
+
+pub struct FunDecl {
+  pub name: Token
+  pub params: List[Token]
+  pub body: List[Stmt]
+}
+
+pub enum Stmt {
+  ExprStmt(Expr)
+  PrintStmt(Expr)
+  VarStmt(Token, Expr?)
+  Block(List[Stmt])
+  IfStmt(Expr, Stmt, Stmt?)
+  WhileStmt(Expr, Stmt)
+  FunStmt(FunDecl)
+  // The keyword, for error messages, and the value.
+  ReturnStmt(Token, Expr?)
+  // The name, the superclass (a `Variable`), the methods.
+  ClassStmt(Token, Expr?, List[FunDecl])
+}

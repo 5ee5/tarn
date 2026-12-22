@@ -7,8 +7,8 @@
 | 3 | Type checker, diagnostics, 60+ error snapshots | done (431fdfd) |
 | 4 | Interpreter, `run`, `repl`, `test` | done (e402554, 695e2d0) |
 | 5 | Native backend (Cranelift) and runtime | done (75094c2) |
-| 6 | Standard library | done |
-| 7 | grep, JSON formatter, Lox interpreter in Tarn | not started |
+| 6 | Standard library | done (088ca56) |
+| 7 | grep, JSON formatter, Lox interpreter in Tarn | done |
 | 8 | Language server, tree-sitter grammar | not started |
 | 9 | AetherOS target, boot in QEMU | not started |
 | – | Fuzzing, leak checks, benchmarks | fuzzing of parser, formatter, type checker and session done; backends compared on generated programs; leak and double-free checks in the test suite; benchmarks not started |
@@ -271,4 +271,55 @@ the machine written in Rust). This phase added what was missing:
 The three modules passed their tests at the first run on both backends, except for two
 mistakes in the tests themselves (a column I had miscounted, and a list used as a
 module constant, which the language does not allow).
+
+**Phase 7 (2026-12-23).** Three programs written in Tarn, in `apps/`:
+
+- `apps/lox/` (1,500 lines): a tree-walking interpreter for the whole Lox language of
+  "Crafting Interpreters": scanner, parser with error recovery, resolver, classes,
+  inheritance, closures. 44 Lox scripts say in comments what they must print (300 lines
+  of expected output and errors); 7 Tarn tests run scripts inside a `Sandbox`.
+- `apps/grep/` (760 lines): grep with `-i -v -w -x -F -n -c -l -q -r`, over a regular
+  expression engine that compiles a pattern to a small program and follows all its paths
+  at once, so no pattern takes more than (pattern size) x (text length). 15 Tarn tests of
+  the engine, 87 recorded commands; 78 of them give exactly what GNU grep gives, and the
+  other nine differ for reasons listed at the top of the transcript.
+- `apps/jsonfmt/` (140 lines): a JSON formatter on top of `std.json`, 28 recorded commands.
+
+`tests/apps.rs` runs all of it three ways (interpreter, machine code, checked machine
+code).
+
+What happened: all three type-checked at the first or second attempt and then worked.
+The Lox interpreter passed 38 of its first 40 scripts on all three backends at the first
+run, and the two failures were mistakes in the expectations (the order in which jlox
+reports scanner and parser errors, and a `//` inside a string). The regular expression
+engine passed all of its tests at the first run. No bug was found in the compiler, the
+interpreter or the runtime in this phase. The world-as-a-value idea paid for itself
+here: the Lox interpreter is tested with the clock, output and exit status of a
+`Sandbox` without one line written for testing.
+
+What turned out awkward, and what was done:
+
+- Text with many special characters. Usage texts, patterns and JSON were unreadable as
+  string literals. Fixed with raw strings (D62); 110 literals in the apps and tests were
+  rewritten with them.
+- `is_digit` and `is_alpha` written three times. Fixed with `std.char` (D63).
+- A list as a module constant (`let flags = [...]`) is refused, because a list can be
+  changed and a constant cannot. Left as it is; the message says to use a function, and
+  that works.
+- A variant may not share the name of a type it is used next to without being written
+  qualified (`Json.Bool(true)`). Left as it is; the Lox interpreter chose other names
+  (`Truth`, `Text`).
+- Rings of references. The Lox interpreter has to empty its environments by hand at the
+  end (D65). That is the documented price of reference counting.
+- Speed of code that returns `Result` everywhere. The Lox interpreter runs `fib(27)` in
+  0.83 s natively (16 s in the Tarn interpreter), but an empty Lox loop costs a
+  microsecond per round. The cause is the value layout (D53): every `Ok(x)`, `Some(x)`
+  and tuple is a heap object, and one round makes about forty of them. Comparing strings
+  was also slow (a `rep cmpsb`); that is fixed (21 ns to 7 ns for a short string, map
+  lookups by string 57 ns to 36 ns). The allocations are not fixed in this phase; they
+  are the first thing to look at for the benchmarks.
+
+Not done: profiling with a sampling profiler. `perf` is not installed and gdb may not
+attach to a process here; three attempts to sample through gdb's Python gave nothing, so
+the numbers above come from timing small programs.
 

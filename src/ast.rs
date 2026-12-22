@@ -333,8 +333,13 @@ pub enum ExprKind {
 
 #[derive(Clone, Debug)]
 pub enum StrPiece {
-    Lit { raw: String, value: Vec<u8> },
+    Lit {
+        raw: String,
+        value: Vec<u8>,
+    },
     Expr(Expr),
+    /// A raw string, which is always the only piece.
+    Raw(String),
 }
 
 #[derive(Clone, Debug)]

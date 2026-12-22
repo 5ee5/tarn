@@ -1,0 +1,2 @@
+class Point { init(x, y) { this.x = x; } }
+Point(1);                 // expect runtime error: Expected 2 arguments but got 1.

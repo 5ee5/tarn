@@ -1,0 +1,75 @@
+// A function keeps the variables around it alive, and shares them.
+fun makeCounter() {
+  var i = 0;
+  fun count() { i = i + 1; return i; }
+  return count;
+}
+var a = makeCounter();
+var b = makeCounter();
+print a();                // expect: 1
+print a();                // expect: 2
+print b();                // expect: 1
+print a();                // expect: 3
+
+// Two functions over one variable.
+fun pair() {
+  var value = 0;
+  fun get() { return value; }
+  fun set(v) { value = v; }
+  class Both {}
+  var both = Both();
+  both.get = get;
+  both.set = set;
+  return both;
+}
+var p = pair();
+p.set(41);
+print p.get() + 1;        // expect: 42
+
+// A function sees the variable that was in scope where it was written,
+// not one declared later with the same name.
+var name = "global";
+{
+  fun show() { print name; }
+  show();                 // expect: global
+  var name = "block";
+  show();                 // expect: global
+  print name;             // expect: block
+}
+
+// Each call has its own parameters.
+fun adder(n) { fun add(x) { return x + n; } return add; }
+var add2 = adder(2);
+var add10 = adder(10);
+print add2(1);            // expect: 3
+print add10(1);           // expect: 11
+
+// The loop variable of a for is one variable for the whole loop.
+var first; var second;
+for (var i = 0; i < 2; i = i + 1) {
+  fun get() { return i; }
+  if (i == 0) first = get; else second = get;
+}
+print first();            // expect: 2
+print second();           // expect: 2
+
+// A variable of the body is new in every round.
+var kept;
+for (var i = 0; i < 3; i = i + 1) {
+  var here = i * 10;
+  fun get() { return here; }
+  if (i == 1) kept = get;
+}
+print kept();             // expect: 10
+
+// Closures three levels deep.
+fun outer() {
+  var x = "x";
+  fun middle() {
+    var y = "y";
+    fun inner() { return x + y; }
+    return inner;
+  }
+  return middle();
+}
+print outer()();          // expect: xy

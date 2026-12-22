@@ -1,0 +1,17 @@
+// Strings: joining, comparing, several lines, any characters.
+print "a" + "b" + "c";         // expect: abc
+print "" + "";                 // expect: 
+print "one" == "one";          // expect: true
+print "one" == "two";          // expect: false
+print "1" == 1;                // expect: false
+print "a" != "a";              // expect: false
+var greeting = "héllo, wörld → ✓";
+print greeting;                // expect: héllo, wörld → ✓
+var two = "first
+second";
+print two;
+// expect: first
+// expect: second
+print "tab	inside";            // expect: tab	inside
+print "no \n escapes";         // expect: no \n escapes
+print "(" + "" + ")";          // expect: ()

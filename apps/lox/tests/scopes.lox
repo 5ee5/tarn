@@ -1,0 +1,69 @@
+// Where names live.
+var a = "global a";
+var b = "global b";
+fun readA() { return a; }
+
+{
+  var a = "block a";
+  print a;                        // expect: block a
+  print readA();                  // expect: global a
+  print b;                        // expect: global b
+  b = "b set in block";
+}
+print b;                          // expect: b set in block
+
+// A function's variables are new in every call, also when it calls itself.
+fun countdown(n) {
+  var here = n;
+  if (n > 0) countdown(n - 1);
+  if (here != n) print "broken";
+  if (n == 2) print here;         // expect: 2
+}
+countdown(3);
+
+// Assigning in a closure changes the one variable.
+fun shared() {
+  var n = 0;
+  fun up() { n = n + 1; }
+  up(); up(); up();
+  return n;
+}
+print shared();                   // expect: 3
+
+// A local may have the name of a function or a class.
+fun name() { return "function"; }
+{
+  var name = "variable";
+  print name;                     // expect: variable
+}
+print name();                     // expect: function
+
+// A parameter hides a global; the global is untouched.
+var hidden = "global";
+fun hide(hidden) { hidden = "changed"; return hidden; }
+print hide("argument");           // expect: changed
+print hidden;                     // expect: global
+
+// A function declared in a block is gone after it, but lives on if kept.
+var keep;
+{
+  var secret = "kept alive";
+  fun reveal() { return secret; }
+  keep = reveal;
+}
+print keep();                     // expect: kept alive
+
+// Blocks in loops in functions.
+fun grid() {
+  var out = "";
+  for (var y = 0; y < 2; y = y + 1) {
+    for (var x = 0; x < 3; x = x + 1) {
+      var cell = "."; 
+      if (x == y) cell = "#";
+      out = out + cell;
+    }
+    out = out + "|";
+  }
+  return out;
+}
+print grid();                     // expect: #..|.#.|

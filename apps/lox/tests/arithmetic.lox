@@ -1,0 +1,28 @@
+// Numbers: precedence, grouping, comparison and how they print.
+print 1 + 2 * 3;          // expect: 7
+print (1 + 2) * 3;        // expect: 9
+print 10 - 4 - 3;         // expect: 3
+print 2 * 3 / 4;          // expect: 1.5
+print -(3 - 5);           // expect: 2
+print --3;                // expect: 3
+print 7 / 2;              // expect: 3.5
+print 1 / 3;              // expect: 0.3333333333333333
+print 0.1 + 0.2;          // expect: 0.30000000000000004
+print 100 * 1.5;          // expect: 150
+print 123456789 * 1000;   // expect: 123456789000
+print 12.50;              // expect: 12.5
+print -0;                 // expect: -0
+print 1 / 0;              // expect: Infinity
+print -1 / 0;             // expect: -Infinity
+print 0 / 0;              // expect: NaN
+
+print 1 < 2;              // expect: true
+print 2 < 2;              // expect: false
+print 2 <= 2;             // expect: true
+print 3 > 2;              // expect: true
+print 2 >= 3;             // expect: false
+print 1 + 1 == 2;         // expect: true
+print 1 != 1;             // expect: false
+print 0 / 0 == 0 / 0;     // expect: false
+print 1 < 2 == true;      // expect: true
+print !(1 > 2);           // expect: true

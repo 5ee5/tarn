@@ -354,3 +354,9 @@ fn a_long_session_stays_correct() {
     input += "total\nfs.fold(0, fn(a, f) => a + f())\nfs.len()\n";
     assert_eq!(output(&input), "1770\n1770\n60\n");
 }
+
+#[test]
+fn a_raw_string_may_run_over_several_lines() {
+    let out = output("let text = `first\n  second`\ntext.lines()\n`one` + `\\n`\n");
+    assert_eq!(out, "[\"first\", \"  second\"]\n\"one\\\\n\"\n");
+}

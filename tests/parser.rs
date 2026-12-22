@@ -18,6 +18,7 @@ fn show(e: &Expr) -> String {
                 .map(|p| match p {
                     StrPiece::Lit { value, .. } => String::from_utf8_lossy(value).into_owned(),
                     StrPiece::Expr(e) => format!("{{{}}}", show(e)),
+                    StrPiece::Raw(text) => text.clone(),
                 })
                 .collect();
             format!("\"{}\"", parts.join(""))
@@ -386,4 +387,11 @@ fn every_node_gets_its_own_id() {
     );
     assert!(parsed.errors.is_empty());
     assert!(parsed.module.node_count >= 6);
+}
+
+#[test]
+fn raw_strings_are_strings_without_escapes() {
+    assert_eq!(expr(r#"`a\n{b}` + "c""#), r#"(+ "a\n{b}" "c")"#);
+    assert_eq!(expr("`x\ny`"), "\"x\ny\"");
+    assert_eq!(expr("``"), "\"\"");
 }

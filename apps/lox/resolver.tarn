@@ -1,0 +1,254 @@
+// What can be known before a program runs: for every use of a local
+// variable, where the variable lives; and the mistakes that need no running
+// to find.
+
+use scanner.{Token}
+use ast.{Expr, Stmt, FunDecl}
+
+// Indexed by the number of a use (see `ast.Expr`).
+pub struct Places {
+  // How many scopes out from the use the variable lives; -1 for a global,
+  // which is looked up by name when the program runs.
+  pub depth: List[Int]
+  // Which variable of that scope it is, counted in order of declaration.
+  pub slot: List[Int]
+}
+
+enum FunKind {
+  NotInFun
+  InFun
+  InMethod
+  InInit
+}
+
+enum ClassKind {
+  NotInClass
+  InClass
+  InSubclass
+}
+
+struct Scope {
+  names: Map[Str, Int]
+  // The variable whose initializer is being looked at, or "".
+  var declaring: Str
+}
+
+struct Resolver {
+  scopes: List[Scope]
+  places: Places
+  errors: List[Str]
+  var in_fun: FunKind
+  var in_class: ClassKind
+}
+
+pub fn resolve(program: List[Stmt], errors: List[Str]) -> Places {
+  let r = Resolver(
+    scopes: [],
+    places: Places(depth: [], slot: []),
+    errors: errors,
+    in_fun: NotInFun,
+    in_class: NotInClass,
+  )
+  r.stmts(program)
+  r.places
+}
+
+fn Resolver.error(self, token: Token, message: Str) {
+  self.errors.push("[line {token.line}] Error at '{token.text}': {message}")
+}
+
+fn Resolver.begin(self) {
+  self.scopes.push(Scope(names: [:], declaring: ""))
+}
+
+// A scope that holds one variable the program did not write: `this` or `super`.
+fn Resolver.begin_with(self, name: Str) {
+  self.scopes.push(Scope(names: [name: 0], declaring: ""))
+}
+
+fn Resolver.end(self) {
+  self.scopes.pop()
+}
+
+fn Resolver.declare(self, name: Token) {
+  let Some(scope) = self.scopes.last() else {
+    return
+  }
+  if scope.names.has(name.text) {
+    self.error(name, "Already a variable with this name in this scope.")
+    return
+  }
+  scope.names[name.text] = scope.names.len()
+  scope.declaring = name.text
+}
+
+fn Resolver.define(self) {
+  if let Some(scope) = self.scopes.last() {
+    scope.declaring = ""
+  }
+}
+
+// Records where the variable of use `id` lives.
+fn Resolver.place(self, name: Token, id: Int) {
+  while self.places.depth.len() <= id {
+    self.places.depth.push(-1)
+    self.places.slot.push(0)
+  }
+  var depth = 0
+  var i = self.scopes.len() - 1
+  while i >= 0 {
+    if let Some(slot) = self.scopes[i].names.get(name.text) {
+      self.places.depth[id] = depth
+      self.places.slot[id] = slot
+      return
+    }
+    depth += 1
+    i -= 1
+  }
+}
+
+fn Resolver.stmts(self, list: List[Stmt]) {
+  for s in list {
+    self.stmt(s)
+  }
+}
+
+fn Resolver.stmt(self, stmt: Stmt) {
+  match stmt {
+    ExprStmt(e) => self.expr(e)
+    PrintStmt(e) => self.expr(e)
+    VarStmt(name, initializer) => {
+      self.declare(name)
+      if let Some(e) = initializer {
+        self.expr(e)
+      }
+      self.define()
+    }
+    Block(list) => {
+      self.begin()
+      self.stmts(list)
+      self.end()
+    }
+    IfStmt(condition, then, otherwise) => {
+      self.expr(condition)
+      self.stmt(then)
+      if let Some(e) = otherwise {
+        self.stmt(e)
+      }
+    }
+    WhileStmt(condition, body) => {
+      self.expr(condition)
+      self.stmt(body)
+    }
+    FunStmt(decl) => {
+      // Defined before its body, so that it can call itself.
+      self.declare(decl.name)
+      self.define()
+      self.function(decl, InFun)
+    }
+    ReturnStmt(keyword, value) => {
+      if self.in_fun == NotInFun {
+        self.error(keyword, "Can't return from top-level code.")
+      }
+      if let Some(e) = value {
+        if self.in_fun == InInit {
+          self.error(keyword, "Can't return a value from an initializer.")
+        }
+        self.expr(e)
+      }
+    }
+    ClassStmt(name, superclass, methods) => {
+      let enclosing = self.in_class
+      self.in_class = InClass
+      self.declare(name)
+      self.define()
+      if let Some(parent) = superclass {
+        if let Variable(parent_name, _) = parent {
+          if parent_name.text == name.text {
+            self.error(parent_name, "A class can't inherit from itself.")
+          }
+        }
+        self.in_class = InSubclass
+        self.expr(parent)
+        self.begin_with("super")
+      }
+      self.begin_with("this")
+      for method in methods {
+        self.function(method, if method.name.text == "init" { InInit } else { InMethod })
+      }
+      self.end()
+      if superclass.is_some() {
+        self.end()
+      }
+      self.in_class = enclosing
+    }
+  }
+}
+
+// Parameters and body share one scope.
+fn Resolver.function(self, decl: FunDecl, kind: FunKind) {
+  let enclosing = self.in_fun
+  self.in_fun = kind
+  self.begin()
+  for param in decl.params {
+    self.declare(param)
+    self.define()
+  }
+  self.stmts(decl.body)
+  self.end()
+  self.in_fun = enclosing
+}
+
+fn Resolver.expr(self, expr: Expr) {
+  match expr {
+    NilLit | BoolLit(_) | NumLit(_) | StrLit(_) => {}
+    Variable(name, id) => {
+      if let Some(scope) = self.scopes.last() {
+        if scope.declaring == name.text {
+          self.error(name, "Can't read local variable in its own initializer.")
+        }
+      }
+      self.place(name, id)
+    }
+    Assign(name, value, id) => {
+      self.expr(value)
+      self.place(name, id)
+    }
+    Unary(_, right) => self.expr(right)
+    Binary(left, _, right) => {
+      self.expr(left)
+      self.expr(right)
+    }
+    Logical(left, _, right) => {
+      self.expr(left)
+      self.expr(right)
+    }
+    Grouping(inner) => self.expr(inner)
+    Call(callee, _, arguments) => {
+      self.expr(callee)
+      for argument in arguments {
+        self.expr(argument)
+      }
+    }
+    Get(object, _) => self.expr(object)
+    Set(object, _, value) => {
+      self.expr(value)
+      self.expr(object)
+    }
+    This(keyword, id) => {
+      if self.in_class == NotInClass {
+        self.error(keyword, "Can't use 'this' outside of a class.")
+        return
+      }
+      self.place(keyword, id)
+    }
+    Super(keyword, _, id) => {
+      match self.in_class {
+        NotInClass => self.error(keyword, "Can't use 'super' outside of a class.")
+        InClass => self.error(keyword, "Can't use 'super' in a class with no superclass.")
+        InSubclass => {}
+      }
+      self.place(keyword, id)
+    }
+  }
+}

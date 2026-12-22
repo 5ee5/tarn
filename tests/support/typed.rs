@@ -207,6 +207,9 @@ impl Typed {
             "\"h\u{e9}llo w\u{f6}rld\"",
             "\"  padded  \"",
             "\"x\"",
+            "`raw`",
+            "``",
+            "`\\d+ {not} \"interpolated\"`",
         ];
         (*self.rng.pick(&all)).to_string()
     }

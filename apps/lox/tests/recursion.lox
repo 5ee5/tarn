@@ -1,0 +1,45 @@
+// Functions that call themselves.
+fun gcd(a, b) { if (b == 0) return a; return gcd(b, a - b * whole(a / b)); }
+fun whole(x) { var n = 0; while (n + 1 <= x) n = n + 1; return n; }
+print gcd(48, 18);                // expect: 6
+print gcd(17, 5);                 // expect: 1
+
+fun power(base, n) { if (n == 0) return 1; return base * power(base, n - 1); }
+print power(2, 10);               // expect: 1024
+print power(2, 0.5 + 0.5);        // expect: 2
+
+fun ackermann(m, n) {
+  if (m == 0) return n + 1;
+  if (n == 0) return ackermann(m - 1, 1);
+  return ackermann(m - 1, ackermann(m, n - 1));
+}
+print ackermann(2, 3);            // expect: 9
+
+fun repeat(s, n) { if (n == 0) return ""; return s + repeat(s, n - 1); }
+print repeat("ab", 3);            // expect: ababab
+
+// A function that returns itself, and one that is called at once.
+fun again() { return again; }
+print again()()() == again;       // expect: true
+
+// Recursion through a method and a closure.
+class Tree {
+  init(left, value, right) { this.left = left; this.value = value; this.right = right; }
+  sum() {
+    var total = this.value;
+    if (this.left != nil) total = total + this.left.sum();
+    if (this.right != nil) total = total + this.right.sum();
+    return total;
+  }
+  depth() {
+    fun side(t) { if (t == nil) return 0; return t.depth(); }
+    var l = side(this.left);
+    var r = side(this.right);
+    if (l > r) return l + 1;
+    return r + 1;
+  }
+}
+fun leaf(v) { return Tree(nil, v, nil); }
+var tree = Tree(Tree(leaf(1), 2, nil), 3, Tree(leaf(4), 5, Tree(nil, 6, leaf(7))));
+print tree.sum();                 // expect: 28
+print tree.depth();               // expect: 4

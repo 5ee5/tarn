@@ -126,12 +126,40 @@ fn check_formatting(text: &str) {
         "formatting twice changed the text\n--- first ---\n{out}\n--- second ---\n{again}"
     );
     assert!(out.is_empty() || out.ends_with('\n'), "no final newline");
-    for line in out.lines() {
+    // No line ends in a space, unless the space is part of a raw string,
+    // where every character is content.
+    let raw = raw_strings(&tarn::lexer::lex(file, &out).tokens);
+    let mut start = 0;
+    for line in out.split_inclusive('\n') {
+        let text = line.strip_suffix('\n').unwrap_or(line);
+        let end = start + text.len();
+        let in_raw = raw.iter().any(|&(lo, hi)| lo < end && end < hi);
         assert!(
-            line == line.trim_end(),
-            "trailing space in {line:?}\n--- formatted ---\n{out}"
+            in_raw || text == text.trim_end(),
+            "trailing space in {text:?}\n--- formatted ---\n{out}"
         );
+        start += line.len();
     }
+}
+
+/// Where the raw strings of a token list start and end, also those inside
+/// the interpolations of other strings.
+fn raw_strings(tokens: &[tarn::lexer::Token]) -> Vec<(usize, usize)> {
+    use tarn::lexer::{StrTok, TokenKind};
+    let mut found = Vec::new();
+    for token in tokens {
+        let TokenKind::Str(parts) = &token.kind else {
+            continue;
+        };
+        for part in parts {
+            match part {
+                StrTok::Raw { span, .. } => found.push((span.lo as usize, span.hi as usize)),
+                StrTok::Interp { tokens, .. } => found.extend(raw_strings(tokens)),
+                StrTok::Lit { .. } => {}
+            }
+        }
+    }
+    found
 }
 
 const SOUP: &[&str] = &[

@@ -1,0 +1,475 @@
+// Runs a resolved syntax tree.
+
+use scanner.{Token}
+use ast.{Expr, Stmt, FunDecl}
+use resolver.{Places}
+
+pub enum Value {
+  Nil
+  Truth(Bool)
+  Num(Float)
+  Text(Str)
+  Fun(Function)
+  // A function of the interpreter itself, by name.
+  Native(Str)
+  Type(Class)
+  Object(Instance)
+}
+
+// The variables of one scope, in order of declaration. The outermost
+// environment stays empty: globals are kept by name.
+struct Env {
+  values: List[Value]
+  parent: Env?
+}
+
+struct Function {
+  decl: FunDecl
+  closure: Env
+  is_init: Bool
+}
+
+struct Class {
+  name: Str
+  parent: Class?
+  methods: Map[Str, Function]
+}
+
+struct Instance {
+  of: Class
+  fields: Map[Str, Value]
+}
+
+// A runtime error and the line it happened on.
+pub struct Failure {
+  pub message: Str
+  pub line: Int
+}
+
+// What a statement did.
+enum Flow {
+  Next
+  Return(Value)
+}
+
+// Lox calls nest at most this deep.
+let max_depth = 3000
+
+pub struct Lox {
+  out: Out
+  clock: Clock
+  places: Places
+  globals: Map[Str, Value]
+  // Environments that hold a function or class declared in them. Such a
+  // function refers back to its environment, and reference counting never
+  // frees a ring; `run` empties these when the program is over.
+  rings: List[Env]
+  var depth: Int
+}
+
+pub fn Lox.new(out: Out, clock: Clock, places: Places) -> Lox {
+  Lox(
+    out: out,
+    clock: clock,
+    places: places,
+    globals: ["clock": Native("clock")],
+    rings: [],
+    depth: 0,
+  )
+}
+
+pub fn Lox.run(self, program: List[Stmt]) -> Result[(), Failure] {
+  let root = Env(values: [], parent: None)
+  var result: Result[(), Failure] = Ok(())
+  for statement in program {
+    if let Err(failure) = self.exec(statement, root) {
+      result = Err(failure)
+      break
+    }
+  }
+  for env in self.rings {
+    env.values.clear()
+  }
+  self.rings.clear()
+  self.globals.clear()
+  result
+}
+
+fn fail(token: Token, message: Str) -> Failure => Failure(message: message, line: token.line)
+
+fn Env.out(self, depth: Int) -> Env {
+  var env = self
+  for _ in 0..depth {
+    env = env.parent.unwrap()
+  }
+  env
+}
+
+fn truthy(value: Value) -> Bool {
+  match value {
+    Nil => false
+    Truth(b) => b
+    _ => true
+  }
+}
+
+fn equal(a: Value, b: Value) -> Bool {
+  match (a, b) {
+    (Nil, Nil) => true
+    (Truth(x), Truth(y)) => x == y
+    (Num(x), Num(y)) => x == y
+    (Text(x), Text(y)) => x == y
+    (Fun(x), Fun(y)) => same(x, y)
+    (Native(x), Native(y)) => x == y
+    (Type(x), Type(y)) => same(x, y)
+    (Object(x), Object(y)) => same(x, y)
+    _ => false
+  }
+}
+
+fn number(x: Float) -> Str {
+  if x != x {
+    return "NaN"
+  }
+  if x - x != 0.0 {
+    return if x > 0.0 { "Infinity" } else { "-Infinity" }
+  }
+  if x == 0.0 and 1.0 / x < 0.0 {
+    return "-0"
+  }
+  if x == x.trunc() and x.abs() < 1e15 {
+    return str(x.to_int())
+  }
+  str(x)
+}
+
+pub fn show(value: Value) -> Str {
+  match value {
+    Nil => "nil"
+    Truth(b) => str(b)
+    Num(x) => number(x)
+    Text(s) => s
+    Fun(f) => "<fn {f.decl.name.text}>"
+    Native(_) => "<native fn>"
+    Type(class) => class.name
+    Object(instance) => "{instance.of.name} instance"
+  }
+}
+
+fn Class.find(self, name: Str) -> Function? {
+  if let Some(method) = self.methods.get(name) {
+    return Some(method)
+  }
+  match self.parent {
+    Some(parent) => parent.find(name)
+    None => None
+  }
+}
+
+// The method with `this` bound: one more scope that holds the instance.
+fn Function.bind(self, instance: Instance) -> Function {
+  let scope = Env(values: [Object(instance)], parent: Some(self.closure))
+  Function(decl: self.decl, closure: scope, is_init: self.is_init)
+}
+
+fn Instance.get(self, name: Token) -> Result[Value, Failure] {
+  if let Some(value) = self.fields.get(name.text) {
+    return Ok(value)
+  }
+  match self.of.find(name.text) {
+    Some(method) => Ok(Fun(method.bind(self)))
+    None => Err(fail(name, "Undefined property '{name.text}'."))
+  }
+}
+
+// ---- Statements ----
+
+fn Lox.define(self, name: Token, value: Value, env: Env) {
+  if env.parent.is_none() {
+    self.globals[name.text] = value
+  } else {
+    env.values.push(value)
+  }
+}
+
+fn Lox.block(self, statements: List[Stmt], env: Env) -> Result[Flow, Failure] {
+  for statement in statements {
+    if let Return(value) = self.exec(statement, env)? {
+      return Ok(Return(value))
+    }
+  }
+  Ok(Next)
+}
+
+fn Lox.exec(self, stmt: Stmt, env: Env) -> Result[Flow, Failure] {
+  match stmt {
+    ExprStmt(e) => {
+      self.eval(e, env)?
+      Ok(Next)
+    }
+    PrintStmt(e) => {
+      let value = self.eval(e, env)?
+      self.out.print(show(value))
+      Ok(Next)
+    }
+    VarStmt(name, initializer) => {
+      let value = match initializer {
+        Some(e) => self.eval(e, env)?
+        None => Nil
+      }
+      self.define(name, value, env)
+      Ok(Next)
+    }
+    Block(statements) => self.block(statements, Env(values: [], parent: Some(env)))
+    IfStmt(condition, then, otherwise) => {
+      if truthy(self.eval(condition, env)?) {
+        return self.exec(then, env)
+      }
+      match otherwise {
+        Some(e) => self.exec(e, env)
+        None => Ok(Next)
+      }
+    }
+    WhileStmt(condition, body) => {
+      while truthy(self.eval(condition, env)?) {
+        if let Return(value) = self.exec(body, env)? {
+          return Ok(Return(value))
+        }
+      }
+      Ok(Next)
+    }
+    FunStmt(decl) => {
+      self.define(decl.name, Fun(Function(decl: decl, closure: env, is_init: false)), env)
+      if env.parent.is_some() {
+        self.rings.push(env)
+      }
+      Ok(Next)
+    }
+    ReturnStmt(_, value) => {
+      match value {
+        Some(e) => Ok(Return(self.eval(e, env)?))
+        None => Ok(Return(Nil))
+      }
+    }
+    ClassStmt(name, superclass, methods) => self.class(name, superclass, methods, env)
+  }
+}
+
+fn Lox.class(
+  self,
+  name: Token,
+  superclass: Expr?,
+  methods: List[FunDecl],
+  env: Env,
+) -> Result[Flow, Failure] {
+  var parent: Class? = None
+  // Methods of a subclass see one more scope, which holds `super`.
+  var scope = env
+  if let Some(e) = superclass {
+    let Type(class) = self.eval(e, env)? else {
+      return Err(fail(name_of(e, name), "Superclass must be a class."))
+    }
+    parent = Some(class)
+    scope = Env(values: [Type(class)], parent: Some(env))
+  }
+  let table: Map[Str, Function] = [:]
+  for method in methods {
+    table[method.name.text] = Function(
+      decl: method,
+      closure: scope,
+      is_init: method.name.text == "init",
+    )
+  }
+  self.define(name, Type(Class(name: name.text, parent: parent, methods: table)), env)
+  if env.parent.is_some() {
+    self.rings.push(env)
+  }
+  Ok(Next)
+}
+
+// The token to blame for a superclass expression.
+fn name_of(e: Expr, otherwise: Token) -> Token {
+  match e {
+    Variable(name, _) => name
+    _ => otherwise
+  }
+}
+
+// ---- Expressions ----
+
+fn Lox.eval(self, expr: Expr, env: Env) -> Result[Value, Failure] {
+  match expr {
+    NilLit => Ok(Nil)
+    BoolLit(b) => Ok(Truth(b))
+    NumLit(x) => Ok(Num(x))
+    StrLit(s) => Ok(Text(s))
+    Grouping(inner) => self.eval(inner, env)
+    Variable(name, id) => self.variable(name, id, env)
+    Assign(name, value, id) => {
+      let v = self.eval(value, env)?
+      let depth = self.places.depth[id]
+      if depth >= 0 {
+        env.out(depth).values[self.places.slot[id]] = v
+      } else if self.globals.has(name.text) {
+        self.globals[name.text] = v
+      } else {
+        return Err(fail(name, "Undefined variable '{name.text}'."))
+      }
+      Ok(v)
+    }
+    Unary(op, right) => {
+      let v = self.eval(right, env)?
+      if op.kind == Bang {
+        return Ok(Truth(not truthy(v)))
+      }
+      match v {
+        Num(x) => Ok(Num(-x))
+        _ => Err(fail(op, "Operand must be a number."))
+      }
+    }
+    Binary(left, op, right) => {
+      let a = self.eval(left, env)?
+      let b = self.eval(right, env)?
+      binary(a, op, b)
+    }
+    Logical(left, op, right) => {
+      let a = self.eval(left, env)?
+      // `or` stops at the first true value, `and` at the first false one.
+      if truthy(a) == (op.kind == KwOr) {
+        return Ok(a)
+      }
+      self.eval(right, env)
+    }
+    Call(callee, paren, arguments) => {
+      let target = self.eval(callee, env)?
+      let args: List[Value] = []
+      for argument in arguments {
+        args.push(self.eval(argument, env)?)
+      }
+      self.call(target, args, paren)
+    }
+    Get(object, name) => {
+      let Object(instance) = self.eval(object, env)? else {
+        return Err(fail(name, "Only instances have properties."))
+      }
+      instance.get(name)
+    }
+    Set(object, name, value) => {
+      let Object(instance) = self.eval(object, env)? else {
+        return Err(fail(name, "Only instances have fields."))
+      }
+      let v = self.eval(value, env)?
+      instance.fields[name.text] = v
+      Ok(v)
+    }
+    This(keyword, id) => self.variable(keyword, id, env)
+    Super(_, method, id) => {
+      // `super` lives one scope outside `this`.
+      let depth = self.places.depth[id]
+      let Type(class) = env.out(depth).values[0] else {
+        panic("`super` is not a class")
+      }
+      let Object(instance) = env.out(depth - 1).values[0] else {
+        panic("`this` is not an instance")
+      }
+      match class.find(method.text) {
+        Some(found) => Ok(Fun(found.bind(instance)))
+        None => Err(fail(method, "Undefined property '{method.text}'."))
+      }
+    }
+  }
+}
+
+fn Lox.variable(self, name: Token, id: Int, env: Env) -> Result[Value, Failure] {
+  let depth = self.places.depth[id]
+  if depth >= 0 {
+    return Ok(env.out(depth).values[self.places.slot[id]])
+  }
+  match self.globals.get(name.text) {
+    Some(value) => Ok(value)
+    None => Err(fail(name, "Undefined variable '{name.text}'."))
+  }
+}
+
+fn binary(a: Value, op: Token, b: Value) -> Result[Value, Failure] {
+  match op.kind {
+    EqualEqual => Ok(Truth(equal(a, b)))
+    BangEqual => Ok(Truth(not equal(a, b)))
+    Plus => {
+      match (a, b) {
+        (Num(x), Num(y)) => Ok(Num(x + y))
+        (Text(x), Text(y)) => Ok(Text(x + y))
+        _ => Err(fail(op, "Operands must be two numbers or two strings."))
+      }
+    }
+    _ => {
+      let (Num(x), Num(y)) = (a, b) else {
+        return Err(fail(op, "Operands must be numbers."))
+      }
+      match op.kind {
+        Minus => Ok(Num(x - y))
+        Star => Ok(Num(x * y))
+        Slash => Ok(Num(x / y))
+        Greater => Ok(Truth(x > y))
+        GreaterEqual => Ok(Truth(x >= y))
+        Less => Ok(Truth(x < y))
+        LessEqual => Ok(Truth(x <= y))
+        _ => panic("`{op.text}` is not a binary operator")
+      }
+    }
+  }
+}
+
+fn arity(want: Int, got: Int, paren: Token) -> Result[(), Failure] {
+  if want == got {
+    Ok(())
+  } else {
+    Err(fail(paren, "Expected {want} arguments but got {got}."))
+  }
+}
+
+fn Lox.call(self, target: Value, args: List[Value], paren: Token) -> Result[Value, Failure] {
+  match target {
+    Fun(function) => {
+      arity(function.decl.params.len(), args.len(), paren)?
+      self.invoke(function, args, paren)
+    }
+    Native(_) => {
+      arity(0, args.len(), paren)?
+      Ok(Num(self.clock.now_ms().to_float() / 1000.0))
+    }
+    Type(class) => {
+      let instance = Instance(of: class, fields: [:])
+      match class.find("init") {
+        Some(init) => {
+          arity(init.decl.params.len(), args.len(), paren)?
+          self.invoke(init.bind(instance), args, paren)?
+        }
+        None => {
+          arity(0, args.len(), paren)?
+        }
+      }
+      Ok(Object(instance))
+    }
+    _ => Err(fail(paren, "Can only call functions and classes."))
+  }
+}
+
+fn Lox.invoke(self, function: Function, args: List[Value], paren: Token) -> Result[Value, Failure] {
+  if self.depth >= max_depth {
+    return Err(fail(paren, "Stack overflow."))
+  }
+  // The arguments are the first variables of the function's scope.
+  let env = Env(values: args, parent: Some(function.closure))
+  self.depth += 1
+  let flow = self.block(function.decl.body, env)?
+  self.depth -= 1
+  if function.is_init {
+    // An initializer always returns its instance.
+    return Ok(function.closure.values[0])
+  }
+  match flow {
+    Return(value) => Ok(value)
+    Next => Ok(Nil)
+  }
+}

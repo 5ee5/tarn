@@ -1,0 +1,62 @@
+// `std.char`: kinds of ASCII characters.
+
+use std.char
+
+test "kinds" {
+  assert char.is_digit('0') and char.is_digit('9')
+  assert not char.is_digit('a') and not char.is_digit('/') and not char.is_digit(':')
+  assert char.is_upper('A') and char.is_upper('Z') and not char.is_upper('a')
+  assert char.is_lower('a') and char.is_lower('z') and not char.is_lower('A')
+  assert char.is_alpha('q') and char.is_alpha('Q') and not char.is_alpha('1')
+  assert not char.is_alpha('@') and not char.is_alpha('[') and not char.is_alpha('`')
+  assert not char.is_alpha('\{')
+  assert char.is_alnum('q') and char.is_alnum('7') and not char.is_alnum('_')
+  assert char.is_word('_') and char.is_word('x') and char.is_word('0') and not char.is_word('-')
+  assert char.is_space(' ') and char.is_space('\t') and char.is_space('\n') and char.is_space('\r')
+  assert not char.is_space('x') and not char.is_space(0)
+  assert char.is_punct('!') and char.is_punct('~') and char.is_punct('_')
+  assert not char.is_punct(' ') and not char.is_punct('a') and not char.is_punct(127)
+}
+
+test "characters outside ASCII are of no kind" {
+  for c in ['é', '€', 'Ж', 0x1f600, -1] {
+    assert not char.is_alpha(c)
+    assert not char.is_digit(c)
+    assert not char.is_space(c)
+    assert not char.is_punct(c)
+    assert not char.is_word(c)
+    assert char.to_upper(c) == c
+    assert char.to_lower(c) == c
+  }
+}
+
+test "case" {
+  assert char.to_upper('a') == 'A'
+  assert char.to_upper('z') == 'Z'
+  assert char.to_upper('A') == 'A'
+  assert char.to_upper('1') == '1'
+  assert char.to_lower('Q') == 'q'
+  assert char.to_lower('q') == 'q'
+  assert char.to_lower('[') == '['
+}
+
+test "digits" {
+  assert char.digit('0', 10) == Some(0)
+  assert char.digit('9', 10) == Some(9)
+  assert char.digit('a', 10) == None
+  assert char.digit('a', 16) == Some(10)
+  assert char.digit('F', 16) == Some(15)
+  assert char.digit('g', 16) == None
+  assert char.digit('8', 8) == None
+  assert char.digit('1', 2) == Some(1)
+  assert char.digit('z', 36) == Some(35)
+  assert char.digit('-', 10) == None
+  assert char.digit('é', 36) == None
+}
+
+test "a character as text" {
+  assert char.to_str('a') == "a"
+  assert char.to_str('€') == "€"
+  assert char.to_str('€').len() == 3
+  assert "".join("héllo".chars().map(fn(c) => char.to_str(char.to_upper(c)))) == "HéLLO"
+}

@@ -1,0 +1,32 @@
+// Raw strings: everything between two backquotes, exactly as written.
+
+let usage = `usage: tool [OPTIONS]
+
+  -h   show this {text}, with "quotes" and \n kept
+`
+
+let pattern = `\d+\.\d+`
+
+fn show(w: World, what: Str, text: Str) {
+  w.out.print("{what}: [{text}] {text.len()}")
+}
+
+fn main(w: World) {
+  w.out.write(usage)
+  show(w, "pattern", pattern)
+  show(w, "empty", ``)
+  show(w, "json", `{"a": [1, 2], "b": "x"}`)
+  show(w, "joined", `a\` + "\\" + `b`)
+  show(w, "unicode", `héllo → ✓`)
+  let lines = `first
+  second, indented
+third`.lines()
+  w.out.print("{lines.len()} {lines}")
+  w.out.print("inside {`an {interpolation}`.len()} too")
+  w.out.print("{pattern == "\\d+\\.\\d+"} {`` == ""} {`a` < `b`} {same(`lit`, `lit`)}")
+  let table = [`key`: `value`, `{`: `}`]
+  w.out.print("{table}")
+  w.out.print(str(`quoted "text" and a \ backslash`))
+  w.out.print(str([`
+`, `	`]))
+}
