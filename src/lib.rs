@@ -7,6 +7,7 @@ pub mod fmt;
 pub mod hir;
 pub mod interp;
 pub mod lexer;
+pub mod native;
 pub mod parser;
 pub mod repl;
 pub mod source;

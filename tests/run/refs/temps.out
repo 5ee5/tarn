@@ -1,0 +1,10 @@
+Ok("item-1/[\"item-2\", \"item-3\"]/42")
+Err("not a number: forty-two")
+found b!
+missing z
+TARN
+
+["item-0:item-0", "item-2:item-0", "item-2:item-1", "item-2:item-2"]
+item-7 [7, 8]
+nothing for -1
+30

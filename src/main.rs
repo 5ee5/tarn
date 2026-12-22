@@ -8,6 +8,7 @@ use tarn::check;
 use tarn::diag;
 use tarn::fmt;
 use tarn::interp;
+use tarn::native;
 use tarn::source::SourceMap;
 
 const USAGE: &str = "\
@@ -18,11 +19,15 @@ usage:
                                  (PATH may be a directory, or - for standard input)
   tarn check PATH...             report syntax and type errors without running
                                  (each file is a program; a directory is searched)
-  tarn run   FILE [ARGS...]      run a program with the interpreter
-  tarn test  PATH...             run the `test` blocks of files and directories
+  tarn run   [--native] FILE [ARGS...]
+                                 run a program: with the interpreter, or
+                                 compiled to machine code
+  tarn build FILE [-o OUT]       compile a program to an executable file
+                                 (x86-64 Linux, statically linked)
+  tarn test  [--native] PATH...  run the `test` blocks of files and directories
   tarn repl                      interactive session
 
-not available yet: build, lsp
+not available yet: lsp
 ";
 
 fn main() -> ExitCode {
@@ -59,7 +64,8 @@ fn run() -> ExitCode {
         "run" => cmd_run(rest),
         "test" => cmd_test(rest),
         "repl" => cmd_repl(rest),
-        "build" | "lsp" => {
+        "build" => cmd_build(rest),
+        "lsp" => {
             eprintln!("tarn: `{command}` is not available yet");
             ExitCode::from(2)
         }
@@ -206,11 +212,99 @@ fn exit_with(status: i64) -> ! {
     std::process::exit((status & 0xff) as i32)
 }
 
+/// A place for an executable file that is run once and removed.
+fn scratch_file() -> PathBuf {
+    std::env::temp_dir().join(format!("tarn-run-{}", std::process::id()))
+}
+
+/// Compiles the program in `file` to the executable `out`. The error value
+/// is the exit status.
+fn build_program(command: &str, file: &str, mode: native::Mode, out: &Path) -> Result<(), u8> {
+    let mut map = SourceMap::new();
+    let checked = load_program(command, Path::new(file), &mut map)?;
+    if mode == native::Mode::Program && checked.program.entry.is_none() {
+        eprintln!("tarn {command}: {file} has no `main` function");
+        return Err(1);
+    }
+    native::build(&checked.program, &map, checked.root_file, mode, out).map_err(|e| {
+        eprintln!("tarn {command}: {e}");
+        1
+    })
+}
+
+fn cmd_build(args: &[String]) -> ExitCode {
+    let (mut file, mut out) = (None, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "-o" {
+            match rest.next() {
+                Some(path) => out = Some(PathBuf::from(path)),
+                None => {
+                    eprintln!("tarn build: `-o` needs a file name");
+                    return ExitCode::from(2);
+                }
+            }
+        } else if file.is_none() {
+            file = Some(arg);
+        } else {
+            eprintln!("tarn build: one file at a time; `{arg}` is one too many");
+            return ExitCode::from(2);
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("tarn build: no file given");
+        return ExitCode::from(2);
+    };
+    // `tools/wc.tarn` becomes `wc` in the current directory.
+    let out = out.unwrap_or_else(|| {
+        PathBuf::from(Path::new(file).file_stem().unwrap_or("program".as_ref()))
+    });
+    if out.as_path() == Path::new(file) {
+        eprintln!("tarn build: the output would replace {file}; name another with `-o`");
+        return ExitCode::from(2);
+    }
+    match build_program("build", file, native::Mode::Program, &out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(status) => ExitCode::from(status),
+    }
+}
+
+/// The exit status of a finished process; killed by a signal counts as
+/// 128 + the signal, as shells report it.
+fn status_of(status: std::process::ExitStatus) -> u8 {
+    use std::os::unix::process::ExitStatusExt;
+    match status.code() {
+        Some(code) => code as u8,
+        None => (128 + status.signal().unwrap_or(0)) as u8,
+    }
+}
+
+fn run_native(file: &str, args: &[String]) -> ExitCode {
+    let exe = scratch_file();
+    if let Err(status) = build_program("run", file, native::Mode::Program, &exe) {
+        return ExitCode::from(status);
+    }
+    let status = std::process::Command::new(&exe).args(args).status();
+    let _ = std::fs::remove_file(&exe);
+    match status {
+        Ok(status) => ExitCode::from(status_of(status)),
+        Err(e) => {
+            eprintln!("tarn run: cannot start the compiled program: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn cmd_run(args: &[String]) -> ExitCode {
+    let native = args.first().is_some_and(|a| a == "--native");
+    let args = if native { &args[1..] } else { args };
     let Some(file) = args.first() else {
         eprintln!("tarn run: no file given");
         return ExitCode::from(2);
     };
+    if native {
+        return run_native(file, &args[1..]);
+    }
     let mut map = SourceMap::new();
     let checked = match load_program("run", Path::new(file), &mut map) {
         Ok(c) => c,
@@ -232,7 +326,95 @@ fn cmd_run(args: &[String]) -> ExitCode {
     exit_with(status)
 }
 
+/// Runs the tests of one file as machine code: each in a process of its
+/// own, since a failing test ends the process. Returns what happened to
+/// each test: its failure message and position, if it failed.
+fn native_tests(
+    path: &Path,
+    checked: &check::Checked,
+    map: &SourceMap,
+) -> Result<Vec<Option<(String, String)>>, String> {
+    use std::io::Write;
+    let count = checked
+        .program
+        .tests
+        .iter()
+        .filter(|t| t.span.file == checked.root_file)
+        .count();
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let exe = scratch_file();
+    native::build(
+        &checked.program,
+        map,
+        checked.root_file,
+        native::Mode::Tests,
+        &exe,
+    )?;
+    let mut results = Vec::new();
+    for index in 0..count {
+        let output = std::process::Command::new(&exe)
+            .arg(index.to_string())
+            .output();
+        let output = match output {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = std::fs::remove_file(&exe);
+                return Err(format!(
+                    "cannot start the compiled tests of {}: {e}",
+                    path.display()
+                ));
+            }
+        };
+        let mut stdout = std::io::stdout();
+        let _ = stdout.write_all(&output.stdout);
+        let _ = stdout.flush();
+        if output.status.success() {
+            // With `TARN_LEAKS=1` the test says how many objects it left.
+            let text = String::from_utf8_lossy(&output.stderr);
+            let mut left = None;
+            for line in text.lines() {
+                match line.strip_prefix("TARN_LEAKS: ") {
+                    Some(rest) if rest.starts_with("0 ") => {}
+                    Some(rest) => left = Some(rest.to_string()),
+                    None => eprintln!("{line}"),
+                }
+            }
+            results.push(left.map(|rest| {
+                (
+                    format!("the test passed, but leaked: {rest}"),
+                    String::new(),
+                )
+            }));
+            continue;
+        }
+        // The failure is the last thing the test wrote:
+        // `runtime error: MESSAGE`, then `  at POSITION`.
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        let (before, report) = match text.rfind("runtime error: ") {
+            Some(i) => (&text[..i], &text[i + "runtime error: ".len()..]),
+            None => (text.as_str(), ""),
+        };
+        eprint!("{before}");
+        let report = report.trim_end_matches('\n');
+        let failure = match report.rsplit_once("\n  at ") {
+            Some((message, position)) => (message.to_string(), position.to_string()),
+            None if report.is_empty() => (
+                format!("the test ended with status {}", status_of(output.status)),
+                String::new(),
+            ),
+            None => (report.to_string(), String::new()),
+        };
+        results.push(Some(failure));
+    }
+    let _ = std::fs::remove_file(&exe);
+    Ok(results)
+}
+
 fn cmd_test(args: &[String]) -> ExitCode {
+    let native = args.first().is_some_and(|a| a == "--native");
+    let args = if native { &args[1..] } else { args };
     if args.is_empty() {
         eprintln!("tarn test: no files given");
         return ExitCode::from(2);
@@ -255,13 +437,42 @@ fn cmd_test(args: &[String]) -> ExitCode {
                 continue;
             }
         };
-        let mut machine = interp::Interp::new(&checked.program, &map, Vec::new());
         // Only the tests of the file itself, not those of what it imports.
         let tests = checked
             .program
             .tests
             .iter()
             .filter(|t| t.span.file == checked.root_file);
+        if native {
+            let results = match native_tests(&path, &checked, &map) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("tarn test: {e}");
+                    broken += 1;
+                    continue;
+                }
+            };
+            for (test, result) in tests.zip(results) {
+                match result {
+                    None => {
+                        passed += 1;
+                        println!("ok    {}: {}", path.display(), test.name);
+                    }
+                    Some((message, position)) => {
+                        failed += 1;
+                        println!("FAIL  {}: {}", path.display(), test.name);
+                        for line in message.lines() {
+                            println!("      {line}");
+                        }
+                        if !position.is_empty() {
+                            println!("      at {position}");
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        let mut machine = interp::Interp::new(&checked.program, &map, Vec::new());
         for test in tests {
             let result = machine.run_fn(test.func, Vec::new());
             machine.flush();

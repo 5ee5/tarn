@@ -5,13 +5,13 @@
 | 1 | DESIGN.md, SPEC.md, 15 example programs | done (e89fbe4) |
 | 2 | Lexer, parser, formatter | done (b95ba71) |
 | 3 | Type checker, diagnostics, 60+ error snapshots | done (431fdfd) |
-| 4 | Interpreter, `run`, `repl`, `test` | done |
-| 5 | Native backend (Cranelift) and runtime | not started |
+| 4 | Interpreter, `run`, `repl`, `test` | done (e402554, 695e2d0) |
+| 5 | Native backend (Cranelift) and runtime | done |
 | 6 | Standard library | not started |
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | not started |
 | 8 | Language server, tree-sitter grammar | not started |
 | 9 | AetherOS target, boot in QEMU | not started |
-| – | Fuzzing, leak checks, benchmarks | parser, formatter, type checker and session fuzzing done; the rest not started |
+| – | Fuzzing, leak checks, benchmarks | fuzzing of parser, formatter, type checker and session done; backends compared on generated programs; leak and double-free checks in the test suite; benchmarks not started |
 
 ## Log
 
@@ -208,3 +208,48 @@ warnings`, `cargo test` (130 Rust tests; through them 90 Tarn tests and 79 progr
 Known gaps: the interpreter is not fuzzed with generated programs yet; that comes with
 the backend comparison in phase 5, which needs a generator of programs that type-check
 and terminate.
+
+**Phase 5 (2026-12-23).** The native backend: `tarn build`, `tarn run --native`,
+`tarn test --native`.
+
+- `runtime/` (2,400 lines): the library linked into every program. `no_std`, no C
+  library: start code, system calls, a slab allocator, reference counting with a
+  work-list free, strings and lists, files, processes, and the universal operations
+  driven by type descriptions (D53, D54, D56). Built and embedded by `build.rs`.
+- `src/native/mod.rs`: instances of generic functions, type descriptions, constant
+  data, linking (D52). `src/native/func.rs`: one function to Cranelift IR, with the
+  reference counting rules of D55, overflow and bounds checks, stack checks, closures,
+  patterns, and the position protocol for errors inside the library (D57).
+- The checker now enforces the limits of SPEC 16 (D60).
+
+Every program in `tests/` and `examples/` (82 programs) now runs three times in
+`tests/programs.rs`: interpreter, machine code, and machine code with `TARN_LEAKS=1`.
+Output, error output and exit status must be identical, and the third run must end with
+no object alive. The 90 Tarn tests of the library run the same three ways.
+`tests/backends.rs` generates random type-correct programs and compares the backends on
+them (D61): 40 per ordinary test run, and 6,400 in two longer runs for this phase, all
+with identical output, status and errors, and none with an object left alive.
+
+What happened, honestly: the first native hello world ran at the first link, and the
+first full comparison passed for every recorded program. The mistakes were found by the
+checks around it:
+
+- The runtime leaked one empty string per file operation (an eagerly built fallback
+  value). Found by the leak count on the three programs that read files.
+- The optimiser turned a hand-written string length loop into a call to `strlen`, which
+  a program without a C library does not have. The runtime now provides it.
+- Cranelift 0.139 differs from the API I knew in a dozen places (memory flags, immediate
+  forms, `finalize`); all found by the compiler.
+- The generator of random programs needed four rounds before the type checker accepted
+  everything it wrote (strings end on their line, an `|` alternative binds nothing, a
+  lambda takes all it can, `Ok(1)` alone has no error type). All four were mistakes of
+  the generator, and the checker's messages said exactly what was wrong.
+
+Not done in this phase, on purpose: values are not moved out of locals at their last
+use, small tuples and `Some(x)` are heap objects, and there is no inlining across
+functions beyond what Cranelift does within one. The benchmarks will show what that
+costs.
+
+Checks at the end of the phase: `cargo fmt --check` and `cargo clippy -- -D warnings` in
+both crates, `cargo test` (133 Rust tests), `tarn fmt --check` on all Tarn sources.
+

@@ -136,6 +136,12 @@ pub struct Info {
     pub hovers: Vec<(Span, String)>,
 }
 
+/// The limits of SPEC 16. The backends rely on the second: a variant
+/// without fields is represented by its number, which must stay below the
+/// lowest address an object can have.
+pub const MAX_FIELDS: usize = 255;
+pub const MAX_VARIANTS: usize = 4096;
+
 pub struct Checked {
     pub program: hir::Program,
     pub diags: Vec<Diagnostic>,
@@ -1049,6 +1055,17 @@ impl<'a> Checker<'a> {
                             );
                             continue;
                         }
+                        if fields.len() == MAX_FIELDS {
+                            self.err(
+                                Diagnostic::error(
+                                    f.name.span,
+                                    format!("a struct can have at most {MAX_FIELDS} fields"),
+                                )
+                                .label(format!("field {} starts here", MAX_FIELDS + 1))
+                                .help("group related fields into a struct of their own"),
+                            );
+                            break;
+                        }
                         fields.push(hir::Field {
                             name: f.name.name.clone(),
                             ty,
@@ -1076,6 +1093,27 @@ impl<'a> Checker<'a> {
                                 )
                                 .label("second declaration")
                                 .note_at(first, "first declared here"),
+                            );
+                            continue;
+                        }
+                        if variants.len() == MAX_VARIANTS {
+                            self.err(
+                                Diagnostic::error(
+                                    v.name.span,
+                                    format!("an enum can have at most {MAX_VARIANTS} variants"),
+                                )
+                                .label(format!("variant {} starts here", MAX_VARIANTS + 1)),
+                            );
+                            break;
+                        }
+                        if v.fields.len() > MAX_FIELDS {
+                            self.err(
+                                Diagnostic::error(
+                                    v.name.span,
+                                    format!("a variant can have at most {MAX_FIELDS} fields"),
+                                )
+                                .label(format!("this one has {}", v.fields.len()))
+                                .help("give the variant one field that is a struct"),
                             );
                             continue;
                         }
@@ -1222,6 +1260,16 @@ impl<'a> Checker<'a> {
                     Ty::Error
                 }
             };
+            if params.len() == MAX_FIELDS {
+                self.err_once(
+                    Diagnostic::error(
+                        p.name.span,
+                        format!("a function can have at most {MAX_FIELDS} parameters"),
+                    )
+                    .label(format!("parameter {} starts here", MAX_FIELDS + 1))
+                    .help("pass a struct or a list instead"),
+                );
+            }
             params.push(ty);
         }
         let ret = f

@@ -263,3 +263,43 @@ fn every_value_can_be_compared_printed_and_used_as_a_key() {
         "struct P {\n  x: Int\n}\n\nfn f(a: P, b: P) -> Str {\n  let m = [a: 1]\n  if a == b or m.has(b) {\n    return \"{a}\"\n  }\n  str([a, b])\n}\n",
     );
 }
+
+/// SPEC 16: the limits are errors one past them, and fine at them.
+#[test]
+fn declarations_have_size_limits() {
+    let fields = |n: usize| {
+        let lines: Vec<String> = (0..n).map(|i| format!("  f{i}: Int")).collect();
+        format!("struct Wide {{\n{}\n}}\n", lines.join("\n"))
+    };
+    accepts(&fields(255));
+    rejects(&fields(256), "a struct can have at most 255 fields");
+
+    let variants = |n: usize| {
+        let lines: Vec<String> = (0..n).map(|i| format!("  V{i}")).collect();
+        format!("enum Many {{\n{}\n}}\n", lines.join("\n"))
+    };
+    accepts(&variants(4096));
+    rejects(&variants(4097), "an enum can have at most 4096 variants");
+
+    let variant_fields =
+        |n: usize| format!("enum One {{\n  V({})\n}}\n", vec!["Int"; n].join(", "));
+    accepts(&variant_fields(255));
+    rejects(
+        &variant_fields(256),
+        "a variant can have at most 255 fields",
+    );
+
+    let params = |n: usize| {
+        let list: Vec<String> = (0..n).map(|i| format!("p{i}: Int")).collect();
+        format!("fn wide({}) -> Int => p0\n", list.join(", "))
+    };
+    accepts(&params(255));
+    rejects(&params(256), "a function can have at most 255 parameters");
+
+    let lambda = |n: usize| {
+        let list: Vec<String> = (0..n).map(|i| format!("p{i}: Int")).collect();
+        format!("fn f() {{\n  let g = fn({}) => p0\n}}\n", list.join(", "))
+    };
+    accepts(&lambda(255));
+    rejects(&lambda(256), "a function can have at most 255 parameters");
+}

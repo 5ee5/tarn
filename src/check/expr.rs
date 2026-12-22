@@ -907,6 +907,19 @@ impl Body<'_, '_> {
             }
             _ => None,
         };
+        if let Some(extra) = params.get(super::MAX_FIELDS) {
+            self.cx.err(
+                Diagnostic::error(
+                    extra.name.span,
+                    format!(
+                        "a function can have at most {} parameters",
+                        super::MAX_FIELDS
+                    ),
+                )
+                .label(format!("parameter {} starts here", super::MAX_FIELDS + 1))
+                .help("pass a struct or a list instead"),
+            );
+        }
         let mut ptys = Vec::new();
         for (i, p) in params.iter().enumerate() {
             ptys.push(match (&p.ty, &expected) {

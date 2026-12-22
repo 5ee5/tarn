@@ -13,6 +13,11 @@
 //! `tests/examples/`. Set `TARN_BLESS=1` to record what the interpreter
 //! does, then read the diff. Directories named `lib` hold modules, not cases.
 //!
+//! Every case runs three times: with the interpreter, as machine code, and
+//! as machine code that checks its reference counting (`TARN_LEAKS=1`). All
+//! three must do exactly what is recorded, and the third must also end with
+//! no object alive and without using an object after freeing it.
+//!
 //! The programs run from the project root with relative paths, so the
 //! positions in runtime errors are the same on every machine.
 
@@ -78,10 +83,16 @@ struct Outcome {
     code: i32,
 }
 
-fn run(case: &Case, extra: &[&str]) -> Outcome {
+fn run(case: &Case, extra: &[&str], leaks: bool) -> Outcome {
     let args = std::fs::read_to_string(case.expect.with_extension("args")).unwrap_or_default();
     let input = std::fs::read(case.expect.with_extension("in")).unwrap_or_default();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tarn"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+    if leaks {
+        command.env("TARN_LEAKS", "1");
+    } else {
+        command.env_remove("TARN_LEAKS");
+    }
+    let mut child = command
         .arg("run")
         .args(extra)
         .arg(&case.program)
@@ -207,18 +218,38 @@ fn programs_run_as_recorded() {
     let cases = cases();
     assert!(cases.len() >= 60, "only {} programs", cases.len());
     let failures = for_each_case(&cases, |case| {
-        let got = run(case, &[]);
+        let got = run(case, &[], false);
         if blessing {
             bless(case, &got);
             return None;
         }
-        match expected(case) {
-            Some(want) => compare("interpreter", case, &want, &got),
-            None => Some(format!(
+        let Some(want) = expected(case) else {
+            return Some(format!(
                 "{}: no recorded output; run with TARN_BLESS=1 and read it",
                 case.program.display()
-            )),
+            ));
+        };
+        if let Some(problem) = compare("interpreter", case, &want, &got) {
+            return Some(problem);
         }
+        if let Some(problem) = compare("native", case, &want, &run(case, &["--native"], false)) {
+            return Some(problem);
+        }
+        // A program that ends in a runtime error stops where it is; any
+        // other reports how many objects it left behind.
+        let mut checked = run(case, &["--native"], true);
+        if want.code != 101 {
+            let report = b"TARN_LEAKS: 0 objects alive at exit\n";
+            if !checked.err.ends_with(report) {
+                return Some(format!(
+                    "{} (native, checking references): expected no object alive, got:\n{}",
+                    case.program.display(),
+                    show(&checked.err)
+                ));
+            }
+            checked.err.truncate(checked.err.len() - report.len());
+        }
+        compare("native, checking references", case, &want, &checked)
     });
     assert!(
         failures.is_empty(),
@@ -285,19 +316,32 @@ fn runtime_errors_have_a_position_in_the_program() {
     assert!(checked >= 30, "only {checked} runtime error cases");
 }
 
-/// The tests written in Tarn itself.
+/// The tests written in Tarn itself, on both backends: the same tests must
+/// pass, and the machine code must leave no object behind.
 #[test]
 fn tarn_tests_pass() {
-    let output = Command::new(env!("CARGO_BIN_EXE_tarn"))
-        .args(["test", "tests/std"])
-        .output()
-        .expect("run tarn");
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "tarn test tests/std failed:\n{text}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let run = |extra: &[&str], leaks: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        if leaks {
+            command.env("TARN_LEAKS", "1");
+        } else {
+            command.env_remove("TARN_LEAKS");
+        }
+        let output = command
+            .arg("test")
+            .args(extra)
+            .arg("tests/std")
+            .output()
+            .expect("run tarn");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            output.status.success(),
+            "tarn test {extra:?} tests/std failed:\n{text}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        text
+    };
+    let text = run(&[], false);
     let summary = text.lines().last().unwrap_or_default();
     assert!(summary.contains(" 0 failed"), "{summary}");
     let count: usize = summary
@@ -306,4 +350,10 @@ fn tarn_tests_pass() {
         .and_then(|n| n.parse().ok())
         .unwrap_or(0);
     assert!(count >= 80, "only {count} tests ran: {summary}");
+    assert_eq!(run(&["--native"], false), text, "native tests differ");
+    assert_eq!(
+        run(&["--native"], true),
+        text,
+        "native tests differ when references are checked"
+    );
 }

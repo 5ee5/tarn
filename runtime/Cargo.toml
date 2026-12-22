@@ -1,0 +1,30 @@
+[package]
+name = "tarn-rt"
+version = "0.1.0"
+edition = "2024"
+description = "The runtime library linked into every native Tarn program"
+
+# Not part of the compiler's package: it is built for the target, without the
+# standard library, by the compiler's build script.
+[workspace]
+
+[lib]
+name = "tarn_rt"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[features]
+# Build for AetherOS instead of Linux.
+aetheros = []
+
+[dependencies]
+libm = "0.2.16"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+codegen-units = 1
+debug = false

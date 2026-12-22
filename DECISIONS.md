@@ -293,3 +293,78 @@ type of an imported module is not kept, with a note saying so. Diagnostics show 
 user's lines, but line numbers count the session's module, and a note may show the line
 on which the session re-declares a variable (`var n = __b2`). Tests declared in a session
 are checked but never run.
+
+**D52. Native code: one instance of a function per list of type arguments.** The checked
+tree is generic; `src/native/` compiles a function once for every list of type arguments
+it is reached with, starting at `main`. Inside an instance every type is known, so
+reference counting, `==`, `<` and text need no run-time type information in the values.
+Rejected: one compiled body per function with types passed as hidden arguments (smaller
+programs, but every operation on a `T` becomes an indirect call, and Tarn's generics are
+used mostly for collections, where that hurts most).
+
+**D53. Every value is one machine word.** An `Int`, a `Float` (its bits), a `Bool`, `()`,
+a variant without fields (its number), or the address of an object that starts with a
+reference count and a pointer to a description of its type. So every function has the
+same shape (n words in, one out), a `List[T]` is the same code for every `T`, and a
+closure is called the same way whatever it captured. The cost: `Some(x)` and tuples are
+heap objects. Variants without fields are told from addresses by their size: an enum has
+at most 4096 variants, and no object lives below address 4096 (SPEC 16).
+
+**D54. Type descriptions are data, and the runtime interprets them.** For each type a
+program uses, the compiler writes a small table (kind, field types, names) into the
+program. Freeing an object, `==`, `<`, hashing and text are loops in the runtime library
+over these tables, the same code paths as in the interpreter, which makes the two
+backends easy to keep equal. Simple cases never get there: `Int`, `Float`, `Bool`,
+`Str` and enums without fields are compared by inline code. `Map` is written in Tarn; its
+description carries the three functions of the library that compare, print and hash it.
+
+**D55. Reference counting rules of the generated code.** A function borrows its arguments
+and returns a reference the caller owns. A local owns its value until it is bound again
+or the function returns; parameters and the captured values of a lambda are borrowed for
+the whole call, which is sound because neither can be assigned (SPEC 5.1, 7.7). Reading
+a local gives a borrowed value; it is turned into an owned one only where it is stored,
+returned, or kept across code that may assign the local. A value read from a field or a
+list is always owned at once, since the object may drop it at any time. The fast path of
+counting is inline (load, compare, add, store); freeing and anything unexpected is a call.
+Not done: moving a value out of a local at its last use, which would save a pair of
+count operations per returned local.
+
+**D56. The runtime library is a second crate, embedded in the compiler.** `runtime/` is
+`no_std` Rust without a C library: its own start code, system calls, allocator and string
+code, about 60 kB in a program. `build.rs` compiles it and the compiler carries the
+archive inside itself, so `tarn build` needs only the system linker `ld` (`TARN_LD` names
+another). Programs are static and start in under a millisecond. The text of numbers
+(`src/text.rs`) is compiled into both the compiler and the runtime from the same file,
+and both use the `libm` crate (D45).
+
+**D57. Where a native program reports errors.** Positions are compiled into the code as
+one word (file, line, column) and passed to the runtime function that reports. Library
+code passes 0, which means "where the program entered the library": a call from program
+code into library code stores its position in a global and restores the old one after
+the call; a call through a function value stores its position in a second global that
+only library functions read when they are entered that way. The interpreter does the
+same with a field of its state, so the two agree by construction.
+
+**D58. The stack of a native program.** The start code maps 1 GiB (not reserved by the
+system until touched) and runs the program on it; compiled code compares the stack
+pointer with a limit before every call and reports `stack overflow` at that call.
+The runtime's own recursive code (`==`, `<`, text, hashing) checks the same limit, and
+freeing uses a work list threaded through the dying objects, so a list of a million
+links is freed without recursion.
+
+**D59. `TARN_LEAKS=1` also checks.** With it a native program keeps every freed object,
+marked, and stops with an internal error if one is counted again; at a normal exit it
+prints how many objects are alive. The test suite runs every program a third time this
+way. It costs memory, which is why it is not the default.
+
+**D60. Limits are enforced by the checker.** SPEC 16 gave limits (255 parameters, 255
+fields) that nothing enforced. They are now errors, together with two the native
+representation needs: 4096 variants per enum and 255 fields per variant. Both backends
+see the same programs.
+
+**D61. The test suite compares the backends on generated programs.** `tests/support/
+typed.rs` writes random programs type first, so that they pass the checker, and keeps
+them finite: short loops, calls only to earlier functions, lists that grow only where no
+loop over a list can see them, strings clipped wherever they are stored. A program may
+end in a runtime error; message, position and exit status are part of the comparison.
+

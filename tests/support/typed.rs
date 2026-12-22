@@ -1,0 +1,1024 @@
+//! A generator of programs that the type checker accepts and that always
+//! finish: the input for comparing the two backends.
+//!
+//! The programs are built type first: `expr(T)` writes an expression of
+//! type `T` from the variables in scope. They may stop with a runtime
+//! error (an overflow, an index out of bounds, a failed `unwrap`); the
+//! backends must agree on those too. They finish because loops are short,
+//! functions only call functions declared before them, and no list grows
+//! inside a loop over a list. Strings are clipped wherever they are
+//! bound, so that doubling one in a loop cannot use up the memory.
+
+use super::Rng;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum T {
+    Int,
+    Bool,
+    Str,
+    Float,
+    Ints,
+    Strs,
+    OptInt,
+    OptStr,
+    Pair,
+    Rec,
+    Shape,
+    Map,
+    Fun,
+    Res,
+}
+
+use T::*;
+
+const ALL: &[T] = &[
+    Int, Int, Int, Bool, Str, Str, Float, Ints, Ints, Strs, OptInt, OptStr, Pair, Rec, Shape, Map,
+    Fun, Res,
+];
+
+impl T {
+    fn name(self) -> &'static str {
+        match self {
+            Int => "Int",
+            Bool => "Bool",
+            Str => "Str",
+            Float => "Float",
+            Ints => "List[Int]",
+            Strs => "List[Str]",
+            OptInt => "Int?",
+            OptStr => "Str?",
+            Pair => "(Int, Str)",
+            Rec => "Rec",
+            Shape => "Shape",
+            Map => "Map[Str, Int]",
+            Fun => "fn(Int) -> Int",
+            Res => "Result[Int, Str]",
+        }
+    }
+}
+
+struct Var {
+    name: String,
+    ty: T,
+    /// Declared with `var`: lambdas cannot use it.
+    mutable: bool,
+    /// A `var` that the generated code must not assign: a loop counter.
+    locked: bool,
+    /// A list that is certainly a new object and has no other name: the
+    /// only lists that may grow.
+    fresh: bool,
+}
+
+struct Func {
+    name: String,
+    params: Vec<T>,
+    ret: T,
+}
+
+const PRELUDE: &str = "\
+struct Rec {
+  var n: Int
+  name: Str
+  var items: List[Int]
+}
+
+enum Shape {
+  Dot
+  Circle(Int)
+  Label(Str, Int)
+}
+
+fn clip(s: Str) -> Str {
+  if s.len() > 60 {
+    s.slice(0, 60)
+  } else {
+    s
+  }
+}
+
+fn twice(x: Int) -> Int => x * 2
+
+fn ok(n: Int) -> Result[Int, Str] => Ok(n)
+
+fn err(s: Str) -> Result[Int, Str] => Err(s)
+
+fn adder(n: Int) -> fn(Int) -> Int => fn(x) => x + n
+
+";
+
+pub struct Typed {
+    rng: Rng,
+    vars: Vec<Var>,
+    funcs: Vec<Func>,
+    names: usize,
+    list_loops: usize,
+    loops: usize,
+    in_lambda: bool,
+    /// The type the function being written returns; `None` in `main`.
+    ret: Option<T>,
+    in_main: bool,
+}
+
+/// A program for the given seed.
+pub fn program(seed: u64) -> String {
+    let mut g = Typed {
+        rng: Rng::new(seed),
+        vars: Vec::new(),
+        funcs: Vec::new(),
+        names: 0,
+        list_loops: 0,
+        loops: 0,
+        in_lambda: false,
+        ret: None,
+        in_main: false,
+    };
+    let mut out = String::from(PRELUDE);
+    for _ in 0..g.rng.range(1, 4) {
+        out += &g.function();
+        out.push('\n');
+    }
+    out += &g.main();
+    out
+}
+
+impl Typed {
+    fn name(&mut self, prefix: &str) -> String {
+        self.names += 1;
+        format!("{prefix}{}", self.names)
+    }
+
+    fn any_type(&mut self) -> T {
+        *self.rng.pick(ALL)
+    }
+
+    fn visible(&self, v: &Var) -> bool {
+        !(self.in_lambda && v.mutable)
+    }
+
+    fn var_of(&mut self, ty: T) -> Option<String> {
+        let found: Vec<&Var> = self
+            .vars
+            .iter()
+            .filter(|v| v.ty == ty && self.visible(v))
+            .collect();
+        if found.is_empty() {
+            return None;
+        }
+        let pick = self.rng.below(found.len());
+        Some(found[pick].name.clone())
+    }
+
+    fn declare(&mut self, name: &str, ty: T, mutable: bool) {
+        self.vars.push(Var {
+            name: name.to_string(),
+            ty,
+            mutable,
+            locked: false,
+            fresh: false,
+        });
+    }
+
+    // ---- Expressions ----
+
+    fn int_literal(&mut self) -> String {
+        match self.rng.below(40) {
+            0 => "9223372036854775807".to_string(),
+            1 => "4611686018427387904".to_string(),
+            2 => "(-9223372036854775807 - 1)".to_string(),
+            3..=6 => format!("{}", self.rng.below(1000)),
+            7..=10 => format!("(-{})", self.rng.range(1, 9)),
+            _ => format!("{}", self.rng.below(6)),
+        }
+    }
+
+    fn str_literal(&mut self) -> String {
+        let all = [
+            "\"\"",
+            "\"a\"",
+            "\"tarn\"",
+            "\"Lake District\"",
+            "\"a,b,,c\"",
+            "\"12\"",
+            "\"-7\"",
+            "\"line one\\nline two\"",
+            "\"tab\\there\"",
+            "\"quote \\\" and \\\\\"",
+            "\"\\{braces\\}\"",
+            "\"h\u{e9}llo w\u{f6}rld\"",
+            "\"  padded  \"",
+            "\"x\"",
+        ];
+        (*self.rng.pick(&all)).to_string()
+    }
+
+    fn literal(&mut self, ty: T) -> String {
+        match ty {
+            Int => self.int_literal(),
+            Bool => (*self.rng.pick(&["true", "false"])).to_string(),
+            Str => self.str_literal(),
+            Float => (*self.rng.pick(&[
+                "0.0", "0.5", "1.0", "(-1.25)", "3.0", "1e10", "0.1", "2.5e-3", "100.0",
+            ]))
+            .to_string(),
+            Ints => {
+                let n = self.rng.range(1, 4);
+                let items: Vec<String> = (0..n).map(|_| self.int_literal()).collect();
+                format!("[{}]", items.join(", "))
+            }
+            Strs => {
+                let n = self.rng.range(1, 3);
+                let items: Vec<String> = (0..n).map(|_| self.str_literal()).collect();
+                format!("[{}]", items.join(", "))
+            }
+            OptInt => format!("Some({})", self.int_literal()),
+            OptStr => format!("Some({})", self.str_literal()),
+            Pair => format!("({}, {})", self.int_literal(), self.str_literal()),
+            Rec => format!(
+                "Rec(n: {}, name: {}, items: {})",
+                self.int_literal(),
+                self.str_literal(),
+                self.literal(Ints)
+            ),
+            Shape => match self.rng.below(3) {
+                0 => "Dot".to_string(),
+                1 => format!("Circle({})", self.int_literal()),
+                _ => format!("Label({}, {})", self.str_literal(), self.int_literal()),
+            },
+            Map => {
+                let n = self.rng.range(1, 3);
+                let keys = ["\"a\"", "\"b\"", "\"tarn\"", "\"\""];
+                let items: Vec<String> = (0..n)
+                    .map(|i| format!("{}: {}", keys[i], self.int_literal()))
+                    .collect();
+                format!("[{}]", items.join(", "))
+            }
+            Fun => (*self.rng.pick(&[
+                "twice",
+                "adder(1)",
+                "(fn(x: Int) => x - 1)",
+                "(fn(x: Int) => x)",
+            ]))
+            .to_string(),
+            Res => {
+                if self.rng.chance(50) {
+                    format!("ok({})", self.int_literal())
+                } else {
+                    format!("err({})", self.str_literal())
+                }
+            }
+        }
+    }
+
+    fn leaf(&mut self, ty: T) -> String {
+        if self.rng.chance(75)
+            && let Some(name) = self.var_of(ty)
+        {
+            return name;
+        }
+        self.literal(ty)
+    }
+
+    /// A small index or count.
+    fn small(&mut self, depth: u32) -> String {
+        if depth > 0 && self.rng.chance(15) {
+            self.expr(Int, depth - 1)
+        } else {
+            format!("{}", self.rng.below(3))
+        }
+    }
+
+    /// A lambda with parameters of the given types whose body has type
+    /// `ret`. It sees the immutable variables around it.
+    fn lambda(&mut self, params: &[T], ret: T, depth: u32) -> String {
+        let mark = self.vars.len();
+        let was = std::mem::replace(&mut self.in_lambda, true);
+        let mut names = Vec::new();
+        for ty in params {
+            let name = self.name("p");
+            self.declare(&name, *ty, false);
+            names.push(format!("{name}: {}", ty.name()));
+        }
+        let body = self.expr(ret, depth);
+        let body = if ret == Str {
+            format!("clip({body})")
+        } else {
+            body
+        };
+        self.vars.truncate(mark);
+        self.in_lambda = was;
+        format!("fn({}) => {body}", names.join(", "))
+    }
+
+    fn call(&mut self, ty: T, depth: u32) -> Option<String> {
+        let found: Vec<usize> = (0..self.funcs.len())
+            .filter(|i| self.funcs[*i].ret == ty)
+            .collect();
+        if found.is_empty() {
+            return None;
+        }
+        let f = found[self.rng.below(found.len())];
+        let params = self.funcs[f].params.clone();
+        let args: Vec<String> = params.iter().map(|p| self.expr(*p, depth)).collect();
+        Some(format!("{}({})", self.funcs[f].name, args.join(", ")))
+    }
+
+    /// `if`, or a `match` on a shape or an option, with a `ty` in each arm.
+    /// On one line: it may stand inside a string.
+    fn choice(&mut self, ty: T, depth: u32) -> String {
+        match self.rng.below(4) {
+            0 => {
+                let subject = self.expr(Shape, depth);
+                let mark = self.vars.len();
+                let dot = self.expr(ty, depth);
+                let r = self.name("r");
+                self.declare(&r, Int, false);
+                let circle = self.expr(ty, depth);
+                self.vars.truncate(mark);
+                let (s, n) = (self.name("s"), self.name("n"));
+                self.declare(&s, Str, false);
+                self.declare(&n, Int, false);
+                let label = self.expr(ty, depth);
+                self.vars.truncate(mark);
+                if self.rng.chance(30) {
+                    let guard = self.expr(Bool, depth);
+                    let other = self.expr(ty, depth);
+                    format!(
+                        "match {subject} {{ Dot => {dot}, Circle({r}) if {r} > 2 and {guard} => {circle}, Label({s}, {n}) => {label}, _ => {other} }}"
+                    )
+                } else {
+                    format!(
+                        "match {subject} {{ Dot => {dot}, Circle({r}) => {circle}, Label({s}, {n}) => {label} }}"
+                    )
+                }
+            }
+            1 => {
+                let (opt, inner) = if self.rng.chance(50) {
+                    (OptInt, Int)
+                } else {
+                    (OptStr, Str)
+                };
+                let subject = self.expr(opt, depth);
+                let mark = self.vars.len();
+                let v = self.name("v");
+                self.declare(&v, inner, false);
+                let some = self.expr(ty, depth);
+                self.vars.truncate(mark);
+                let none = self.expr(ty, depth);
+                format!("match {subject} {{ Some({v}) => {some}, None => {none} }}")
+            }
+            _ => {
+                let cond = self.expr(Bool, depth);
+                let (yes, no) = (self.expr(ty, depth), self.expr(ty, depth));
+                format!("if {cond} {{ {yes} }} else {{ {no} }}")
+            }
+        }
+    }
+
+    pub fn expr(&mut self, ty: T, depth: u32) -> String {
+        if depth == 0 || self.rng.chance(20) {
+            return self.leaf(ty);
+        }
+        let d = depth - 1;
+        if self.rng.chance(8) {
+            return format!("({})", self.choice(ty, d));
+        }
+        if self.rng.chance(12)
+            && let Some(call) = self.call(ty, d)
+        {
+            return call;
+        }
+        match ty {
+            Int => match self.rng.below(30) {
+                0..=4 => {
+                    let op = *self.rng.pick(&["+", "+", "-", "-", "*", "&", "|", "^"]);
+                    format!("({} {op} {})", self.expr(Int, d), self.expr(Int, d))
+                }
+                5 => {
+                    let op = *self.rng.pick(&["/", "%"]);
+                    let by = if self.rng.chance(85) {
+                        format!("{}", self.rng.range(1, 7))
+                    } else {
+                        self.expr(Int, d)
+                    };
+                    format!("({} {op} {by})", self.expr(Int, d))
+                }
+                6 => {
+                    let op = *self.rng.pick(&["<<", ">>"]);
+                    let by = if self.rng.chance(95) {
+                        self.rng.below(8)
+                    } else {
+                        64
+                    };
+                    format!("({} {op} {by})", self.expr(Int, d))
+                }
+                7 => format!("(-{})", self.expr(Int, d)),
+                8 => format!("{}.len()", self.expr(Str, d)),
+                9 => format!("{}.len()", self.expr(Ints, d)),
+                10 => format!("{}.len()", self.expr(Strs, d)),
+                11 => format!("{}.len()", self.expr(Map, d)),
+                12 => format!("{}[{}]", self.expr(Ints, d), self.small(d)),
+                13 => format!(
+                    "{}.get({}).unwrap_or({})",
+                    self.expr(Ints, d),
+                    self.small(d),
+                    self.expr(Int, d)
+                ),
+                14 => format!("{}.unwrap_or({})", self.expr(OptInt, d), self.expr(Int, d)),
+                15 => format!(
+                    "{}.get_or({}, {})",
+                    self.expr(Map, d),
+                    self.expr(Str, d),
+                    self.expr(Int, d)
+                ),
+                16 => format!("{}.0", self.expr(Pair, d)),
+                17 => format!("{}.n", self.expr(Rec, d)),
+                18 => format!("{}.items.len()", self.expr(Rec, d)),
+                19 => format!("{}({})", self.callable(d), self.expr(Int, d)),
+                20 => format!(
+                    "{}({}, {})",
+                    self.rng.pick(&["min", "max"]),
+                    self.expr(Int, d),
+                    self.expr(Int, d)
+                ),
+                21 => format!("{}.abs()", self.expr(Int, d)),
+                22 => {
+                    let f = self.lambda(&[Int, Int], Int, d);
+                    format!("{}.fold({}, {f})", self.expr(Ints, d), self.expr(Int, d))
+                }
+                23 => format!("{}.to_int()", self.expr(Float, d)),
+                24 => {
+                    let op = *self.rng.pick(&["wrap_add", "wrap_sub", "wrap_mul"]);
+                    format!("{}.{op}({})", self.expr(Int, d), self.expr(Int, d))
+                }
+                25 => format!("{}.unwrap_or({})", self.expr(Res, d), self.expr(Int, d)),
+                26 => format!("{}.unwrap()", self.expr(OptInt, d)),
+                27 => format!("{}[{}]", self.expr(Str, d), self.small(d)),
+                28 => format!("{}[{}]", self.expr(Map, d), self.expr(Str, d)),
+                _ => format!("{}.unwrap()", self.expr(Res, d)),
+            },
+            Bool => match self.rng.below(20) {
+                0..=3 => {
+                    let of = self.any_type();
+                    let op = *self.rng.pick(&["==", "!="]);
+                    format!("({} {op} {})", self.expr(of, d), self.expr(of, d))
+                }
+                4..=7 => {
+                    // Ordering functions and maps is an error at run time.
+                    let of = if self.rng.chance(2) {
+                        *self.rng.pick(&[Fun, Map])
+                    } else {
+                        *self.rng.pick(&[
+                            Int, Int, Str, Float, Ints, Strs, OptInt, OptStr, Pair, Rec, Shape,
+                            Bool, Res,
+                        ])
+                    };
+                    let op = *self.rng.pick(&["<", "<=", ">", ">="]);
+                    format!("({} {op} {})", self.expr(of, d), self.expr(of, d))
+                }
+                8 => format!("(not {})", self.expr(Bool, d)),
+                9 | 10 => {
+                    let op = *self.rng.pick(&["and", "or"]);
+                    format!("({} {op} {})", self.expr(Bool, d), self.expr(Bool, d))
+                }
+                11 => format!("{}.contains({})", self.expr(Str, d), self.expr(Str, d)),
+                12 => format!("{}.contains({})", self.expr(Ints, d), self.expr(Int, d)),
+                13 => format!("{}.is_empty()", self.expr(Strs, d)),
+                14 => format!("{}.is_some()", self.expr(OptStr, d)),
+                15 => format!("{}.has({})", self.expr(Map, d), self.expr(Str, d)),
+                16 => format!("{}.starts_with({})", self.expr(Str, d), self.expr(Str, d)),
+                17 => {
+                    let f = self.lambda(&[Int], Bool, d);
+                    format!(
+                        "{}.{}({f})",
+                        self.expr(Ints, d),
+                        self.rng.pick(&["any", "all"])
+                    )
+                }
+                18 => {
+                    let of = self.any_type();
+                    format!("same({}, {})", self.expr(of, d), self.expr(of, d))
+                }
+                _ => format!("{}.is_ok()", self.expr(Res, d)),
+            },
+            Str => match self.rng.below(22) {
+                0 | 1 => format!("({} + {})", self.expr(Str, d), self.expr(Str, d)),
+                2..=5 => {
+                    let n = self.rng.range(1, 3);
+                    let mut text = String::from("\"");
+                    for i in 0..n {
+                        if i > 0 {
+                            text += *self.rng.pick(&[" ", ", ", "-", "", " = "]);
+                        }
+                        let of = self.any_type();
+                        text += &format!("{{{}}}", self.expr(of, d));
+                    }
+                    text + "\""
+                }
+                6 => {
+                    let of = self.any_type();
+                    format!("str({})", self.expr(of, d))
+                }
+                7 => format!(
+                    "{}.{}()",
+                    self.expr(Str, d),
+                    self.rng.pick(&["to_upper", "to_lower", "trim"])
+                ),
+                8 => format!(
+                    "{}.slice({}, {})",
+                    self.expr(Str, d),
+                    self.small(d),
+                    self.small(d)
+                ),
+                9 => format!("{}.repeat({})", self.expr(Str, d), self.rng.below(4)),
+                10 => format!("{}.join({})", self.str_literal(), self.expr(Strs, d)),
+                11 => format!("{}[{}]", self.expr(Strs, d), self.small(d)),
+                12 => format!("{}.unwrap_or({})", self.expr(OptStr, d), self.expr(Str, d)),
+                13 => format!("{}.1", self.expr(Pair, d)),
+                14 => format!("{}.name", self.expr(Rec, d)),
+                15 => format!("{}.to_hex()", self.expr(Int, d)),
+                16 => format!("{}.fixed({})", self.expr(Float, d), self.rng.below(4)),
+                17 => format!(
+                    "{}.replace({}, {})",
+                    self.expr(Str, d),
+                    self.str_literal(),
+                    self.str_literal()
+                ),
+                18 => format!("{}.pad_left({})", self.expr(Str, d), self.rng.below(8)),
+                19 => format!("Str.from_bytes({})", self.expr(Ints, d)),
+                20 => format!("{}.expect({})", self.expr(OptStr, d), self.str_literal()),
+                _ => {
+                    let f = self.lambda(&[Str, Str], Str, d);
+                    format!("{}.fold({}, {f})", self.expr(Strs, d), self.expr(Str, d))
+                }
+            },
+            Float => match self.rng.below(8) {
+                0..=2 => {
+                    let op = *self.rng.pick(&["+", "-", "*", "/", "%"]);
+                    format!("({} {op} {})", self.expr(Float, d), self.expr(Float, d))
+                }
+                3 => format!("{}.to_float()", self.expr(Int, d)),
+                4 | 5 => {
+                    let f = *self.rng.pick(&[
+                        "sqrt", "floor", "ceil", "round", "trunc", "abs", "sin", "cos", "exp", "ln",
+                    ]);
+                    format!("{}.{f}()", self.expr(Float, d))
+                }
+                6 => format!("(-{})", self.expr(Float, d)),
+                _ => format!("{}.pow({})", self.expr(Float, d), self.expr(Float, d)),
+            },
+            Ints => match self.rng.below(10) {
+                0 | 1 => {
+                    let n = self.rng.range(1, 3);
+                    let items: Vec<String> = (0..n).map(|_| self.expr(Int, d)).collect();
+                    format!("[{}]", items.join(", "))
+                }
+                2 => format!("{}.copy()", self.expr(Ints, d)),
+                3 => format!(
+                    "{}.slice({}, {})",
+                    self.expr(Ints, d),
+                    self.small(d),
+                    self.small(d)
+                ),
+                4 => {
+                    let f = self.lambda(&[Int], Int, d);
+                    format!("{}.map({f})", self.expr(Ints, d))
+                }
+                5 => {
+                    let f = self.lambda(&[Int], Bool, d);
+                    format!("{}.filter({f})", self.expr(Ints, d))
+                }
+                6 => format!("{}.bytes()", self.kept(d)),
+                7 => format!("{}.values()", self.expr(Map, d)),
+                8 => format!("{}.items", self.expr(Rec, d)),
+                _ => {
+                    let f = self.lambda(&[Str], Int, d);
+                    format!("{}.map({f})", self.expr(Strs, d))
+                }
+            },
+            Strs => match self.rng.below(7) {
+                0 | 1 => {
+                    let n = self.rng.range(1, 3);
+                    let items: Vec<String> = (0..n).map(|_| self.kept(d)).collect();
+                    format!("[{}]", items.join(", "))
+                }
+                2 => format!(
+                    "{}.split({})",
+                    self.kept(d),
+                    self.rng.pick(&["\",\"", "\" \"", "\"a\""])
+                ),
+                3 => {
+                    let f = self.lambda(&[Str], Str, d);
+                    format!("{}.map({f})", self.expr(Strs, d))
+                }
+                4 => format!("{}.keys()", self.expr(Map, d)),
+                5 => {
+                    let f = self.lambda(&[Int], Str, d);
+                    format!("{}.map({f})", self.expr(Ints, d))
+                }
+                _ => format!("{}.lines()", self.kept(d)),
+            },
+            OptInt => match self.rng.below(8) {
+                0 => format!("Some({})", self.expr(Int, d)),
+                1 => format!("{}.get({})", self.expr(Ints, d), self.small(d)),
+                2 => format!(
+                    "{}.{}()",
+                    self.expr(Ints, d),
+                    self.rng.pick(&["first", "last"])
+                ),
+                3 => format!("{}.to_int()", self.expr(Str, d)),
+                4 => format!("{}.get({})", self.expr(Map, d), self.expr(Str, d)),
+                5 => format!("{}.find({})", self.expr(Str, d), self.expr(Str, d)),
+                6 => format!("{}.index_of({})", self.expr(Ints, d), self.expr(Int, d)),
+                _ => format!("{}.ok()", self.expr(Res, d)),
+            },
+            OptStr => match self.rng.below(5) {
+                0 => format!("Some({})", self.kept(d)),
+                1 => format!("{}.get({})", self.expr(Strs, d), self.small(d)),
+                2 => format!(
+                    "{}.{}()",
+                    self.expr(Strs, d),
+                    self.rng.pick(&["first", "last"])
+                ),
+                3 => {
+                    let f = self.lambda(&[Int], Str, d);
+                    format!("{}.map({f})", self.expr(OptInt, d))
+                }
+                _ => {
+                    let f = self.lambda(&[Str], Bool, d);
+                    format!("{}.find({f})", self.expr(Strs, d))
+                }
+            },
+            Pair => format!("({}, {})", self.expr(Int, d), self.kept(d)),
+            Rec => format!(
+                "Rec(n: {}, name: {}, items: {})",
+                self.expr(Int, d),
+                self.kept(d),
+                self.expr(Ints, d)
+            ),
+            Shape => match self.rng.below(3) {
+                0 => "Dot".to_string(),
+                1 => format!("Circle({})", self.expr(Int, d)),
+                _ => format!("Label({}, {})", self.kept(d), self.expr(Int, d)),
+            },
+            Map => {
+                let n = self.rng.range(1, 3);
+                let items: Vec<String> = (0..n)
+                    .map(|_| format!("{}: {}", self.kept(d), self.expr(Int, d)))
+                    .collect();
+                format!("[{}]", items.join(", "))
+            }
+            Fun => match self.rng.below(4) {
+                // In parentheses: the body of a lambda takes all it can.
+                0 => format!("({})", self.lambda(&[Int], Int, d)),
+                1 => format!("adder({})", self.expr(Int, d)),
+                2 => "twice".to_string(),
+                _ => self.leaf(Fun),
+            },
+            Res => match self.rng.below(4) {
+                0 => format!("ok({})", self.expr(Int, d)),
+                1 => format!("err({})", self.kept(d)),
+                2 => format!("{}.ok_or({})", self.expr(OptInt, d), self.expr(Str, d)),
+                _ => {
+                    let f = self.lambda(&[Int], Int, d);
+                    format!("{}.map({f})", self.expr(Res, d))
+                }
+            },
+        }
+    }
+
+    /// Something of type `fn(Int) -> Int` that can stand before `(`.
+    fn callable(&mut self, depth: u32) -> String {
+        match self.var_of(Fun) {
+            Some(name) if self.rng.chance(60) => name,
+            _ if self.rng.chance(50) => "twice".to_string(),
+            _ => format!("adder({})", self.expr(Int, depth)),
+        }
+    }
+
+    /// A string that will be stored somewhere: clipped, unless it is short
+    /// for certain.
+    fn kept(&mut self, depth: u32) -> String {
+        let e = self.expr(Str, depth);
+        let simple =
+            e.starts_with('"') && !e.contains('{') || e.chars().all(|c| c.is_ascii_alphanumeric());
+        if simple { e } else { format!("clip({e})") }
+    }
+
+    /// An expression for a binding: strings are clipped.
+    fn bound(&mut self, ty: T, depth: u32) -> String {
+        let e = self.expr(ty, depth);
+        if ty == Str { format!("clip({e})") } else { e }
+    }
+
+    // ---- Statements ----
+
+    fn show(&mut self, pad: &str) -> String {
+        let ty = self.any_type();
+        let e = self.expr(ty, 2);
+        if self.in_main && self.rng.chance(70) {
+            format!("{pad}w.out.print(\"{{{e}}}\")\n")
+        } else {
+            format!("{pad}debug({e})\n")
+        }
+    }
+
+    fn block(&mut self, indent: usize, depth: u32, count: usize) -> String {
+        let mark = self.vars.len();
+        let mut out = String::new();
+        for _ in 0..count {
+            out += &self.stmt(indent, depth);
+        }
+        self.vars.truncate(mark);
+        out
+    }
+
+    fn leave(&mut self, pad: &str) -> String {
+        match self.ret {
+            _ if self.loops > 0 && self.rng.chance(60) => {
+                format!("{pad}{}\n", self.rng.pick(&["break", "continue"]))
+            }
+            Some(ty) => format!("{pad}return {}\n", self.bound(ty, 1)),
+            None => format!("{pad}return\n"),
+        }
+    }
+
+    fn stmt(&mut self, indent: usize, depth: u32) -> String {
+        let pad = "  ".repeat(indent);
+        let inner = "  ".repeat(indent + 1);
+        let roll = self.rng.below(if depth == 0 { 14 } else { 26 });
+        match roll {
+            0..=3 => {
+                let ty = self.any_type();
+                let mut value = self.bound(ty, 3);
+                let name = self.name("v");
+                let mut mutable = self.rng.chance(40);
+                // A copy has no other name: such a list may grow later.
+                let fresh = matches!(ty, Ints | Strs) && self.rng.chance(60);
+                if fresh {
+                    value = format!("{value}.copy()");
+                    mutable = false;
+                }
+                self.declare(&name, ty, mutable);
+                self.vars.last_mut().expect("just declared").fresh = fresh;
+                format!(
+                    "{pad}{} {name}: {} = {value}\n",
+                    if mutable { "var" } else { "let" },
+                    ty.name()
+                )
+            }
+            4 | 5 => self.show(&pad),
+            6 | 7 => {
+                let found: Vec<(String, T)> = self
+                    .vars
+                    .iter()
+                    .filter(|v| v.mutable && !v.locked && self.visible(v))
+                    .map(|v| (v.name.clone(), v.ty))
+                    .collect();
+                if found.is_empty() {
+                    return self.show(&pad);
+                }
+                let (name, ty) = found[self.rng.below(found.len())].clone();
+                if ty == Int && self.rng.chance(40) {
+                    let op = *self.rng.pick(&["+=", "-=", "*="]);
+                    return format!("{pad}{name} {op} {}\n", self.expr(Int, 2));
+                }
+                format!("{pad}{name} = {}\n", self.bound(ty, 3))
+            }
+            8 => match self.var_of(Rec) {
+                Some(rec) if self.rng.chance(50) => {
+                    format!("{pad}{rec}.n = {}\n", self.expr(Int, 2))
+                }
+                Some(rec) => format!("{pad}{rec}.items = {}\n", self.expr(Ints, 2)),
+                None => self.show(&pad),
+            },
+            9 => match self.var_of(Ints) {
+                Some(list) => format!("{pad}{list}[{}] = {}\n", self.small(1), self.expr(Int, 2)),
+                None => self.show(&pad),
+            },
+            10 => match self.var_of(Map) {
+                Some(map) if self.rng.chance(70) => {
+                    format!("{pad}{map}[{}] = {}\n", self.kept(1), self.expr(Int, 2))
+                }
+                Some(map) => format!("{pad}debug({map}.remove({}))\n", self.expr(Str, 1)),
+                None => self.show(&pad),
+            },
+            11 => {
+                // Lists grow only where no loop over a list can see it.
+                let fresh: Vec<(String, T)> = self
+                    .vars
+                    .iter()
+                    .filter(|v| v.fresh && self.visible(v))
+                    .map(|v| (v.name.clone(), v.ty))
+                    .collect();
+                if fresh.is_empty() || self.list_loops > 0 || self.in_lambda {
+                    return self.show(&pad);
+                }
+                let (name, ty) = fresh[self.rng.below(fresh.len())].clone();
+                let item = if ty == Ints {
+                    self.expr(Int, 2)
+                } else {
+                    self.bound(Str, 2)
+                };
+                if self.rng.chance(70) {
+                    format!("{pad}{name}.push({item})\n")
+                } else {
+                    format!("{pad}{name}.insert({}, {item})\n", self.small(1))
+                }
+            }
+            12 => {
+                let ty = if self.rng.chance(50) { Ints } else { Strs };
+                match self.var_of(ty) {
+                    Some(list) => match self.rng.below(5) {
+                        0 => format!("{pad}debug({list}.pop())\n"),
+                        1 => format!("{pad}{list}.reverse()\n"),
+                        2 => format!("{pad}{list}.sort()\n"),
+                        3 => format!("{pad}debug({list}.remove({}))\n", self.small(1)),
+                        _ => format!("{pad}{list}.clear()\n"),
+                    },
+                    None => self.show(&pad),
+                }
+            }
+            13 => {
+                if self.ret == Some(Res) && !self.in_lambda {
+                    let name = self.name("q");
+                    let value = self.expr(Res, 2);
+                    self.declare(&name, Int, false);
+                    format!("{pad}let {name}: Int = {value}?\n")
+                } else {
+                    self.show(&pad)
+                }
+            }
+            14 | 15 => {
+                let cond = self.expr(Bool, 2);
+                let yes = self.block(indent + 1, depth - 1, 2);
+                if self.rng.chance(50) {
+                    let no = self.block(indent + 1, depth - 1, 2);
+                    format!("{pad}if {cond} {{\n{yes}{pad}}} else {{\n{no}{pad}}}\n")
+                } else {
+                    format!("{pad}if {cond} {{\n{yes}{pad}}}\n")
+                }
+            }
+            16 => {
+                // A way out, inside an `if`.
+                let cond = self.expr(Bool, 2);
+                let out = self.leave(&inner);
+                format!("{pad}if {cond} {{\n{out}{pad}}}\n")
+            }
+            17 | 18 => {
+                let i = self.name("i");
+                let range = match self.rng.below(4) {
+                    0 => format!("0..{}", self.rng.below(4)),
+                    1 => format!("1..={}", self.rng.below(4)),
+                    2 => "9223372036854775806..=9223372036854775807".to_string(),
+                    _ => format!("{}..{}", self.rng.below(3), self.rng.below(5)),
+                };
+                let mark = self.vars.len();
+                self.declare(&i, Int, false);
+                self.loops += 1;
+                let body = self.block(indent + 1, depth - 1, 2);
+                self.loops -= 1;
+                self.vars.truncate(mark);
+                format!("{pad}for {i} in {range} {{\n{body}{pad}}}\n")
+            }
+            19 | 20 => {
+                let (list_ty, item_ty) = match self.rng.below(3) {
+                    0 => (Ints, Int),
+                    1 => (Strs, Str),
+                    _ => (Ints, Int),
+                };
+                let list = self.expr(list_ty, 2);
+                let x = self.name("x");
+                let mark = self.vars.len();
+                self.declare(&x, item_ty, false);
+                self.loops += 1;
+                self.list_loops += 1;
+                let body = self.block(indent + 1, depth - 1, 2);
+                self.list_loops -= 1;
+                self.loops -= 1;
+                self.vars.truncate(mark);
+                format!("{pad}for {x} in {list} {{\n{body}{pad}}}\n")
+            }
+            21 => {
+                // The counter is not a variable the body can assign.
+                let k = self.name("k");
+                let limit = self.rng.range(1, 4);
+                let mark = self.vars.len();
+                self.declare(&k, Int, true);
+                self.vars.last_mut().expect("just declared").locked = true;
+                self.loops += 1;
+                let body = self.block(indent + 1, depth - 1, 2);
+                self.loops -= 1;
+                self.vars.truncate(mark);
+                format!(
+                    "{pad}var {k} = 0\n{pad}while {k} < {limit} {{\n{inner}{k} += 1\n{body}{pad}}}\n"
+                )
+            }
+            22 => {
+                let subject = self.expr(Shape, 2);
+                let mark = self.vars.len();
+                let dot = self.block(indent + 2, depth - 1, 1);
+                let r = self.name("r");
+                self.declare(&r, Int, false);
+                let circle = self.block(indent + 2, depth - 1, 1);
+                self.vars.truncate(mark);
+                let (s, n) = (self.name("s"), self.name("n"));
+                self.declare(&s, Str, false);
+                self.declare(&n, Int, false);
+                let label = self.block(indent + 2, depth - 1, 1);
+                self.vars.truncate(mark);
+                if self.rng.chance(40) {
+                    // An alternative of `|` binds nothing.
+                    return format!(
+                        "{pad}match {subject} {{\n{inner}Dot | Circle(_) => {{\n{dot}{inner}}}\n{inner}Label({s}, {n}) => {{\n{label}{inner}}}\n{pad}}}\n"
+                    );
+                }
+                format!(
+                    "{pad}match {subject} {{\n{inner}Dot => {{\n{dot}{inner}}}\n{inner}Circle({r}) => {{\n{circle}{inner}}}\n{inner}Label({s}, {n}) => {{\n{label}{inner}}}\n{pad}}}\n"
+                )
+            }
+            23 => {
+                let (opt, item) = if self.rng.chance(50) {
+                    (OptInt, Int)
+                } else {
+                    (OptStr, Str)
+                };
+                let subject = self.expr(opt, 2);
+                let v = self.name("o");
+                let mark = self.vars.len();
+                self.declare(&v, item, false);
+                let body = self.block(indent + 1, depth - 1, 2);
+                self.vars.truncate(mark);
+                format!("{pad}if let Some({v}) = {subject} {{\n{body}{pad}}}\n")
+            }
+            24 => {
+                let (opt, item) = if self.rng.chance(50) {
+                    (OptInt, Int)
+                } else {
+                    (OptStr, Str)
+                };
+                let subject = self.expr(opt, 2);
+                let out = self.leave(&inner);
+                let v = self.name("e");
+                self.declare(&v, item, false);
+                format!("{pad}let Some({v}) = {subject} else {{\n{out}{pad}}}\n")
+            }
+            _ => {
+                let subject = self.expr(Pair, 2);
+                let (a, b) = (self.name("a"), self.name("b"));
+                self.declare(&a, Int, false);
+                self.declare(&b, Str, false);
+                format!("{pad}let ({a}, {b}) = {subject}\n")
+            }
+        }
+    }
+
+    // ---- Functions ----
+
+    fn function(&mut self) -> String {
+        let name = format!("f{}", self.funcs.len());
+        let ret = self.any_type();
+        let count = self.rng.below(4);
+        let params: Vec<T> = (0..count).map(|_| self.any_type()).collect();
+        self.vars.clear();
+        self.ret = Some(ret);
+        let mut header = Vec::new();
+        for ty in &params {
+            let p = self.name("a");
+            self.declare(&p, *ty, false);
+            header.push(format!("{p}: {}", ty.name()));
+        }
+        let statements = self.rng.range(1, 6);
+        let mut body = String::new();
+        for _ in 0..statements {
+            body += &self.stmt(1, 2);
+        }
+        let result = self.bound(ret, 3);
+        self.vars.clear();
+        self.funcs.push(Func {
+            name: name.clone(),
+            params,
+            ret,
+        });
+        format!(
+            "fn {name}({}) -> {} {{\n{body}  {result}\n}}\n",
+            header.join(", "),
+            ret.name()
+        )
+    }
+
+    fn main(&mut self) -> String {
+        self.vars.clear();
+        self.ret = None;
+        self.in_main = true;
+        let mut body = String::new();
+        for _ in 0..self.rng.range(4, 14) {
+            body += &self.stmt(1, 3);
+        }
+        // Everything still in scope is printed at the end.
+        let names: Vec<String> = self.vars.iter().map(|v| v.name.clone()).collect();
+        for name in names {
+            body += &format!("  w.out.print(\"{name} = {{{name}}}\")\n");
+        }
+        format!("fn main(w: World) {{\n{body}}}\n")
+    }
+}

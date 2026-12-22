@@ -1,0 +1,19 @@
+1000000
+3
+Link(2, Link(1, Link(0, End)))
+true
+true
+false
+364
+1 121 r.0.2
+true
+Fields(["name": Text("tarn"), "tags": Many([Text("a"), Null, Flag(true), Num(1.5)]), "nested": Fields(["deep": Many([Many([]), Fields([:])])])])
+true
+false
+[(0, "k0"): [0, 6, 12, 18], (1, "k1"): [1, 7, 13, 19], (2, "k0"): [2, 8, 14], (0, "k1"): [3, 9, 15], (1, "k0"): [4, 10, 16], (2, "k1"): [5, 11, 17]]
+2
+second
+Link(0, End)
+false
+[(1, "z", [0.0]), (2, "a", [9.0]), (2, "b", [1.0]), (2, "b", [1.5])]
+[Some(1), Some(3), None]

@@ -1,0 +1,99 @@
+// A value read from a variable stays what it was, whatever happens to the
+// variable afterwards.
+
+struct Box {
+  var item: List[Int]
+  var name: Str
+}
+
+fn show2(a: List[Int], b: Int) -> Str => "{a} {b}"
+
+fn swap_field(b: Box) -> List[Int] {
+  b.item = [9, 9]
+  b.item
+}
+
+fn takes(a: List[Int], b: List[Int]) -> Str => "{a} then {b}"
+
+enum Step {
+  Go(Str)
+  Stop
+}
+
+fn main(w: World) {
+  var xs = [1, 2, 3]
+  // The first argument is read before the second gives `xs` a new list.
+  w.out.print(show2(xs, if xs.len() == 3 {
+    xs = [4, 5]
+    xs.len()
+  } else {
+    0
+  }))
+  w.out.print("{xs}")
+
+  var s = "left"
+  let both = s + if s.len() == 4 {
+    s = "right"
+    "-" + s
+  } else {
+    "?"
+  }
+  w.out.print(both)
+
+  // A field read is a value of its own.
+  let b = Box(item: [1], name: "box")
+  w.out.print(takes(b.item, swap_field(b)))
+  w.out.print("{b.item}")
+
+  // The loop keeps the list it started with.
+  var ys = ["a", "b", "c"]
+  var seen = ""
+  for y in ys {
+    ys = ["replaced"]
+    seen += y
+  }
+  w.out.print("{seen} {ys}")
+
+  // A guard may change the variable being matched.
+  var step = Go("first")
+  let said = match step {
+    Go(text) if if text.len() < 100 {
+      step = Stop
+      false
+    } else {
+      true
+    } => "long " + text
+    Go(text) => "short " + text
+    Stop => "stopped"
+  }
+  w.out.print("{said} {step}")
+
+  // Assigning a variable to itself, and through a copy.
+  var t = [1]
+  t = t
+  let u = t
+  t = [2]
+  w.out.print("{t} {u}")
+
+  // Index and field assignment whose value reads the old one.
+  let grid = [[1, 2], [3, 4]]
+  grid[0] = grid[1]
+  grid[1] = [grid[0][0] + grid[0][1]]
+  w.out.print("{grid}")
+  b.name = b.name + b.name
+  b.item = b.item.map(fn(n) => n + b.item.len())
+  w.out.print("{b.name} {b.item}")
+
+  // The same variable bound again and again.
+  var acc: List[Str] = []
+  for i in 0..5 {
+    let piece = "p{i}"
+    let pair = (piece, acc.len())
+    acc = acc.copy()
+    acc.push(pair.0)
+    if let (name, 3) = pair {
+      acc.push(name + "!")
+    }
+  }
+  w.out.print("{acc}")
+}

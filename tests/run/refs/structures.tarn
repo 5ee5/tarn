@@ -1,0 +1,129 @@
+// Deep and wide structures: building, sharing, comparing and dropping.
+
+enum Chain {
+  End
+  Link(Int, Chain)
+}
+
+enum Json {
+  Null
+  Flag(Bool)
+  Num(Float)
+  Text(Str)
+  Many(List[Json])
+  Fields(Map[Str, Json])
+}
+
+struct Node {
+  name: Str
+  var children: List[Node]
+  var note: Str?
+}
+
+fn chain(n: Int) -> Chain {
+  var c = End
+  for i in 0..n {
+    c = Link(i, c)
+  }
+  c
+}
+
+fn length(c: Chain) -> Int {
+  var n = 0
+  var at = c
+  while true {
+    match at {
+      End => {
+        break
+      }
+      Link(_, rest) => {
+        n += 1
+        at = rest
+      }
+    }
+  }
+  n
+}
+
+fn tree(depth: Int, name: Str) -> Node {
+  let node = Node(name: name, children: [], note: None)
+  if depth > 0 {
+    for i in 0..3 {
+      node.children.push(tree(depth - 1, "{name}.{i}"))
+    }
+  } else {
+    node.note = Some("leaf")
+  }
+  node
+}
+
+fn count(n: Node) -> Int {
+  var total = 1
+  for c in n.children {
+    total += count(c)
+  }
+  total
+}
+
+fn main(w: World) {
+  // A million links are dropped without a million nested calls.
+  let long = chain(1000000)
+  w.out.print("{length(long)}")
+  w.out.print("{length(chain(3))}")
+  w.out.print("{chain(3)}")
+  w.out.print("{chain(2) == chain(2)}")
+  w.out.print("{chain(2) < chain(3)}")
+  w.out.print("{Link(5, End) < Link(4, Link(9, End))}")
+
+  let t = tree(5, "r")
+  w.out.print("{count(t)}")
+  let first = t.children[0]
+  t.children = []
+  w.out.print("{count(t)} {count(first)} {first.children[2].name}")
+  first.children[0] = first.children[1]
+  w.out.print("{same(first.children[0], first.children[1])}")
+
+  let doc = Fields([
+    "name": Text("tarn"),
+    "tags": Many([Text("a"), Null, Flag(true), Num(1.5)]),
+    "nested": Fields(["deep": Many([Many([]), Fields([:])])]),
+  ])
+  w.out.print("{doc}")
+  let copy = Fields([
+    "name": Text("tarn"),
+    "tags": Many([Text("a"), Null, Flag(true), Num(1.5)]),
+    "nested": Fields(["deep": Many([Many([]), Fields([:])])]),
+  ])
+  w.out.print("{doc == copy}")
+  w.out.print("{same(doc, copy)}")
+
+  // Maps with keys of several types, and maps as keys.
+  let by_pair: Map[(Int, Str), List[Int]] = [:]
+  for i in 0..20 {
+    let key = (i % 3, "k{i % 2}")
+    match by_pair.get(key) {
+      Some(list) => list.push(i)
+      None => {
+        by_pair[key] = [i]
+      }
+    }
+  }
+  w.out.print("{by_pair}")
+  let by_map: Map[Map[Str, Int], Str] = [:]
+  by_map[["a": 1, "b": 2]] = "first"
+  by_map[["b": 2, "a": 1]] = "second"
+  by_map[["a": 1]] = "third"
+  w.out.print("{by_map.len()}")
+  w.out.print("{by_map[["a": 1, "b": 2]]}")
+  let by_list: Map[List[Str?], Chain] = [[Some("x"), None]: chain(1)]
+  w.out.print("{by_list[[Some("x"), None]]}")
+  w.out.print("{by_list.has([None, Some("x")])}")
+
+  // Tuples and lists order field by field.
+  let rows = [(2, "b", [1.5]), (1, "z", [0.0]), (2, "a", [9.0]), (2, "b", [1.0])]
+  rows.sort()
+  w.out.print("{rows}")
+  let options = [Some(3), None, Some(1)]
+  options.sort()
+  w.out.print("{options}")
+}

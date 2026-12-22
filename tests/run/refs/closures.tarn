@@ -1,0 +1,81 @@
+// Functions as values: lambdas that outlive the call that made them, named
+// functions, functions of the library, and their identity.
+
+struct Button {
+  label: Str
+  var on_click: fn(Int) -> Str
+}
+
+fn make_adder(n: Int) -> fn(Int) -> Int => fn(x) => x + n
+
+fn make_greeter(greeting: Str, names: List[Str]) -> fn(Int) -> Str {
+  let count = names.len()
+  fn(i) => if i < count { "{greeting}, {names[i]}!" } else { "{greeting}, whoever you are" }
+}
+
+fn twice(f: fn(Int) -> Int) -> fn(Int) -> Int => fn(x) => f(f(x))
+
+fn compose[A, B, C](f: fn(A) -> B, g: fn(B) -> C) -> fn(A) -> C => fn(x) => g(f(x))
+
+fn double(x: Int) -> Int => x * 2
+
+fn panic_free(s: Str) -> Str => s.to_upper()
+
+fn describe[T](value: T) -> Str => "<{value}>"
+
+fn counter_list() -> List[fn() -> Str] {
+  let made: List[fn() -> Str] = []
+  for i in 0..3 {
+    let tag = "closure {i}"
+    made.push(fn() => tag)
+  }
+  made
+}
+
+fn main(w: World) {
+  let add5 = make_adder(5)
+  w.out.print("{add5(1)}")
+  w.out.print("{twice(add5)(1)}")
+  w.out.print("{twice(twice(double))(1)}")
+
+  let greet = make_greeter("Hello", ["Ada", "Grace"])
+  w.out.print(greet(0))
+  w.out.print(greet(1))
+  w.out.print(greet(2))
+
+  let to_text = compose(double, describe)
+  w.out.print(to_text(21))
+  let lengths = compose(fn(s: Str) => s.len(), fn(n: Int) => n * n)
+  w.out.print("{["a", "bb", "ccc"].map(lengths)}")
+
+  // Named functions and library functions as values.
+  w.out.print("{[1, 2, 3].map(double)}")
+  w.out.print("{[1, 2, 3].map(str)}")
+  w.out.print("{[3.7, -1.2].map(fn(x) => x.floor())}")
+  w.out.print("{["b", "a"].map(panic_free)}")
+
+  for f in counter_list() {
+    w.out.print(f())
+  }
+
+  // A function is equal only to itself.
+  let d = double
+  w.out.print("{d == double}")
+  w.out.print("{same(d, double)}")
+  w.out.print("{add5 == add5}")
+  w.out.print("{add5 == make_adder(5)}")
+  w.out.print(str(double))
+
+  // A field that holds a function, replaced while it runs.
+  let button = Button(label: "ok", on_click: fn(n) => "clicked {n}")
+  w.out.print((button.on_click)(1))
+  let old = button.on_click
+  button.on_click = fn(n) => old(n) + " again"
+  w.out.print((button.on_click)(2))
+  button.on_click = fn(n) {
+    button.on_click = fn(m) => "replaced {m}"
+    "replacing at {n} for {button.label}"
+  }
+  w.out.print((button.on_click)(3))
+  w.out.print((button.on_click)(4))
+}

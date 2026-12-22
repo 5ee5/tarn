@@ -458,6 +458,92 @@ impl Expr {
         }
     }
 
+    /// The same, without changing anything.
+    pub fn each_child<'e>(&'e self, f: &mut dyn FnMut(&'e Expr)) {
+        match &self.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Unit
+            | ExprKind::Local(_)
+            | ExprKind::FnRef { .. }
+            | ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Lambda { .. }
+            | ExprKind::Return(None) => {}
+            ExprKind::Call { args, .. } | ExprKind::Variant { args, .. } => args.iter().for_each(f),
+            ExprKind::CallValue { callee, args } => {
+                f(callee);
+                args.iter().for_each(f);
+            }
+            ExprKind::Tuple(items) | ExprKind::List(items) | ExprKind::Concat(items) => {
+                items.iter().for_each(f)
+            }
+            ExprKind::TupleField(e, _)
+            | ExprKind::Field(e, _)
+            | ExprKind::Unary(_, e)
+            | ExprKind::Return(Some(e)) => f(e),
+            ExprKind::Struct { fields, .. } => fields.iter().for_each(|(_, e)| f(e)),
+            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) | ExprKind::While(a, b) => {
+                f(a);
+                f(b);
+            }
+            ExprKind::If(a, b, c) => {
+                f(a);
+                f(b);
+                f(c);
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                f(scrutinee);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        f(g);
+                    }
+                    f(&arm.body);
+                }
+            }
+            ExprKind::Block(stmts, tail) => {
+                for s in stmts {
+                    match s {
+                        Stmt::Expr(e) => f(e),
+                        Stmt::Let { value, else_, .. } => {
+                            f(value);
+                            if let Some(e) = else_ {
+                                f(e);
+                            }
+                        }
+                        Stmt::Assign { place, value } => {
+                            match place {
+                                Place::Local(_) => {}
+                                Place::Field(e, _) => f(e),
+                                Place::Index(a, b) => {
+                                    f(a);
+                                    f(b);
+                                }
+                            }
+                            f(value);
+                        }
+                    }
+                }
+                if let Some(e) = tail {
+                    f(e);
+                }
+            }
+            ExprKind::ForRange {
+                start, end, body, ..
+            } => {
+                f(start);
+                f(end);
+                f(body);
+            }
+            ExprKind::ForList { list, body, .. } => {
+                f(list);
+                f(body);
+            }
+        }
+    }
+
     /// Calls `f` on this expression and everything inside it.
     pub fn walk_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         f(self);

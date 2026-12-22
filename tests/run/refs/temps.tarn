@@ -1,0 +1,99 @@
+// Values that are waiting while something else is computed must be released
+// on every way out: the normal one, `?`, `return`, `break` and `continue`.
+
+fn label(n: Int) -> Str => "item-{n}"
+
+fn parse(text: Str) -> Result[Int, Str] {
+  match text.to_int() {
+    Some(n) => Ok(n)
+    None => Err("not a number: {text}")
+  }
+}
+
+fn join3(a: Str, b: List[Str], c: Int) -> Str => "{a}/{b}/{c}"
+
+fn early(text: Str) -> Result[Str, Str] {
+  // The first two arguments are new objects when `?` leaves.
+  Ok(join3(label(1), [label(2), label(3)], parse(text)?))
+}
+
+fn pick(items: List[Str], want: Str) -> Str {
+  for item in items.map(fn(s) => s + "!") {
+    if item == want {
+      return "found " + item
+    }
+  }
+  "missing " + want
+}
+
+fn first_long(words: List[Str]) -> Str {
+  var best = ""
+  for w in words {
+    if w.len() < 3 {
+      continue
+    }
+    best = w.to_upper()
+    break
+  }
+  best
+}
+
+fn nested(limit: Int) -> List[Str] {
+  let out: List[Str] = []
+  for i in 0..limit {
+    for j in [label(i), label(i + 1), label(i + 2)] {
+      if j.ends_with("3") {
+        break
+      }
+      if j.ends_with("1") {
+        continue
+      }
+      out.push(j + ":" + label(i))
+    }
+  }
+  out
+}
+
+fn build(n: Int) -> (Str, List[Int])? {
+  if n < 0 {
+    return None
+  }
+  Some((label(n), [n, n + 1]))
+}
+
+fn unpack(n: Int) -> Str {
+  let Some((name, numbers)) = build(n) else {
+    return "nothing for {n}"
+  }
+  "{name} {numbers}"
+}
+
+fn while_temps() -> Int {
+  var total = 0
+  var i = 0
+  while i < 10 {
+    i += 1
+    let text = label(i)
+    if text.len() > 6 {
+      break
+    }
+    if i % 2 == 0 {
+      continue
+    }
+    total += text.len()
+  }
+  total
+}
+
+fn main(w: World) {
+  w.out.print("{early("42")}")
+  w.out.print("{early("forty-two")}")
+  w.out.print(pick(["a", "b", "c"], "b!"))
+  w.out.print(pick(["a", "b", "c"], "z"))
+  w.out.print(first_long(["a", "to", "tarn", "lake"]))
+  w.out.print(first_long(["a"]))
+  w.out.print("{nested(4)}")
+  w.out.print(unpack(7))
+  w.out.print(unpack(-1))
+  w.out.print("{while_temps()}")
+}

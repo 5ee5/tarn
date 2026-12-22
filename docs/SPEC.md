@@ -638,8 +638,12 @@ not observable by a program.
 fields, lists and maps), none of them is ever freed. There are no weak references. Break
 the cycle by clearing a field or a collection before dropping the last outside reference.
 
-A native program run with the environment variable `TARN_LEAKS=1` prints the number of
-objects still alive when it exits normally.
+A native program run with the environment variable `TARN_LEAKS=1` checks its own
+reference counting. When it exits normally it writes one line to standard error,
+`TARN_LEAKS: N objects alive at exit`; N is 0 unless the program made a cycle. In this
+mode freed objects are kept and marked, and using one again stops the program with an
+`internal error` message and status 102: that would be a mistake of the compiler, not of
+the program.
 
 ## 12 Runtime errors
 
@@ -720,6 +724,9 @@ FAIL  tests/std/list.tarn: sort
 
 It exits with status 1 if any test failed or any file has errors. Tests have no world;
 they build a `Sandbox` (14.6) when they need one.
+
+`tarn test --native PATH...` compiles the tests of each file to machine code and runs
+each test in a process of its own. The output is the same.
 
 ## 14 Standard library
 
@@ -925,11 +932,12 @@ These are imported with `use`.
 ## 15 Toolchain
 
 ```
-tarn run   FILE [ARGS...]     run with the interpreter (--native: compile, then run)
+tarn run   [--native] FILE [ARGS...]
+                              run with the interpreter (--native: compile, then run)
 tarn build FILE [-o OUT]      compile to a static executable (--target linux | aetheros)
 tarn check PATH...            report errors without running
 tarn fmt   [--check] FILES    rewrite files in the standard style
-tarn test  PATH...            run tests
+tarn test  [--native] PATH... run tests
 tarn repl                     interactive session
 tarn lsp                      language server on standard input/output
 ```
@@ -999,9 +1007,23 @@ meaning of a program: the formatted file has the same syntax tree as the origina
 
 Prompts are written only when standard input is a terminal.
 
+### 15.3 Native programs
+
+`tarn build FILE` writes an executable named like the file without `.tarn` into the
+current directory; `-o OUT` names another place. The program is for x86-64 Linux, linked
+statically, and needs nothing installed where it runs. Building needs the system linker
+`ld`; the environment variable `TARN_LD` names another linker.
+
+A native program behaves as the same program run by the interpreter: the same output,
+the same exit status, the same runtime errors with the same messages and positions
+(12). Two things may differ, and no program should depend on them: how deep recursion
+can go before `stack overflow`, and what happens when memory runs out (`runtime error:
+out of memory`, without a position, in a native program).
+
 ## 16 Limits
 
-- Source files up to 4 GiB; at most 255 parameters and 255 fields.
+- Source files up to 4 GiB. A function has at most 255 parameters, a struct or a variant
+  at most 255 fields, an enum at most 4096 variants. More is a compile error.
 - Expressions, blocks, types and patterns may be nested at most 100 levels deep, counted
   together. Deeper nesting is a compile error. String interpolations nest at most 16 deep.
 - The native stack is finite; deep recursion ends in the `stack overflow` runtime error.
