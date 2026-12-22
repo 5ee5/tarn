@@ -1,0 +1,12 @@
+enum Shape {
+  Circle(radius: Float)
+  Square(side: Float)
+}
+
+fn name(s: Shape, extra: Int?) -> Str {
+  match s {
+    Circel(_) => "circle"
+    Some(_) => "some"
+    Square(_) => "square"
+  }
+}

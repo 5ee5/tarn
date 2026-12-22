@@ -1,0 +1,23 @@
+error: cannot assign to the field `balance`
+ --> tests/errors/assign/to_field.tarn:7:5
+  |
+7 |   a.balance += amount
+  |     ^^^^^^^ this field cannot change
+note: declared without `var`
+ --> tests/errors/assign/to_field.tarn:3:3
+  |
+3 |   balance: Int
+  |   ^^^^^^^
+help: declare it as `var balance: ...` in the struct to allow assignment
+
+error: cannot assign to the field `owner`
+ --> tests/errors/assign/to_field.tarn:8:5
+  |
+8 |   a.owner = "nobody"
+  |     ^^^^^ this field cannot change
+note: declared without `var`
+ --> tests/errors/assign/to_field.tarn:2:3
+  |
+2 |   owner: Str
+  |   ^^^^^
+help: declare it as `var owner: ...` in the struct to allow assignment

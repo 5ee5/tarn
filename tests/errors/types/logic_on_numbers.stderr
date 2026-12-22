@@ -1,0 +1,23 @@
+error: expected `Bool`, found `Int`
+ --> tests/errors/types/logic_on_numbers.tarn:2:3
+  |
+2 |   a and b
+  |   ^ this is `Int`
+note: `and` works on `Bool` values
+help: compare it with a number, for example `x != 0`
+
+error: expected `Bool`, found `Int`
+ --> tests/errors/types/logic_on_numbers.tarn:2:9
+  |
+2 |   a and b
+  |         ^ this is `Int`
+note: `and` works on `Bool` values
+help: compare it with a number, for example `x != 0`
+
+error: expected `Bool`, found `Int`
+ --> tests/errors/types/logic_on_numbers.tarn:6:7
+  |
+6 |   not a
+  |       ^ this is `Int`
+note: `not` works on `Bool` values
+help: compare it with a number, for example `x != 0`

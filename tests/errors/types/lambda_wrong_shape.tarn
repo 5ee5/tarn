@@ -1,0 +1,7 @@
+fn main(w: World) {
+  let numbers = [1, 2, 3]
+  let doubled = numbers.map(fn(a, b) => a + b)
+  let big = numbers.filter(fn(n) => n * 2)
+  numbers.sort_by(fn(a, b) => a - b)
+  w.out.print("{doubled} {big}")
+}

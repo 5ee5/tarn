@@ -1,0 +1,12 @@
+error: `break` outside of a loop
+ --> tests/errors/control/break_outside_loop.tarn:2:3
+  |
+2 |   break
+  |   ^^^^^ there is no loop to leave here
+
+error: `continue` outside of a loop
+ --> tests/errors/control/break_outside_loop.tarn:6:9
+  |
+6 |         continue
+  |         ^^^^^^^^ there is no loop to leave here
+note: a lambda cannot leave a loop of the function around it; use `return` to leave the lambda

@@ -1,0 +1,6 @@
+error: `+` needs two values of the same type
+ --> tests/errors/types/string_plus_number.tarn:2:3
+  |
+2 |   "Hello " + name + ", you are " + age
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Str` on the left, `Int` on the right
+help: to build text, put the values in a string: `"{a}{b}"`, or convert with `str(...)`

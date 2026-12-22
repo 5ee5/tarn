@@ -1,0 +1,11 @@
+error: `?` cannot be used here: the function returns `Result[Int, Str]`
+  --> tests/errors/types/question_error_type.tarn:17:26
+   |
+17 |     total += number(line)?
+   |                          ^ this passes up a `ParseError`, but the function's error type is `Str`
+note: the function's return type
+  --> tests/errors/types/question_error_type.tarn:13:30
+   |
+13 | fn sum(fs: Fs, path: Str) -> Result[Int, Str] {
+   |                              ^^^^^^^^^^^^^^^^
+help: convert the error first: `.map_err(fn(e) => ...)?`

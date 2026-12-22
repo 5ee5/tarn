@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let twice = fn(x) => x
+  let size = fn(s) => s.len()
+  w.out.print("ok")
+}

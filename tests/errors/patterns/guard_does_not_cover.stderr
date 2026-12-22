@@ -1,0 +1,7 @@
+error: this `match` does not cover every case
+ --> tests/errors/patterns/guard_does_not_cover.tarn:2:3
+  |
+2 |   match n {
+  |   ^^^^^^^ `Some(_)` is not matched
+note: an arm with an `if` guard may be skipped, so it does not count as covering its pattern
+help: add an arm for it (`Some(_) => ...`), or a catch-all arm (`_ => ...`)

@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let pair = (1, "one")
+  w.out.print(pair.2)
+  let names = ["ann"]
+  w.out.print(names.0)
+}

@@ -1,0 +1,8 @@
+fn countdown(n: Int) -> Int {
+  var steps = 0
+  while n > 0 {
+    n -= 1
+    steps += 1
+  }
+  steps
+}

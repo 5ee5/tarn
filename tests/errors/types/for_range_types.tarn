@@ -1,0 +1,8 @@
+fn main(w: World) {
+  for i in 0.0..1.0 {
+    w.out.print("{i}")
+  }
+  for (a, b) in 0..10 {
+    w.out.print("{a} {b}")
+  }
+}

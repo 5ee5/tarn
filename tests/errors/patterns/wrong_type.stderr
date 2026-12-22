@@ -1,0 +1,17 @@
+error: this pattern is `Str`, but the value is `Int`
+ --> tests/errors/patterns/wrong_type.tarn:3:5
+  |
+3 |     "zero" => "nothing"
+  |     ^^^^^^ a `Str` can never equal a `Int`
+
+error: this pattern is `Bool`, but the value is `Int`
+ --> tests/errors/patterns/wrong_type.tarn:4:5
+  |
+4 |     true => "one"
+  |     ^^^^ a `Bool` can never equal a `Int`
+
+error: this pattern matches a tuple, but the value is `Int`
+ --> tests/errors/patterns/wrong_type.tarn:5:5
+  |
+5 |     (a, b) => "pair"
+  |     ^^^^^^ not a tuple

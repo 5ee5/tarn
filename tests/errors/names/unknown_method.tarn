@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let names = ["ann", "bob"]
+  w.out.print("{names.length()} names")
+  names.append("cy")
+  w.out.print(names[0].toUpperCase())
+}

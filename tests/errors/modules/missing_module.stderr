@@ -1,0 +1,13 @@
+error: cannot find module `lib.colours`
+ --> tests/errors/modules/missing_module.tarn:2:5
+  |
+2 | use lib.colours
+  |     ^^^^^^^^^^^ there is no file `lib/colours.tarn`
+note: modules are looked up from the directory of the program's main file
+
+error: the standard library has no module `std.http`
+ --> tests/errors/modules/missing_module.tarn:3:5
+  |
+3 | use std.http
+  |     ^^^^^^^^ not found
+help: its modules are: std.world, std.json, std.path, std.args

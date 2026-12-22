@@ -1,0 +1,4 @@
+fn next(n: Int) -> Int? {
+  let m = n?
+  Some(m + 1)
+}

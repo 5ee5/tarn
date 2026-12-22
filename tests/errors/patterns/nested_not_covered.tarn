@@ -1,0 +1,7 @@
+fn depth(x: Result[Int?, Str]) -> Int {
+  match x {
+    Ok(Some(0)) => 0
+    Ok(None) => 1
+    Err(_) => 2
+  }
+}

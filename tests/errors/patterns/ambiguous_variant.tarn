@@ -1,0 +1,14 @@
+enum Light {
+  On
+  Off
+}
+
+enum Switch {
+  On
+  Off
+}
+
+fn main(w: World) {
+  let state = On
+  w.out.print("{state}")
+}

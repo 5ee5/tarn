@@ -1,0 +1,5 @@
+fn Str.shout(self) -> Str => self.to_upper() + "!"
+
+fn List[T].second(self) -> T? => self.get(1)
+
+fn Missing.go(self) {}

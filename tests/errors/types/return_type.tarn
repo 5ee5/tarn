@@ -1,0 +1,6 @@
+fn label(n: Int) -> Str {
+  if n < 0 {
+    return n
+  }
+  n * 2
+}

@@ -1,0 +1,1124 @@
+// The Tarn prelude: the types and functions that are in scope everywhere.
+//
+// A function without a body is an intrinsic, implemented once by the
+// interpreter and once by the native runtime. Everything else is ordinary
+// Tarn. Items without `pub` are visible only inside the standard library.
+
+pub enum Option[T] {
+  Some(T)
+  None
+}
+
+pub enum Result[T, E] {
+  Ok(T)
+  Err(E)
+}
+
+// ---- Universal operations ----
+
+pub fn panic(message: Str) -> Never
+
+pub fn str[T](value: T) -> Str
+
+// Like `str`, but a string is written quoted and escaped.
+fn repr[T](value: T) -> Str
+
+pub fn same[T](a: T, b: T) -> Bool
+
+// A hash that agrees with `==`.
+fn hash[T](value: T) -> Int
+
+// The position of the call that entered the standard library.
+fn caller() -> Str
+
+// Writes to a file descriptor. Descriptor 1 is buffered.
+fn sys_write(fd: Int, text: Str)
+
+fn sys_flush()
+
+pub fn debug[T](value: T) {
+  sys_flush()
+  sys_write(2, "[{caller()}] {value}\n")
+}
+
+pub fn min[T](a: T, b: T) -> T {
+  if b < a {
+    b
+  } else {
+    a
+  }
+}
+
+pub fn max[T](a: T, b: T) -> T {
+  if b > a {
+    b
+  } else {
+    a
+  }
+}
+
+fn assert_failed(source: Str, message: Str) -> Never {
+  if message.is_empty() {
+    panic("assertion failed: {source}")
+  }
+  panic("assertion failed: {source}: {message}")
+}
+
+fn assert_compare_failed[T](source: Str, message: Str, left: T, right: T) -> Never {
+  let values = "\n  left:  {repr(left)}\n  right: {repr(right)}"
+  if message.is_empty() {
+    panic("assertion failed: {source}{values}")
+  }
+  panic("assertion failed: {source}: {message}{values}")
+}
+
+// ---- Int ----
+
+pub fn Int.to_float(self) -> Float
+
+pub fn Int.wrap_add(self, other: Int) -> Int
+
+pub fn Int.wrap_sub(self, other: Int) -> Int
+
+pub fn Int.wrap_mul(self, other: Int) -> Int
+
+pub fn Int.max() -> Int => 0x7fffffffffffffff
+
+pub fn Int.min() -> Int => -9223372036854775808
+
+pub fn Int.abs(self) -> Int {
+  if self == Int.min() {
+    panic("integer overflow in `abs`")
+  }
+  if self < 0 {
+    -self
+  } else {
+    self
+  }
+}
+
+// True if `a * b` fits in an Int.
+fn mul_fits(a: Int, b: Int) -> Bool {
+  if a == 0 or b == 0 {
+    return true
+  }
+  if a == -1 {
+    return b != Int.min()
+  }
+  if b == -1 {
+    return a != Int.min()
+  }
+  a.wrap_mul(b) / a == b
+}
+
+pub fn Int.pow(self, exp: Int) -> Int {
+  if exp < 0 {
+    panic("`pow` needs an exponent that is not negative, got {exp}")
+  }
+  var result = 1
+  var base = self
+  var e = exp
+  while e > 0 {
+    if e & 1 == 1 {
+      if not mul_fits(result, base) {
+        panic("integer overflow in `pow`")
+      }
+      result = result * base
+    }
+    e = e >> 1
+    if e > 0 {
+      if not mul_fits(base, base) {
+        panic("integer overflow in `pow`")
+      }
+      base = base * base
+    }
+  }
+  result
+}
+
+pub fn Int.to_hex(self) -> Str {
+  if self == 0 {
+    return "0"
+  }
+  let digits = "0123456789abcdef"
+  let out: List[Int] = []
+  var n = self
+  var count = 0
+  while n != 0 and count < 16 {
+    out.push(digits[n & 15])
+    n = n >> 4
+    count += 1
+  }
+  out.reverse()
+  Str.pack(out)
+}
+
+// ---- Float ----
+
+pub fn Float.abs(self) -> Float
+
+pub fn Float.floor(self) -> Float
+
+pub fn Float.ceil(self) -> Float
+
+pub fn Float.round(self) -> Float
+
+pub fn Float.trunc(self) -> Float
+
+pub fn Float.sqrt(self) -> Float
+
+pub fn Float.pow(self, e: Float) -> Float
+
+pub fn Float.exp(self) -> Float
+
+pub fn Float.ln(self) -> Float
+
+pub fn Float.sin(self) -> Float
+
+pub fn Float.cos(self) -> Float
+
+fn Float.to_int_raw(self) -> Int
+
+fn Float.fixed_raw(self, digits: Int) -> Str
+
+pub fn Float.is_nan(self) -> Bool => self != self
+
+pub fn Float.to_int(self) -> Int {
+  if self != self or self >= 9223372036854775808.0 or self < -9223372036854775808.0 {
+    panic("float {self} does not fit in an Int")
+  }
+  self.to_int_raw()
+}
+
+pub fn Float.fixed(self, digits: Int) -> Str {
+  if digits < 0 or digits > 30 {
+    panic("`fixed` takes 0 to 30 digits, got {digits}")
+  }
+  self.fixed_raw(digits)
+}
+
+// ---- Str ----
+
+pub fn Str.len(self) -> Int
+
+// Bytes `start..end`; the caller has checked the bounds.
+fn Str.sub(self, start: Int, end: Int) -> Str
+
+// A string of the low 8 bits of each value.
+fn Str.pack(bytes: List[Int]) -> Str
+
+fn Str.concat_all(parts: List[Str]) -> Str
+
+// The position of `part` at or after `start`, or -1.
+fn Str.find_from(self, part: Str, start: Int) -> Int
+
+// The value of text already known to be a decimal number.
+fn Str.parse_float_raw(self) -> Float
+
+pub fn Str.is_empty(self) -> Bool => self.len() == 0
+
+pub fn Str.slice(self, start: Int, end: Int) -> Str {
+  if start < 0 or end < start or end > self.len() {
+    panic("slice {start}..{end} is out of bounds for a string of length {self.len()}")
+  }
+  self.sub(start, end)
+}
+
+pub fn Str.find(self, part: Str) -> Int? {
+  let at = self.find_from(part, 0)
+  if at < 0 {
+    None
+  } else {
+    Some(at)
+  }
+}
+
+pub fn Str.contains(self, part: Str) -> Bool => self.find_from(part, 0) >= 0
+
+pub fn Str.starts_with(self, part: Str) -> Bool {
+  part.len() <= self.len() and self.sub(0, part.len()) == part
+}
+
+pub fn Str.ends_with(self, part: Str) -> Bool {
+  part.len() <= self.len() and self.sub(self.len() - part.len(), self.len()) == part
+}
+
+pub fn Str.split(self, sep: Str) -> List[Str] {
+  if sep.is_empty() {
+    panic("`split` needs a separator that is not empty")
+  }
+  let parts: List[Str] = []
+  var start = 0
+  while true {
+    let at = self.find_from(sep, start)
+    if at < 0 {
+      break
+    }
+    parts.push(self.sub(start, at))
+    start = at + sep.len()
+  }
+  parts.push(self.sub(start, self.len()))
+  parts
+}
+
+pub fn Str.lines(self) -> List[Str] {
+  let out: List[Str] = []
+  let n = self.len()
+  var start = 0
+  while start < n {
+    var end = self.find_from("\n", start)
+    var next = end + 1
+    if end < 0 {
+      end = n
+      next = n
+    }
+    var stop = end
+    if stop > start and self[stop - 1] == '\r' {
+      stop -= 1
+    }
+    out.push(self.sub(start, stop))
+    start = next
+  }
+  out
+}
+
+fn is_space(c: Int) -> Bool => c == ' ' or (c >= 9 and c <= 13)
+
+pub fn Str.trim_start(self) -> Str {
+  var i = 0
+  while i < self.len() and is_space(self[i]) {
+    i += 1
+  }
+  self.sub(i, self.len())
+}
+
+pub fn Str.trim_end(self) -> Str {
+  var n = self.len()
+  while n > 0 and is_space(self[n - 1]) {
+    n -= 1
+  }
+  self.sub(0, n)
+}
+
+pub fn Str.trim(self) -> Str => self.trim_start().trim_end()
+
+pub fn Str.replace(self, from: Str, to: Str) -> Str {
+  if from.is_empty() {
+    panic("`replace` needs a text to look for that is not empty")
+  }
+  let parts: List[Str] = []
+  var start = 0
+  while true {
+    let at = self.find_from(from, start)
+    if at < 0 {
+      break
+    }
+    parts.push(self.sub(start, at))
+    parts.push(to)
+    start = at + from.len()
+  }
+  if start == 0 {
+    return self
+  }
+  parts.push(self.sub(start, self.len()))
+  Str.concat_all(parts)
+}
+
+pub fn Str.repeat(self, times: Int) -> Str {
+  if times < 0 {
+    panic("`repeat` needs a count that is not negative, got {times}")
+  }
+  let parts: List[Str] = []
+  for _ in 0..times {
+    parts.push(self)
+  }
+  Str.concat_all(parts)
+}
+
+pub fn Str.to_upper(self) -> Str {
+  let out: List[Int] = []
+  for i in 0..self.len() {
+    let c = self[i]
+    if c >= 'a' and c <= 'z' {
+      out.push(c - 32)
+    } else {
+      out.push(c)
+    }
+  }
+  Str.pack(out)
+}
+
+pub fn Str.to_lower(self) -> Str {
+  let out: List[Int] = []
+  for i in 0..self.len() {
+    let c = self[i]
+    if c >= 'A' and c <= 'Z' {
+      out.push(c + 32)
+    } else {
+      out.push(c)
+    }
+  }
+  Str.pack(out)
+}
+
+pub fn Str.pad_left(self, width: Int) -> Str {
+  if self.len() >= width {
+    return self
+  }
+  " ".repeat(width - self.len()) + self
+}
+
+pub fn Str.pad_right(self, width: Int) -> Str {
+  if self.len() >= width {
+    return self
+  }
+  self + " ".repeat(width - self.len())
+}
+
+pub fn Str.to_int(self) -> Int? {
+  let n = self.len()
+  var i = 0
+  var negative = false
+  if n > 0 and self[0] == '-' {
+    negative = true
+    i = 1
+  }
+  if i == n {
+    return None
+  }
+  // The value is built as a negative number, so that Int.min() fits.
+  var value = 0
+  while i < n {
+    let d = self[i] - '0'
+    if d < 0 or d > 9 {
+      return None
+    }
+    if value < -922337203685477580 {
+      return None
+    }
+    value = value * 10
+    if value < Int.min() + d {
+      return None
+    }
+    value -= d
+    i += 1
+  }
+  if negative {
+    return Some(value)
+  }
+  if value == Int.min() {
+    return None
+  }
+  Some(-value)
+}
+
+fn is_digit(c: Int) -> Bool => c >= '0' and c <= '9'
+
+// The position after the digits that start at `i`.
+fn Str.skip_digits(self, i: Int) -> Int {
+  var j = i
+  while j < self.len() and is_digit(self[j]) {
+    j += 1
+  }
+  j
+}
+
+pub fn Str.to_float(self) -> Float? {
+  let n = self.len()
+  var i = 0
+  if n > 0 and (self[0] == '-' or self[0] == '+') {
+    i = 1
+  }
+  let whole = self.skip_digits(i)
+  if whole == i {
+    return None
+  }
+  i = whole
+  if i < n and self[i] == '.' {
+    let fraction = self.skip_digits(i + 1)
+    if fraction == i + 1 {
+      return None
+    }
+    i = fraction
+  }
+  if i < n and (self[i] == 'e' or self[i] == 'E') {
+    i += 1
+    if i < n and (self[i] == '-' or self[i] == '+') {
+      i += 1
+    }
+    let exponent = self.skip_digits(i)
+    if exponent == i {
+      return None
+    }
+    i = exponent
+  }
+  if i != n {
+    return None
+  }
+  Some(self.parse_float_raw())
+}
+
+pub fn Str.bytes(self) -> List[Int] {
+  let out: List[Int] = []
+  for i in 0..self.len() {
+    out.push(self[i])
+  }
+  out
+}
+
+// Code points. A byte that is not part of valid UTF-8 yields 65533.
+pub fn Str.chars(self) -> List[Int] {
+  let out: List[Int] = []
+  let n = self.len()
+  var i = 0
+  while i < n {
+    let b = self[i]
+    var size = 1
+    var code = b
+    var least = 0
+    if b >= 0xf0 and b <= 0xf4 {
+      size = 4
+      code = b & 7
+      least = 0x10000
+    } else if b >= 0xe0 {
+      size = 3
+      code = b & 15
+      least = 0x800
+    } else if b >= 0xc2 {
+      size = 2
+      code = b & 31
+      least = 0x80
+    } else if b >= 0x80 {
+      size = 0
+    }
+    var ok = size > 0 and i + size <= n
+    if ok {
+      for k in 1..size {
+        let c = self[i + k]
+        if c & 0xc0 != 0x80 {
+          ok = false
+        }
+        code = (code << 6) | (c & 63)
+      }
+    }
+    if ok and size > 1 {
+      ok = code >= least and code <= 0x10ffff and not (code >= 0xd800 and code <= 0xdfff)
+    }
+    if ok {
+      out.push(code)
+      i += size
+    } else {
+      out.push(65533)
+      i += 1
+    }
+  }
+  out
+}
+
+pub fn Str.join(self, parts: List[Str]) -> Str {
+  let all: List[Str] = []
+  for i in 0..parts.len() {
+    if i > 0 {
+      all.push(self)
+    }
+    all.push(parts[i])
+  }
+  Str.concat_all(all)
+}
+
+pub fn Str.from_bytes(bytes: List[Int]) -> Str {
+  for b in bytes {
+    if b < 0 or b > 255 {
+      panic("byte value {b} is not in 0..=255")
+    }
+  }
+  Str.pack(bytes)
+}
+
+pub fn Str.from_chars(chars: List[Int]) -> Str {
+  let out: List[Int] = []
+  for code in chars {
+    var c = code
+    if c < 0 or c > 0x10ffff or (c >= 0xd800 and c <= 0xdfff) {
+      c = 0xfffd
+    }
+    if c < 0x80 {
+      out.push(c)
+    } else if c < 0x800 {
+      out.push(0xc0 | (c >> 6))
+      out.push(0x80 | (c & 63))
+    } else if c < 0x10000 {
+      out.push(0xe0 | (c >> 12))
+      out.push(0x80 | ((c >> 6) & 63))
+      out.push(0x80 | (c & 63))
+    } else {
+      out.push(0xf0 | (c >> 18))
+      out.push(0x80 | ((c >> 12) & 63))
+      out.push(0x80 | ((c >> 6) & 63))
+      out.push(0x80 | (c & 63))
+    }
+  }
+  Str.pack(out)
+}
+
+// ---- List ----
+
+pub fn List[T].len(self) -> Int
+
+pub fn List[T].push(self, item: T)
+
+// Removes and returns the last element; the list is not empty.
+fn List[T].take_last(self) -> T
+
+// Drops the elements from `len` on; `len` is not larger than the length.
+fn List[T].truncate(self, len: Int)
+
+pub fn List[T].is_empty(self) -> Bool => self.len() == 0
+
+pub fn List[T].pop(self) -> T? {
+  if self.len() == 0 {
+    None
+  } else {
+    Some(self.take_last())
+  }
+}
+
+pub fn List[T].get(self, index: Int) -> T? {
+  if index < 0 or index >= self.len() {
+    None
+  } else {
+    Some(self[index])
+  }
+}
+
+pub fn List[T].first(self) -> T? => self.get(0)
+
+pub fn List[T].last(self) -> T? => self.get(self.len() - 1)
+
+pub fn List[T].insert(self, index: Int, item: T) {
+  let n = self.len()
+  if index < 0 or index > n {
+    panic("insert position {index} is out of bounds for a list of length {n}")
+  }
+  self.push(item)
+  var i = n
+  while i > index {
+    self[i] = self[i - 1]
+    i -= 1
+  }
+  self[index] = item
+}
+
+pub fn List[T].remove(self, index: Int) -> T {
+  let n = self.len()
+  if index < 0 or index >= n {
+    panic("index {index} is out of bounds for a list of length {n}")
+  }
+  let item = self[index]
+  var i = index
+  while i < n - 1 {
+    self[i] = self[i + 1]
+    i += 1
+  }
+  self.truncate(n - 1)
+  item
+}
+
+pub fn List[T].clear(self) {
+  self.truncate(0)
+}
+
+pub fn List[T].extend(self, other: List[T]) {
+  // The length is read once, so that `xs.extend(xs)` ends.
+  let n = other.len()
+  for i in 0..n {
+    self.push(other[i])
+  }
+}
+
+pub fn List[T].slice(self, start: Int, end: Int) -> List[T] {
+  if start < 0 or end < start or end > self.len() {
+    panic("slice {start}..{end} is out of bounds for a list of length {self.len()}")
+  }
+  let out: List[T] = []
+  for i in start..end {
+    out.push(self[i])
+  }
+  out
+}
+
+pub fn List[T].copy(self) -> List[T] => self.slice(0, self.len())
+
+pub fn List[T].index_of(self, item: T) -> Int? {
+  for i in 0..self.len() {
+    if self[i] == item {
+      return Some(i)
+    }
+  }
+  None
+}
+
+pub fn List[T].contains(self, item: T) -> Bool {
+  for i in 0..self.len() {
+    if self[i] == item {
+      return true
+    }
+  }
+  false
+}
+
+pub fn List[T].reverse(self) {
+  var i = 0
+  var j = self.len() - 1
+  while i < j {
+    let t = self[i]
+    self[i] = self[j]
+    self[j] = t
+    i += 1
+    j -= 1
+  }
+}
+
+pub fn List[T].sort(self) {
+  self.sort_by(fn(a, b) => a < b)
+}
+
+// A stable merge sort; short lists are sorted by insertion.
+pub fn List[T].sort_by(self, less: fn(T, T) -> Bool) {
+  let n = self.len()
+  if n <= 12 {
+    for i in 1..n {
+      let item = self[i]
+      var j = i
+      while j > 0 and less(item, self[j - 1]) {
+        self[j] = self[j - 1]
+        j -= 1
+      }
+      self[j] = item
+    }
+    return
+  }
+  let left = self.slice(0, n / 2)
+  let right = self.slice(n / 2, n)
+  left.sort_by(less)
+  right.sort_by(less)
+  var i = 0
+  var j = 0
+  var k = 0
+  while i < left.len() and j < right.len() {
+    if less(right[j], left[i]) {
+      self[k] = right[j]
+      j += 1
+    } else {
+      self[k] = left[i]
+      i += 1
+    }
+    k += 1
+  }
+  while i < left.len() {
+    self[k] = left[i]
+    i += 1
+    k += 1
+  }
+  while j < right.len() {
+    self[k] = right[j]
+    j += 1
+    k += 1
+  }
+}
+
+pub fn List[T].map[U](self, f: fn(T) -> U) -> List[U] {
+  let out: List[U] = []
+  for item in self {
+    out.push(f(item))
+  }
+  out
+}
+
+pub fn List[T].filter(self, keep: fn(T) -> Bool) -> List[T] {
+  let out: List[T] = []
+  for item in self {
+    if keep(item) {
+      out.push(item)
+    }
+  }
+  out
+}
+
+pub fn List[T].fold[A](self, start: A, f: fn(A, T) -> A) -> A {
+  var total = start
+  for item in self {
+    total = f(total, item)
+  }
+  total
+}
+
+pub fn List[T].each(self, f: fn(T)) {
+  for item in self {
+    f(item)
+  }
+}
+
+pub fn List[T].any(self, check: fn(T) -> Bool) -> Bool {
+  for item in self {
+    if check(item) {
+      return true
+    }
+  }
+  false
+}
+
+pub fn List[T].all(self, check: fn(T) -> Bool) -> Bool {
+  for item in self {
+    if not check(item) {
+      return false
+    }
+  }
+  true
+}
+
+pub fn List[T].find(self, check: fn(T) -> Bool) -> T? {
+  for item in self {
+    if check(item) {
+      return Some(item)
+    }
+  }
+  None
+}
+
+// ---- Map ----
+
+// An open-addressing hash table over lists that keep the entries in
+// insertion order.
+pub struct Map[K, V] {
+  var key_list: List[K]
+  var val_list: List[V]
+  // The hash of each entry, or -1 for an entry that was removed.
+  var hashes: List[Int]
+  // 0 for an empty slot, otherwise the index of an entry plus one.
+  var slots: List[Int]
+  // The number of entries that are not removed.
+  var count: Int
+}
+
+fn key_hash[K](key: K) -> Int => hash(key) & 0x3fffffffffffffff
+
+pub fn Map[K, V].new() -> Map[K, V] {
+  Map(key_list: [], val_list: [], hashes: [], slots: [], count: 0)
+}
+
+fn Map[K, V].from_entries(entries: List[(K, V)]) -> Map[K, V] {
+  let m: Map[K, V] = Map.new()
+  for (key, value) in entries {
+    m.set(key, value)
+  }
+  m
+}
+
+pub fn Map[K, V].len(self) -> Int => self.count
+
+pub fn Map[K, V].is_empty(self) -> Bool => self.count == 0
+
+// The index of the entry for `key`, or -1.
+fn Map[K, V].find(self, key: K, h: Int) -> Int {
+  let cap = self.slots.len()
+  if cap == 0 {
+    return -1
+  }
+  var i = h & (cap - 1)
+  while true {
+    let s = self.slots[i]
+    if s == 0 {
+      return -1
+    }
+    if self.hashes[s - 1] == h and self.key_list[s - 1] == key {
+      return s - 1
+    }
+    i = (i + 1) & (cap - 1)
+  }
+}
+
+fn Map[K, V].place(self, entry: Int, h: Int) {
+  let cap = self.slots.len()
+  var i = h & (cap - 1)
+  while self.slots[i] != 0 {
+    i = (i + 1) & (cap - 1)
+  }
+  self.slots[i] = entry + 1
+}
+
+// Drops removed entries and builds a slot table with room to grow.
+fn Map[K, V].rebuild(self) {
+  let keys: List[K] = []
+  let vals: List[V] = []
+  let hashes: List[Int] = []
+  for i in 0..self.key_list.len() {
+    if self.hashes[i] >= 0 {
+      keys.push(self.key_list[i])
+      vals.push(self.val_list[i])
+      hashes.push(self.hashes[i])
+    }
+  }
+  var cap = 8
+  while cap < (keys.len() + 1) * 4 {
+    cap = cap * 2
+  }
+  let slots: List[Int] = []
+  for _ in 0..cap {
+    slots.push(0)
+  }
+  self.key_list = keys
+  self.val_list = vals
+  self.hashes = hashes
+  self.slots = slots
+  for i in 0..hashes.len() {
+    self.place(i, hashes[i])
+  }
+}
+
+pub fn Map[K, V].get(self, key: K) -> V? {
+  let i = self.find(key, key_hash(key))
+  if i < 0 {
+    None
+  } else {
+    Some(self.val_list[i])
+  }
+}
+
+pub fn Map[K, V].get_or(self, key: K, fallback: V) -> V {
+  let i = self.find(key, key_hash(key))
+  if i < 0 {
+    fallback
+  } else {
+    self.val_list[i]
+  }
+}
+
+pub fn Map[K, V].has(self, key: K) -> Bool => self.find(key, key_hash(key)) >= 0
+
+// `m[key]`.
+fn Map[K, V].at(self, key: K) -> V {
+  let i = self.find(key, key_hash(key))
+  if i < 0 {
+    panic("key {repr(key)} is not in the map")
+  }
+  self.val_list[i]
+}
+
+pub fn Map[K, V].set(self, key: K, value: V) {
+  let h = key_hash(key)
+  let i = self.find(key, h)
+  if i >= 0 {
+    self.val_list[i] = value
+    return
+  }
+  if (self.key_list.len() + 1) * 2 > self.slots.len() {
+    self.rebuild()
+  }
+  self.key_list.push(key)
+  self.val_list.push(value)
+  self.hashes.push(h)
+  self.count += 1
+  self.place(self.key_list.len() - 1, h)
+}
+
+pub fn Map[K, V].remove(self, key: K) -> V? {
+  let i = self.find(key, key_hash(key))
+  if i < 0 {
+    return None
+  }
+  let value = self.val_list[i]
+  self.count -= 1
+  if self.count == 0 {
+    self.clear()
+    return Some(value)
+  }
+  // The entry stays as a marker until the next rebuild. Its key and value
+  // are overwritten with those of another entry, so that the removed ones
+  // are released now.
+  self.hashes[i] = -1
+  let other = if i == 0 { self.key_list.len() - 1 } else { 0 }
+  self.key_list[i] = self.key_list[other]
+  self.val_list[i] = self.val_list[other]
+  if self.count * 4 < self.key_list.len() {
+    self.rebuild()
+  }
+  Some(value)
+}
+
+pub fn Map[K, V].keys(self) -> List[K] {
+  let out: List[K] = []
+  for i in 0..self.key_list.len() {
+    if self.hashes[i] >= 0 {
+      out.push(self.key_list[i])
+    }
+  }
+  out
+}
+
+pub fn Map[K, V].values(self) -> List[V] {
+  let out: List[V] = []
+  for i in 0..self.key_list.len() {
+    if self.hashes[i] >= 0 {
+      out.push(self.val_list[i])
+    }
+  }
+  out
+}
+
+pub fn Map[K, V].entries(self) -> List[(K, V)] {
+  let out: List[(K, V)] = []
+  for i in 0..self.key_list.len() {
+    if self.hashes[i] >= 0 {
+      out.push((self.key_list[i], self.val_list[i]))
+    }
+  }
+  out
+}
+
+pub fn Map[K, V].clear(self) {
+  self.key_list = []
+  self.val_list = []
+  self.hashes = []
+  self.slots = []
+  self.count = 0
+}
+
+// `==` on maps: the same keys with equal values, in any order.
+fn Map[K, V].equals(self, other: Map[K, V]) -> Bool {
+  if self.count != other.count {
+    return false
+  }
+  for i in 0..self.key_list.len() {
+    if self.hashes[i] >= 0 {
+      let j = other.find(self.key_list[i], self.hashes[i])
+      if j < 0 {
+        return false
+      }
+      if other.val_list[j] != self.val_list[i] {
+        return false
+      }
+    }
+  }
+  true
+}
+
+// `str` on maps.
+fn Map[K, V].text(self) -> Str {
+  if self.count == 0 {
+    return "[:]"
+  }
+  let parts: List[Str] = []
+  for (key, value) in self.entries() {
+    parts.push("{repr(key)}: {repr(value)}")
+  }
+  "[" + ", ".join(parts) + "]"
+}
+
+// `hash` on maps; it does not depend on the order of the entries.
+fn Map[K, V].hash_code(self) -> Int {
+  var h = self.count
+  for (key, value) in self.entries() {
+    h = h.wrap_add(hash((key, value)))
+  }
+  h
+}
+
+// ---- Option ----
+
+pub fn Option[T].is_some(self) -> Bool {
+  match self {
+    Some(_) => true
+    None => false
+  }
+}
+
+pub fn Option[T].is_none(self) -> Bool => not self.is_some()
+
+pub fn Option[T].unwrap(self) -> T {
+  match self {
+    Some(value) => value
+    None => panic("unwrap on None")
+  }
+}
+
+pub fn Option[T].expect(self, message: Str) -> T {
+  match self {
+    Some(value) => value
+    None => panic(message)
+  }
+}
+
+pub fn Option[T].unwrap_or(self, fallback: T) -> T {
+  match self {
+    Some(value) => value
+    None => fallback
+  }
+}
+
+pub fn Option[T].map[U](self, f: fn(T) -> U) -> U? {
+  match self {
+    Some(value) => Some(f(value))
+    None => None
+  }
+}
+
+pub fn Option[T].ok_or[E](self, error: E) -> Result[T, E] {
+  match self {
+    Some(value) => Ok(value)
+    None => Err(error)
+  }
+}
+
+// ---- Result ----
+
+pub fn Result[T, E].is_ok(self) -> Bool {
+  match self {
+    Ok(_) => true
+    Err(_) => false
+  }
+}
+
+pub fn Result[T, E].is_err(self) -> Bool => not self.is_ok()
+
+pub fn Result[T, E].unwrap(self) -> T {
+  match self {
+    Ok(value) => value
+    Err(_) => panic("unwrap on {repr(self)}")
+  }
+}
+
+pub fn Result[T, E].expect(self, message: Str) -> T {
+  match self {
+    Ok(value) => value
+    Err(error) => panic("{message}: {error}")
+  }
+}
+
+pub fn Result[T, E].unwrap_or(self, fallback: T) -> T {
+  match self {
+    Ok(value) => value
+    Err(_) => fallback
+  }
+}
+
+pub fn Result[T, E].map[U](self, f: fn(T) -> U) -> Result[U, E] {
+  match self {
+    Ok(value) => Ok(f(value))
+    Err(error) => Err(error)
+  }
+}
+
+pub fn Result[T, E].map_err[F](self, f: fn(E) -> F) -> Result[T, F] {
+  match self {
+    Ok(value) => Ok(value)
+    Err(error) => Err(f(error))
+  }
+}
+
+pub fn Result[T, E].ok(self) -> T? {
+  match self {
+    Ok(value) => Some(value)
+    Err(_) => None
+  }
+}

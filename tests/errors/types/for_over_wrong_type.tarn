@@ -1,0 +1,11 @@
+fn main(w: World) {
+  for c in "hello" {
+    w.out.print("{c}")
+  }
+  for i in 10 {
+    w.out.print("{i}")
+  }
+  for arg in w.args.first() {
+    w.out.print(arg)
+  }
+}

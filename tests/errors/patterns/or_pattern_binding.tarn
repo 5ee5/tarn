@@ -1,0 +1,12 @@
+enum Value {
+  Small(Int)
+  Large(Int)
+  Missing
+}
+
+fn get(v: Value) -> Int {
+  match v {
+    Small(n) | Large(n) => n
+    Missing => 0
+  }
+}

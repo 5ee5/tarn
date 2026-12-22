@@ -1,0 +1,6 @@
+error: `Button` has no method `on_click`
+ --> tests/errors/names/function_in_field.tarn:7:5
+  |
+7 |   b.on_click(b.label)
+  |     ^^^^^^^^ this is a field that holds a function
+help: to call the function in the field, write `(value.on_click)(...)`

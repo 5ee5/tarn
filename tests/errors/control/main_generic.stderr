@@ -1,0 +1,18 @@
+error: `main` cannot have type parameters
+ --> tests/errors/control/main_generic.tarn:1:4
+  |
+1 | fn main[T](w: World, extra: T) -> Float {
+  |    ^^^^ remove the type parameters
+
+error: `main` takes no parameters, or one `World`
+ --> tests/errors/control/main_generic.tarn:1:4
+  |
+1 | fn main[T](w: World, extra: T) -> Float {
+  |    ^^^^ written `fn main()` or `fn main(w: World)`
+
+error: `main` cannot return `Float`
+ --> tests/errors/control/main_generic.tarn:1:4
+  |
+1 | fn main[T](w: World, extra: T) -> Float {
+  |    ^^^^ returns `()`, `Int` or `Result[(), E]`
+note: an `Int` is the exit status; `Err(e)` prints the error and exits with status 1

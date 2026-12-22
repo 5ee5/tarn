@@ -1,0 +1,34 @@
+error: `Circle` has 1 field, but this pattern has 0
+ --> tests/errors/patterns/variant_fields.tarn:9:5
+  |
+9 |     Circle => "circle"
+  |     ^^^^^^ one sub-pattern per field
+note: the variant is declared here
+ --> tests/errors/patterns/variant_fields.tarn:2:3
+  |
+2 |   Circle(radius: Float)
+  |   ^^^^^^
+help: to ignore the fields, write `Circle(_)`
+
+error: `Rect` has 2 fields, but this pattern has 1
+  --> tests/errors/patterns/variant_fields.tarn:10:5
+   |
+10 |     Rect(w) => "rect"
+   |     ^^^^^^^ one sub-pattern per field
+note: the variant is declared here
+  --> tests/errors/patterns/variant_fields.tarn:3:3
+   |
+ 3 |   Rect(w: Float, h: Float)
+   |   ^^^^
+help: to ignore the fields, write `Rect(_, _)`
+
+error: `Empty` has 0 fields, but this pattern has 1
+  --> tests/errors/patterns/variant_fields.tarn:11:5
+   |
+11 |     Empty(x) => "empty"
+   |     ^^^^^^^^ remove the parentheses
+note: the variant is declared here
+  --> tests/errors/patterns/variant_fields.tarn:4:3
+   |
+ 4 |   Empty
+   |   ^^^^^

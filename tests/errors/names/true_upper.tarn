@@ -1,0 +1,6 @@
+fn main() {
+  var done = False
+  while not done {
+    done = True
+  }
+}

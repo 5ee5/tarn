@@ -1,0 +1,15 @@
+struct Timer {
+  var seconds: Float
+}
+
+fn main() {
+  var count = 0
+  count = "one"
+  count += 0.5
+  let t = Timer(seconds: 0.0)
+  t.seconds = 3
+  let names = ["a"]
+  names[0] = 'b'
+  let ages = ["ann": 31]
+  ages["bob"] = "unknown"
+}

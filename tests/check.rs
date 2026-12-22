@@ -1,0 +1,265 @@
+//! The type checker on programs that are right: the standard library, the
+//! examples, and small programs that each lean on one rule of the
+//! specification.
+
+mod support;
+
+use std::path::Path;
+
+use support::{tarn_files, verify};
+use tarn::check;
+use tarn::diag;
+use tarn::source::SourceMap;
+
+/// Checks `text` as a program and returns what the checker reported.
+fn errors(text: &str) -> String {
+    let mut map = SourceMap::new();
+    let mut checked = check::check(&mut map, "test.tarn", text, &|_| None);
+    let rendered = diag::render_all(&checked.diags, &map, false);
+    if checked.diags.is_empty() {
+        verify(&mut checked.program).expect("a checked program is complete");
+    }
+    rendered
+}
+
+#[track_caller]
+fn accepts(text: &str) {
+    let got = errors(text);
+    assert!(
+        got.is_empty(),
+        "unexpected errors:\n{got}\n--- program ---\n{text}"
+    );
+}
+
+#[track_caller]
+fn rejects(text: &str, message: &str) {
+    let got = errors(text);
+    assert!(
+        got.contains(message),
+        "expected an error containing {message:?}, got:\n{got}\n--- program ---\n{text}"
+    );
+}
+
+#[test]
+fn the_standard_library_has_no_errors() {
+    accepts("use std.json\nuse std.path\nuse std.args\n\nfn main() {}\n");
+}
+
+#[test]
+fn the_examples_type_check() {
+    let files = tarn_files(Path::new("examples"));
+    assert!(files.len() >= 15);
+    for file in files {
+        let mut map = SourceMap::new();
+        let mut checked = check::check_file(&mut map, &file).expect("read");
+        let rendered = diag::render_all(&checked.diags, &map, false);
+        assert!(rendered.is_empty(), "{}:\n{rendered}", file.display());
+        verify(&mut checked.program).unwrap_or_else(|e| panic!("{}:\n{e}", file.display()));
+    }
+}
+
+#[test]
+fn a_program_has_an_entry_only_with_a_main() {
+    let mut map = SourceMap::new();
+    let with = check::check(&mut map, "a.tarn", "fn main() {}\n", &|_| None);
+    assert!(with.has_main && with.program.entry.is_some());
+    let without = check::check(&mut map, "b.tarn", "fn helper() {}\n", &|_| None);
+    assert!(!without.has_main && without.program.entry.is_none() && without.diags.is_empty());
+}
+
+#[test]
+fn tests_are_collected_in_order() {
+    let mut map = SourceMap::new();
+    let text = "test \"one\" {\n  assert true\n}\n\ntest \"two\" {\n  assert 1 == 1, \"math\"\n}\n";
+    let checked = check::check(&mut map, "t.tarn", text, &|_| None);
+    assert!(checked.diags.is_empty());
+    let names: Vec<&str> = checked
+        .program
+        .tests
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(names, ["one", "two"]);
+}
+
+#[test]
+fn main_may_take_the_world_and_return_a_status_or_a_result() {
+    accepts("fn main() {}\n");
+    accepts("fn main(w: World) {\n  w.out.print(\"hi\")\n}\n");
+    accepts("fn main() -> Int => 3\n");
+    accepts(
+        "fn main(w: World) -> Result[(), Str] {\n  let text = w.fs.read(\"a\")?\n  w.out.print(text)\n  Ok(())\n}\n",
+    );
+    rejects(
+        "fn main(a: Int) {}\n",
+        "`main` takes no parameters, or one `World`",
+    );
+}
+
+#[test]
+fn literals_take_the_type_that_is_expected() {
+    accepts("fn f() -> List[Float] => []\n");
+    accepts("fn f() -> Map[Str, Int] => [:]\n");
+    accepts("fn f() -> Int? => None\n");
+    accepts("fn f() -> Result[Int, Str] => Ok(1)\n");
+    accepts("fn f() -> List[Int?] => [None, Some(1)]\n");
+    accepts("fn f() -> Int {\n  let xs = []\n  xs.push(1)\n  xs.len()\n}\n");
+    accepts("fn f() -> Int {\n  let m = [:]\n  m[\"a\"] = 1\n  m.len()\n}\n");
+}
+
+#[test]
+fn generic_functions_are_inferred_from_arguments_and_results() {
+    let id = "fn id[T](x: T) -> T => x\n";
+    accepts(&format!("{id}fn f() -> Int => id(1)\n"));
+    accepts(&format!("{id}fn f() -> Str => id(id(\"a\"))\n"));
+    accepts(&format!("{id}fn f() -> List[Float] => id([])\n"));
+    accepts(
+        "fn pair[A, B](a: A, b: B) -> (A, B) => (a, b)\nfn f() -> (Int, Str) => pair(1, \"a\")\n",
+    );
+    accepts("fn f(xs: List[Int]) -> List[Str] => xs.map(fn(x) => \"{x}\")\n");
+    accepts("fn f(xs: List[Int]) -> Int => xs.fold(0, fn(a, b) => a + b)\n");
+    accepts(
+        "fn f(xs: List[Str]) -> List[Int] => xs.filter(fn(s) => s.len() > 1).map(fn(s) => s.len())\n",
+    );
+}
+
+#[test]
+fn generic_types_carry_their_arguments() {
+    let stack = "struct Stack[T] {\n  items: List[T]\n}\n\nfn Stack[T].new() -> Stack[T] => Stack(items: [])\n\nfn Stack[T].push(self, x: T) {\n  self.items.push(x)\n}\n\nfn Stack[T].top(self) -> T? => self.items.last()\n\n";
+    accepts(&format!(
+        "{stack}fn f() -> Int? {{\n  let s = Stack.new()\n  s.push(1)\n  s.top()\n}}\n"
+    ));
+    accepts(&format!("{stack}fn f() -> Stack[Str] => Stack.new()\n"));
+    rejects(
+        &format!("{stack}fn f() -> Str? {{\n  let s = Stack.new()\n  s.push(1)\n  s.top()\n}}\n"),
+        "expected `Str?`, found `Int?`",
+    );
+}
+
+#[test]
+fn the_last_expression_is_dropped_where_nothing_is_expected() {
+    // SPEC 7.12: a function without `->`, a loop body and an `if` without
+    // `else` drop the value of their last expression.
+    accepts("fn f(xs: List[Int]) {\n  xs.pop()\n}\n");
+    accepts("fn f(xs: List[Int]) {\n  for x in xs {\n    xs.pop()\n  }\n}\n");
+    accepts("fn f(xs: List[Int]) {\n  if xs.len() > 1 {\n    xs.pop()\n  }\n}\n");
+    accepts("fn f(xs: List[Int]) {\n  xs.each(fn(x) {\n    xs.len()\n  })\n}\n");
+    accepts(
+        "fn f(xs: List[Int], b: Bool) {\n  match b {\n    true => xs.pop()\n    false => xs.first()\n  }\n}\n",
+    );
+    rejects(
+        "fn f(xs: List[Int]) -> Int {\n  xs.pop()\n}\n",
+        "expected `Int`, found `Int?`",
+    );
+}
+
+#[test]
+fn code_that_cannot_continue_fits_any_type() {
+    accepts("fn f(x: Int?) -> Int {\n  let Some(n) = x else {\n    return 0\n  }\n  n\n}\n");
+    accepts(
+        "fn f(x: Int?) -> Int {\n  match x {\n    Some(n) => n\n    None => panic(\"none\")\n  }\n}\n",
+    );
+    accepts("fn f() -> Int {\n  while true {\n  }\n}\n");
+    accepts(
+        "fn f(xs: List[Int]) -> Int {\n  for x in xs {\n    let y = if x > 0 { x } else { continue }\n    return y\n  }\n  0\n}\n",
+    );
+    rejects(
+        "fn f() -> Int {\n  while true {\n    break\n  }\n}\n",
+        "its body ends without a value",
+    );
+}
+
+#[test]
+fn variants_are_found_through_the_expected_type() {
+    let two = "enum Light {\n  On\n  Off\n}\n\nenum Switch {\n  On\n  Off\n}\n\n";
+    accepts(&format!("{two}fn f() -> Light => On\n"));
+    accepts(&format!(
+        "{two}fn f(s: Switch) -> Bool {{\n  match s {{\n    On => true\n    Off => false\n  }}\n}}\n"
+    ));
+    accepts(&format!("{two}fn f() -> Bool => Light.On == Light.Off\n"));
+    rejects(
+        &format!("{two}fn f() {{\n  let x = On\n}}\n"),
+        "is a variant of more than one enum",
+    );
+}
+
+#[test]
+fn a_struct_wins_over_a_variant_of_the_same_name() {
+    // SPEC 3.3.
+    accepts(
+        "struct Circle {\n  r: Float\n}\n\nenum Shape {\n  Circle(Float)\n  Dot\n}\n\nfn f() -> Circle => Circle(r: 1.0)\n\nfn g() -> Shape => Shape.Circle(1.0)\n",
+    );
+}
+
+#[test]
+fn question_mark_passes_options_and_results_up() {
+    accepts("fn f(s: Str) -> Int? {\n  let n = s.to_int()?\n  Some(n + 1)\n}\n");
+    accepts(
+        "fn f(fs: Fs) -> Result[Int, Str] {\n  let text = fs.read(\"a\")?\n  Ok(text.len())\n}\n",
+    );
+    accepts(
+        "fn f(fs: Fs) -> Result[Int, Str] {\n  let n = fs.read(\"a\")?.trim().to_int().ok_or(\"not a number\")?\n  Ok(n)\n}\n",
+    );
+    accepts(
+        "fn f(xs: List[Str]) -> List[Int]? {\n  let out = []\n  for x in xs {\n    out.push(x.to_int()?)\n  }\n  Some(out)\n}\n",
+    );
+}
+
+#[test]
+fn patterns_bind_names_of_the_right_types() {
+    accepts("fn f(p: (Int, Str)) -> Str {\n  let (n, s) = p\n  s.repeat(n)\n}\n");
+    accepts(
+        "fn f(r: Result[Int?, Str]) -> Int {\n  match r {\n    Ok(Some(n)) if n > 0 => n\n    Ok(Some(_)) | Ok(None) => 0\n    Err(e) => e.len()\n  }\n}\n",
+    );
+    accepts(
+        "fn f(m: Map[Str, Int]) -> Int {\n  var total = 0\n  for (k, v) in m {\n    total += k.len() + v\n  }\n  total\n}\n",
+    );
+    accepts(
+        "fn f(x: Int?) -> Int {\n  if let Some(n) = x {\n    return n\n  }\n  var y = x\n  while let Some(n) = y {\n    y = None\n  }\n  0\n}\n",
+    );
+    accepts(
+        "fn f(c: Int) -> Bool {\n  match c {\n    'a' | 'b' => true\n    -1 => false\n    _ => false\n  }\n}\n",
+    );
+}
+
+#[test]
+fn assignment_reaches_variables_fields_and_elements() {
+    accepts(
+        "struct P {\n  var x: Int\n}\n\nfn f(p: P, xs: List[Int], m: Map[Str, List[Int]]) {\n  var n = 0\n  n += 1\n  p.x = n\n  p.x *= 2\n  xs[0] = p.x\n  xs[0] -= 1\n  m[\"a\"] = xs\n  m[\"a\"][0] += 1\n}\n",
+    );
+}
+
+#[test]
+fn lambdas_capture_bindings_that_cannot_change() {
+    accepts("fn f(n: Int) -> fn(Int) -> Int {\n  let k = n * 2\n  fn(x) => x + k + n\n}\n");
+    accepts("fn f() -> fn() -> fn() -> Int {\n  let a = 1\n  fn() => fn() => a\n}\n");
+    rejects(
+        "fn f() -> fn() -> Int {\n  var a = 1\n  fn() => a\n}\n",
+        "a lambda cannot use the `var` binding `a`",
+    );
+}
+
+#[test]
+fn constants_are_computed_when_the_program_is_checked() {
+    accepts(
+        "let kilo = 1024\nlet mega = kilo * kilo\nlet name = \"tarn\"\nlet ok = mega > kilo and not false\nlet half = 1.0 / 2.0\n\nfn f() -> Int => mega\n",
+    );
+    rejects("let big = 9223372036854775807 + 1\n", "integer overflow");
+}
+
+#[test]
+fn methods_and_functions_of_a_type_are_told_apart() {
+    let t = "struct Counter {\n  var n: Int\n}\n\nfn Counter.new() -> Counter => Counter(n: 0)\n\nfn Counter.bump(self) -> Int {\n  self.n += 1\n  self.n\n}\n\n";
+    accepts(&format!("{t}fn f() -> Int => Counter.new().bump()\n"));
+    rejects(
+        &format!("{t}fn f() -> Int => Counter.bump()\n"),
+        "is a method: it is called on a value",
+    );
+}
+
+#[test]
+fn every_value_can_be_compared_printed_and_used_as_a_key() {
+    accepts(
+        "struct P {\n  x: Int\n}\n\nfn f(a: P, b: P) -> Str {\n  let m = [a: 1]\n  if a == b or m.has(b) {\n    return \"{a}\"\n  }\n  str([a, b])\n}\n",
+    );
+}

@@ -1,0 +1,13 @@
+error: expected `Int`, found `Str`
+ --> tests/errors/types/index_type.tarn:3:21
+  |
+3 |   w.out.print(names["ann"])
+  |                     ^^^^^ this is `Str`
+help: parse it with `.to_int()`, which gives an `Int?`
+
+error: expected `Str`, found `Int`
+ --> tests/errors/types/index_type.tarn:5:22
+  |
+5 |   w.out.print("{ages[0]}")
+  |                      ^ this is `Int`
+help: convert it with `str(...)`, or put it in a string: `"{value}"`

@@ -1,0 +1,5 @@
+fn first(xs: List[T]) -> T? => xs.get(0)
+
+struct Box {
+  value: T
+}

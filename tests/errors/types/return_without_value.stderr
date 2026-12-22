@@ -1,0 +1,10 @@
+error: `return` needs a value: the function returns `Str`
+ --> tests/errors/types/return_without_value.tarn:3:5
+  |
+3 |     return
+  |     ^^^^^^ returns nothing
+note: the function's return type
+ --> tests/errors/types/return_without_value.tarn:1:29
+  |
+1 | fn first_word(text: Str) -> Str {
+  |                             ^^^

@@ -1,0 +1,17 @@
+error: cannot assign to the constant `limit`
+ --> tests/errors/assign/to_constant.tarn:6:3
+  |
+6 |   limit = 20
+  |   ^^^^^ constants never change
+
+error: cannot assign to the function `main`
+ --> tests/errors/assign/to_constant.tarn:7:3
+  |
+7 |   main = size
+  |   ^^^^ not a variable
+
+error: cannot find `missing`
+ --> tests/errors/assign/to_constant.tarn:8:3
+  |
+8 |   missing = 1
+  |   ^^^^^^^ not found in this scope

@@ -1,0 +1,3 @@
+fn add(a, b) => a + b
+
+fn scale(x: Int, x: Int, self) -> Int => x

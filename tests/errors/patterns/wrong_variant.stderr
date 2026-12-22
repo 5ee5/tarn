@@ -1,0 +1,13 @@
+error: `Circel` is not a variant of `Shape`
+ --> tests/errors/patterns/wrong_variant.tarn:8:5
+  |
+8 |     Circel(_) => "circle"
+  |     ^^^^^^ not found
+help: did you mean `Circle`?
+
+error: `Some` is not a variant of `Shape`
+ --> tests/errors/patterns/wrong_variant.tarn:9:5
+  |
+9 |     Some(_) => "some"
+  |     ^^^^ not found
+note: its variants are: Circle, Square

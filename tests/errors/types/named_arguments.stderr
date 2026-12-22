@@ -1,0 +1,13 @@
+error: arguments are given by position, not by name
+ --> tests/errors/types/named_arguments.tarn:4:22
+  |
+4 |   w.out.print("{area(width: 3, height: 4)}")
+  |                      ^^^^^ remove `width:`
+note: names are used only when building a struct: `Point(x: 1, y: 2)`
+
+error: arguments are given by position, not by name
+ --> tests/errors/types/named_arguments.tarn:4:32
+  |
+4 |   w.out.print("{area(width: 3, height: 4)}")
+  |                                ^^^^^^ remove `height:`
+note: names are used only when building a struct: `Point(x: 1, y: 2)`

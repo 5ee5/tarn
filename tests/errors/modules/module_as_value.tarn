@@ -1,0 +1,9 @@
+use lib.shapes
+
+fn main(w: World) {
+  let s = shapes
+  w.out.print("{shapes.area}")
+  shapes()
+  w.out.print("{shapes.missing(1)} {shapes.Missing(x: 1)} {maths.pi}")
+  let x: maths.Number = 1
+}

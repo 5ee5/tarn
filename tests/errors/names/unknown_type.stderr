@@ -1,0 +1,20 @@
+error: cannot find type `String`
+ --> tests/errors/names/unknown_type.tarn:2:9
+  |
+2 |   name: String
+  |         ^^^^^^ did you mean `Str`?
+help: text is `Str`; a character is an `Int` code point
+
+error: cannot find type `Integer`
+ --> tests/errors/names/unknown_type.tarn:3:8
+  |
+3 |   age: Integer
+  |        ^^^^^^^ did you mean `Int`?
+help: Tarn has one integer type, `Int` (64 bits, signed)
+
+error: cannot find type `Vec`
+ --> tests/errors/names/unknown_type.tarn:4:9
+  |
+4 |   tags: Vec[Str]
+  |         ^^^ did you mean `List`?
+help: the growable sequence type is `List[T]`

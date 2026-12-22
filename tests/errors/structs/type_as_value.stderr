@@ -1,0 +1,19 @@
+error: `Point` is a struct, not a value
+  --> tests/errors/structs/type_as_value.tarn:12:11
+   |
+12 |   let p = Point
+   |           ^^^^^ the fields are missing
+help: build one with `Point(x: ..., y: ...)`
+
+error: `Shape` is a type, not a value
+  --> tests/errors/structs/type_as_value.tarn:13:11
+   |
+13 |   let s = Shape
+   |           ^^^^^ an enum has values only through its variants
+help: its variants are `Shape.Circle`, `Shape.Empty`
+
+error: `Int` is a type, not a value
+  --> tests/errors/structs/type_as_value.tarn:14:11
+   |
+14 |   let t = Int
+   |           ^^^ a type cannot be used as a value

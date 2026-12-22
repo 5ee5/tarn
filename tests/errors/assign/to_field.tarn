@@ -1,0 +1,9 @@
+struct Account {
+  owner: Str
+  balance: Int
+}
+
+fn deposit(a: Account, amount: Int) {
+  a.balance += amount
+  a.owner = "nobody"
+}

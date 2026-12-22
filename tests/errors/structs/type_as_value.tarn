@@ -1,0 +1,16 @@
+struct Point {
+  x: Float
+  y: Float
+}
+
+enum Shape {
+  Circle(Float)
+  Empty
+}
+
+fn main(w: World) {
+  let p = Point
+  let s = Shape
+  let t = Int
+  w.out.print("{p} {s} {t}")
+}

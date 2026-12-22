@@ -1,0 +1,16 @@
+struct Pair[A, B] {
+  first: A
+  second: B
+}
+
+fn a(x: List[Int, Str]) {}
+
+fn b(x: Map[Str]) {}
+
+fn c(x: Int[Str]) {}
+
+fn d(x: Pair) {}
+
+fn e(x: List) {}
+
+fn f[T](x: T[Int]) {}

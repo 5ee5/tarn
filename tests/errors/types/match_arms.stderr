@@ -1,0 +1,23 @@
+error: expected `Int`, found `Str`
+  --> tests/errors/types/match_arms.tarn:10:12
+   |
+10 |     Mid => "2"
+   |            ^^^ this is `Str`
+note: the arms of a `match` have one type; the first is here
+  --> tests/errors/types/match_arms.tarn:9:12
+   |
+ 9 |     Low => 1
+   |            ^
+help: parse it with `.to_int()`, which gives an `Int?`
+
+error: expected `Int`, found `Float`
+  --> tests/errors/types/match_arms.tarn:11:13
+   |
+11 |     High => 3.0
+   |             ^^^ this is `Float`
+note: the arms of a `match` have one type; the first is here
+  --> tests/errors/types/match_arms.tarn:9:12
+   |
+ 9 |     Low => 1
+   |            ^
+help: convert it with `.to_int()`, which drops the fraction; use `.round()` first to round

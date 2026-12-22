@@ -1,0 +1,18 @@
+error: expected `Int?`, found `Int`
+ --> tests/errors/types/value_as_option.tarn:4:14
+  |
+4 |       return i
+  |              ^ this is `Int`
+note: the function's return type
+ --> tests/errors/types/value_as_option.tarn:1:43
+  |
+1 | fn find(names: List[Str], wanted: Str) -> Int? {
+  |                                           ^^^^
+help: wrap the value: `Some(...)`
+
+error: expected `Result[Int, Str]`, found `Int`
+  --> tests/errors/types/value_as_option.tarn:12:16
+   |
+12 |     Some(n) => n
+   |                ^ this is `Int`
+help: wrap the value: `Ok(...)`

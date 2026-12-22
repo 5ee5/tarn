@@ -1,0 +1,20 @@
+error: `Fs` cannot be built here: its field `mem` is private
+ --> tests/errors/structs/forged_capability.tarn:4:12
+  |
+4 |   let fs = Fs(mem: None, root: "", jailed: false, writable: true)
+  |            ^^ only module `std.world` can build it
+note: values of this type are handed out by the standard library, starting from the `World` given to `main`
+
+error: `Out` cannot be built here: its field `fd` is private
+ --> tests/errors/structs/forged_capability.tarn:9:13
+  |
+9 |   let out = Out(fd: 1, buffer: [])
+  |             ^^^ only module `std.world` can build it
+note: values of this type are handed out by the standard library, starting from the `World` given to `main`
+
+error: field `fd` of `Out` is private
+  --> tests/errors/structs/forged_capability.tarn:13:35
+   |
+13 | fn peek(w: World) -> Int => w.out.fd
+   |                                   ^^ not visible here
+note: it is an internal part of the standard library

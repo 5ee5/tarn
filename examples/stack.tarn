@@ -52,7 +52,7 @@ fn main(w: World) {
   }
   w.out.print("empty pop: {words.pop()}")
 
-  for text in ["(a[b]{c})", "(]", "((", ""] {
+  for text in ["(a[b]\{c\})", "(]", "((", ""] {
     w.out.print("\"{text}\" balanced: {balanced(text)}")
   }
 }

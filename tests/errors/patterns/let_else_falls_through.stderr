@@ -1,0 +1,6 @@
+error: the `else` block of a `let` must not finish
+ --> tests/errors/patterns/let_else_falls_through.tarn:4:3
+  |
+4 |   }
+  |   ^ control reaches the end of the block here
+help: leave with `return`, `break`, `continue` or `panic(...)`

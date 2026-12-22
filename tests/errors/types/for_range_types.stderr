@@ -1,0 +1,20 @@
+error: expected `Int`, found `Float`
+ --> tests/errors/types/for_range_types.tarn:2:12
+  |
+2 |   for i in 0.0..1.0 {
+  |            ^^^ this is `Float`
+help: convert it with `.to_int()`, which drops the fraction; use `.round()` first to round
+
+error: expected `Int`, found `Float`
+ --> tests/errors/types/for_range_types.tarn:2:17
+  |
+2 |   for i in 0.0..1.0 {
+  |                 ^^^ this is `Float`
+help: convert it with `.to_int()`, which drops the fraction; use `.round()` first to round
+
+error: a loop over a range binds one name
+ --> tests/errors/types/for_range_types.tarn:5:7
+  |
+5 |   for (a, b) in 0..10 {
+  |       ^^^^^^ expected a name or `_`
+note: the values of a range are `Int`s

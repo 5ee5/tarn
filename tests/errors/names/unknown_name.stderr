@@ -1,0 +1,6 @@
+error: cannot find `totl`
+ --> tests/errors/names/unknown_name.tarn:4:5
+  |
+4 |     totl += price
+  |     ^^^^ not found in this scope
+help: did you mean `total`?

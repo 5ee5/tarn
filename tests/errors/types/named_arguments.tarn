@@ -1,0 +1,5 @@
+fn area(width: Int, height: Int) -> Int => width * height
+
+fn main(w: World) {
+  w.out.print("{area(width: 3, height: 4)}")
+}

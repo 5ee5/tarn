@@ -1,0 +1,20 @@
+error: type arguments are not written in a call
+ --> tests/errors/types/explicit_type_arguments.tarn:6:16
+  |
+6 |   let b = first[Str](["a"])
+  |                ^^^^^ remove this
+note: the types of a generic function are worked out from its arguments and from the type expected of its result
+
+error: type arguments are not written in a call
+ --> tests/errors/types/explicit_type_arguments.tarn:7:15
+  |
+7 |   let c = zero[Int]()
+  |               ^^^^^ remove this
+note: the types of a generic function are worked out from its arguments and from the type expected of its result
+
+error: `List` is a type, not a function
+ --> tests/errors/types/explicit_type_arguments.tarn:8:22
+  |
+8 |   let d: List[Int] = List[Int]()
+  |                      ^^^^^^^^^ cannot be called
+help: a list is written with brackets: `[1, 2, 3]`

@@ -1,0 +1,15 @@
+error: `*` needs two values of the same type
+ --> tests/errors/types/int_and_float.tarn:2:3
+  |
+2 |   total / count * 1.0
+  |   ^^^^^^^^^^^^^^^^^^^ `Int` on the left, `Float` on the right
+note: numbers are never converted automatically
+help: convert one side with `.to_float()` or `.to_int()`
+
+error: `/` needs two values of the same type
+ --> tests/errors/types/int_and_float.tarn:5:31
+  |
+5 | fn half(x: Float) -> Float => x / 2
+  |                               ^^^^^ `Float` on the left, `Int` on the right
+note: numbers are never converted automatically
+help: convert one side with `.to_float()` or `.to_int()`

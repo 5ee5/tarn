@@ -1,0 +1,20 @@
+error: cannot find type `T`
+ --> tests/errors/structs/undeclared_type_parameter.tarn:1:19
+  |
+1 | fn first(xs: List[T]) -> T? => xs.get(0)
+  |                   ^ not found
+help: a type parameter is declared in brackets after the name: `fn name[T](...)` or `struct Name[T]`
+
+error: cannot find type `T`
+ --> tests/errors/structs/undeclared_type_parameter.tarn:1:26
+  |
+1 | fn first(xs: List[T]) -> T? => xs.get(0)
+  |                          ^ not found
+help: a type parameter is declared in brackets after the name: `fn name[T](...)` or `struct Name[T]`
+
+error: cannot find type `T`
+ --> tests/errors/structs/undeclared_type_parameter.tarn:4:10
+  |
+4 |   value: T
+  |          ^ not found
+help: a type parameter is declared in brackets after the name: `fn name[T](...)` or `struct Name[T]`

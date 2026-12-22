@@ -1,0 +1,15 @@
+error: expected `Bool`, found `Int`
+ --> tests/errors/types/condition_not_bool.tarn:3:6
+  |
+3 |   if count {
+  |      ^^^^^ this is `Int`
+note: the condition of `if` is a `Bool`
+help: compare it with a number, for example `x != 0`
+
+error: expected `Bool`, found `Str?`
+ --> tests/errors/types/condition_not_bool.tarn:6:9
+  |
+6 |   while w.args.pop() {
+  |         ^^^^^^^^^^^^ this is `Str?`
+note: the condition of `while` is a `Bool`
+help: to test for a value and use it, write `while let Some(x) = ...`

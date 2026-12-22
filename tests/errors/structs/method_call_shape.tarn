@@ -1,0 +1,17 @@
+struct Stack {
+  items: List[Int]
+}
+
+fn Stack.new() -> Stack => Stack(items: [])
+
+fn Stack.push(self, item: Int) {
+  self.items.push(item)
+}
+
+fn main() {
+  let s = Stack.new()
+  Stack.push(1)
+  let t = s.new()
+  let f = Stack.new
+  Stack.pop()
+}

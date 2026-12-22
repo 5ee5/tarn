@@ -1,0 +1,6 @@
+error: `Account` has no field `balanse`
+ --> tests/errors/names/field_typo.tarn:6:34
+  |
+6 | fn rich(a: Account) -> Bool => a.balanse > 1_000_000
+  |                                  ^^^^^^^ no such field
+help: did you mean `balance`?

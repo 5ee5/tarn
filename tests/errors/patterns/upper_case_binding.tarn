@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let Total = 10
+  let Name = "tarn"
+  w.out.print("ok")
+}

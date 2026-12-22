@@ -1,0 +1,15 @@
+error: `&` cannot be applied to `Bool`
+ --> tests/errors/types/bitwise_on_bools.tarn:2:3
+  |
+2 |   open & empty
+  |   ^^^^^^^^^^^^ both sides are `Bool`
+note: this operator works on two `Int`s
+help: for booleans, use `and`
+
+error: `|` cannot be applied to `Bool`
+ --> tests/errors/types/bitwise_on_bools.tarn:6:3
+  |
+6 |   open | empty
+  |   ^^^^^^^^^^^^ both sides are `Bool`
+note: this operator works on two `Int`s
+help: for booleans, use `or`

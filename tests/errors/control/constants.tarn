@@ -1,0 +1,13 @@
+let size = 4 * kilo
+let kilo = 1024
+let name = "tarn-{size}"
+let now = clock()
+let a = b + 1
+let b = a + 1
+let huge = 9223372036854775807 + 1
+let ratio = 1 / 0
+let mixed = 1 + 2.5
+let flag: Int = true
+let shift = 1 << 64
+
+fn clock() -> Int => 0

@@ -1,0 +1,6 @@
+error: `On` is a variant of more than one enum: Light, Switch
+  --> tests/errors/patterns/ambiguous_variant.tarn:12:15
+   |
+12 |   let state = On
+   |               ^^ which one is meant?
+help: write `Light.On` or `Switch.On`

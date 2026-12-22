@@ -1,0 +1,40 @@
+error: expected `Int`, found `Str`
+ --> tests/errors/assign/wrong_type.tarn:7:11
+  |
+7 |   count = "one"
+  |           ^^^^^ this is `Str`
+note: the variable got its type here
+ --> tests/errors/assign/wrong_type.tarn:6:7
+  |
+6 |   var count = 0
+  |       ^^^^^
+help: parse it with `.to_int()`, which gives an `Int?`
+
+error: `+` needs two values of the same type
+ --> tests/errors/assign/wrong_type.tarn:8:3
+  |
+8 |   count += 0.5
+  |   ^^^^^^^^^^^^ `Int` on the left, `Float` on the right
+note: numbers are never converted automatically
+help: convert one side with `.to_float()` or `.to_int()`
+
+error: expected `Float`, found `Int`
+  --> tests/errors/assign/wrong_type.tarn:10:15
+   |
+10 |   t.seconds = 3
+   |               ^ this is `Int`
+help: convert it with `.to_float()`
+
+error: expected `Str`, found `Int`
+  --> tests/errors/assign/wrong_type.tarn:12:14
+   |
+12 |   names[0] = 'b'
+   |              ^^^ this is `Int`
+help: convert it with `str(...)`, or put it in a string: `"{value}"`
+
+error: expected `Int`, found `Str`
+  --> tests/errors/assign/wrong_type.tarn:14:17
+   |
+14 |   ages["bob"] = "unknown"
+   |                 ^^^^^^^^^ this is `Str`
+help: parse it with `.to_int()`, which gives an `Int?`

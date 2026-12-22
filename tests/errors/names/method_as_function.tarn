@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let words = ["a", "b"]
+  w.out.print("{len(words)}")
+  push(words, "c")
+}

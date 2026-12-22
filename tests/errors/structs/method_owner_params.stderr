@@ -1,0 +1,11 @@
+error: `Stack` has 1 type parameter; list it before the dot
+ --> tests/errors/structs/method_owner_params.tarn:5:4
+  |
+5 | fn Stack.len(self) -> Int => self.items.len()
+  |    ^^^^^ write `fn Stack[T].len`
+
+error: `Point` has 0 type parameters; list them before the dot
+  --> tests/errors/structs/method_owner_params.tarn:11:4
+   |
+11 | fn Point[T].get(self) -> Int => self.x
+   |    ^^^^^ write `fn Point.get`

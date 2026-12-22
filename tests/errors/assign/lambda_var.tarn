@@ -1,0 +1,7 @@
+fn sum(numbers: List[Int]) -> Int {
+  var total = 0
+  numbers.each(fn(n) {
+    total += n
+  })
+  total
+}

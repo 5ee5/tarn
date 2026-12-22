@@ -1,0 +1,4 @@
+fn main() {
+  let mixed = [1, 2, "three", 4.0]
+  let table = ["one": 1, "two": "2"]
+}

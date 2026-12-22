@@ -1,0 +1,9 @@
+use lib.shapes.{Tag}
+
+fn main(w: World) {
+  let t = shapes.tag("a")
+  w.out.print(t.text)
+  w.out.print("{t.id}")
+  let u = Tag(text: "b", id: 2)
+  w.out.print("{u}")
+}

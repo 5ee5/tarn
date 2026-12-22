@@ -1,0 +1,35 @@
+error: `List` takes 1 type argument, but 2 were given
+ --> tests/errors/structs/type_arguments.tarn:6:9
+  |
+6 | fn a(x: List[Int, Str]) {}
+  |         ^^^^ written `List[T]`
+
+error: `Map` takes 2 type arguments, but 1 was given
+ --> tests/errors/structs/type_arguments.tarn:8:9
+  |
+8 | fn b(x: Map[Str]) {}
+  |         ^^^ written `Map[K, V]`
+
+error: `Int` takes no type arguments
+  --> tests/errors/structs/type_arguments.tarn:10:9
+   |
+10 | fn c(x: Int[Str]) {}
+   |         ^^^ written `Int`
+
+error: `Pair` needs 2 type arguments
+  --> tests/errors/structs/type_arguments.tarn:12:9
+   |
+12 | fn d(x: Pair) {}
+   |         ^^^^ written `Pair[A, B]`
+
+error: `List` needs a type argument
+  --> tests/errors/structs/type_arguments.tarn:14:9
+   |
+14 | fn e(x: List) {}
+   |         ^^^^ written `List[T]`
+
+error: type parameter `T` takes no type arguments
+  --> tests/errors/structs/type_arguments.tarn:16:12
+   |
+16 | fn f[T](x: T[Int]) {}
+   |            ^^^^^^ remove the brackets

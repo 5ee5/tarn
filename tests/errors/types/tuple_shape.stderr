@@ -1,0 +1,27 @@
+error: this pattern has 3 parts, but the value is a tuple of 2
+ --> tests/errors/types/tuple_shape.tarn:4:7
+  |
+4 |   let (a, b, c) = pair()
+  |       ^^^^^^^^^ the value is a `(Int, Str)`
+
+error: expected `(Int, Int)`, found `(Int, Int, Int)`
+ --> tests/errors/types/tuple_shape.tarn:5:23
+  |
+5 |   let t: (Int, Int) = (1, 2, 3)
+  |                       ^^^^^^^^^ this is `(Int, Int, Int)`
+note: the type written here
+ --> tests/errors/types/tuple_shape.tarn:5:10
+  |
+5 |   let t: (Int, Int) = (1, 2, 3)
+  |          ^^^^^^^^^^
+
+error: expected `(Int, Str)`, found `(Str, Int)`
+ --> tests/errors/types/tuple_shape.tarn:6:23
+  |
+6 |   let u: (Int, Str) = ("one", 1)
+  |                       ^^^^^^^^^^ this is `(Str, Int)`
+note: the type written here
+ --> tests/errors/types/tuple_shape.tarn:6:10
+  |
+6 |   let u: (Int, Str) = ("one", 1)
+  |          ^^^^^^^^^^

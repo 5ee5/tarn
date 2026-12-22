@@ -1,0 +1,6 @@
+error: this `match` does not cover every case
+ --> tests/errors/patterns/enum_not_covered.tarn:9:3
+  |
+9 |   match s {
+  |   ^^^^^^^ `Triangle(_, _, _)` is not matched
+help: add an arm for it (`Triangle(_, _, _) => ...`), or a catch-all arm (`_ => ...`)

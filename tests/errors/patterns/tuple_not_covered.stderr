@@ -1,0 +1,6 @@
+error: this `match` does not cover every case
+ --> tests/errors/patterns/tuple_not_covered.tarn:2:3
+  |
+2 |   match (a, b) {
+  |   ^^^^^^^^^^^^ `(false, Some(_))` is not matched
+help: add an arm for it (`(false, Some(_)) => ...`), or a catch-all arm (`_ => ...`)

@@ -1,0 +1,20 @@
+error: cannot find `nam`
+ --> tests/errors/types/interpolation.tarn:3:23
+  |
+3 |   w.out.print("hello {nam}")
+  |                       ^^^ not found in this scope
+help: did you mean `name`?
+
+error: `Str` has no method `size`
+ --> tests/errors/types/interpolation.tarn:4:27
+  |
+4 |   w.out.print("size {name.size()}")
+  |                           ^^^^ not found
+help: the method is called `len`
+
+error: `+` needs two values of the same type
+ --> tests/errors/types/interpolation.tarn:5:21
+  |
+5 |   w.out.print("sum {1 + "2"}")
+  |                     ^^^^^^^ `Int` on the left, `Str` on the right
+help: to build text, put the values in a string: `"{a}{b}"`, or convert with `str(...)`

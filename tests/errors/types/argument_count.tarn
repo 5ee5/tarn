@@ -1,0 +1,7 @@
+fn clamp(x: Int, low: Int, high: Int) -> Int => max(low, min(x, high))
+
+fn main(w: World) {
+  w.out.print("{clamp(5, 10)}")
+  w.out.print("{clamp(5, 0, 10, 20)}")
+  w.out.print()
+}

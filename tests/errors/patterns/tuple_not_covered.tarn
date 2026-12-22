@@ -1,0 +1,7 @@
+fn both(a: Bool, b: Int?) -> Str {
+  match (a, b) {
+    (true, Some(n)) => "yes {n}"
+    (false, None) => "no"
+    (true, None) => "maybe"
+  }
+}

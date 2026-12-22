@@ -1,0 +1,9 @@
+fn count(words: List[Str]) -> Int {
+  let n = 0
+  for word in words {
+    if not word.is_empty() {
+      n += 1
+    }
+  }
+  n
+}

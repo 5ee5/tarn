@@ -1,0 +1,6 @@
+error: expected `()`, found `Int`
+ --> tests/errors/types/return_value_from_unit.tarn:3:10
+  |
+3 |   return message.len()
+  |          ^^^^^^^^^^^^^ this is `Int`
+note: the function has no `->`, so it returns nothing

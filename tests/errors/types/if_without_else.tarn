@@ -1,0 +1,9 @@
+fn sign(n: Int) -> Int {
+  let s: Int = if n < 0 { -1 }
+  s
+}
+
+fn label(n: Int) -> Str {
+  let text = if n < 0 { "negative" }
+  text
+}

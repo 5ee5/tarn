@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let n = 1234
+  w.out.print("{n[0]}")
+  let pair = (1, "one")
+  w.out.print(pair[1])
+}

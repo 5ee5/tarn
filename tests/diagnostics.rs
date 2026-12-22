@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use tarn::check;
 use tarn::diag;
 use tarn::parser;
 use tarn::source::SourceMap;
@@ -17,6 +18,10 @@ fn cases(dir: &Path, out: &mut Vec<PathBuf>) {
         .collect();
     entries.sort();
     for p in entries {
+        // A `lib` directory holds modules that the cases beside it import.
+        if p.is_dir() && p.file_name().is_some_and(|n| n == "lib") {
+            continue;
+        }
         if p.is_dir() {
             cases(&p, out);
         } else if p.extension().is_some_and(|e| e == "tarn") {
@@ -25,13 +30,19 @@ fn cases(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The cases in `tests/errors/syntax` go through the parser only; all
+/// others through the whole checker.
 fn render(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).expect("read");
-    let mut map = SourceMap::new();
     let shown = path.to_string_lossy().replace('\\', "/");
-    let file = map.add(shown, text.clone());
-    let parsed = parser::parse(file, &text);
-    diag::render_all(&parsed.errors, &map, false)
+    let mut map = SourceMap::new();
+    if shown.contains("/syntax/") {
+        let text = std::fs::read_to_string(path).expect("read");
+        let file = map.add(shown, text.clone());
+        let parsed = parser::parse(file, &text);
+        return diag::render_all(&parsed.errors, &map, false);
+    }
+    let checked = check::check_file(&mut map, path).expect("read");
+    diag::render_all(&checked.diags, &map, false)
 }
 
 #[test]
@@ -40,6 +51,11 @@ fn error_snapshots() {
     let mut files = Vec::new();
     cases(Path::new("tests/errors"), &mut files);
     assert!(files.len() >= 30, "only {} error cases", files.len());
+    let typed = files
+        .iter()
+        .filter(|f| !f.to_string_lossy().contains("syntax"))
+        .count();
+    assert!(typed >= 60, "only {typed} type error cases");
     let mut failures = Vec::new();
     for case in files {
         let got = render(&case);

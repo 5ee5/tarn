@@ -1,0 +1,6 @@
+let big = 9223372036854775808
+
+fn main(w: World) {
+  let n = 99999999999999999999
+  w.out.print("{n}")
+}

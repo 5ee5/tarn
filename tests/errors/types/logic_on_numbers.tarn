@@ -1,0 +1,7 @@
+fn both(a: Int, b: Int) -> Bool {
+  a and b
+}
+
+fn neither(a: Int, b: Int) -> Bool {
+  not a
+}

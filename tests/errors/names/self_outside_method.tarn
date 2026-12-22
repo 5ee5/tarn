@@ -1,0 +1,7 @@
+struct Counter {
+  var count: Int
+}
+
+fn bump(self) {
+  self.count += 1
+}

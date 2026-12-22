@@ -1,0 +1,11 @@
+fn average(xs: List[Float]) -> Float {
+  var sum = 0.0
+  for x in xs {
+    sum += x
+  }
+  sum / xs.len().to_float()
+}
+
+fn main(w: World) {
+  w.out.print("{avarage([1.0, 2.0])}")
+}

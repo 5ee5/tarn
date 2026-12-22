@@ -1,0 +1,7 @@
+error: cannot compare `Int?` with `Int`
+ --> tests/errors/types/compare_option.tarn:2:3
+  |
+2 |   xs.first() == x
+  |   ^^^^^^^^^^^^^^^ `Int?` on the left, `Int` on the right
+note: both sides of `==` must have the same type
+help: one side is an option: compare with `Some(...)`, or take the value out first

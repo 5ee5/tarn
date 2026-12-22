@@ -1,0 +1,13 @@
+enum Shape {
+  Circle(radius: Float)
+  Rect(w: Float, h: Float)
+  Empty
+}
+
+fn name(s: Shape) -> Str {
+  match s {
+    Circle => "circle"
+    Rect(w) => "rect"
+    Empty(x) => "empty"
+  }
+}

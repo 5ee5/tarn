@@ -1,0 +1,22 @@
+enum Token {
+  Number(Int)
+  Word(Str)
+  End
+}
+
+fn show(t: Token) -> Str {
+  match t {
+    Number(n) => "{n}"
+    _ => "other"
+    Word(w) => w
+    End => "end"
+  }
+}
+
+fn small(n: Int) -> Bool {
+  match n {
+    0 | 1 => true
+    1 => true
+    _ => false
+  }
+}

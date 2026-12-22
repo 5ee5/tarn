@@ -1,0 +1,6 @@
+error: `?` cannot be applied to `Int`
+ --> tests/errors/types/question_on_plain_value.tarn:2:12
+  |
+2 |   let m = n?
+  |            ^ works on `Option` and `Result` values
+note: `?` takes the value out of `Some(...)` or `Ok(...)`, and returns early otherwise

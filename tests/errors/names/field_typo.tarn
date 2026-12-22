@@ -1,0 +1,6 @@
+struct Account {
+  owner: Str
+  var balance: Int
+}
+
+fn rich(a: Account) -> Bool => a.balanse > 1_000_000

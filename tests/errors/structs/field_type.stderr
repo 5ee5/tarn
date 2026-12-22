@@ -1,0 +1,35 @@
+error: expected `Str`, found `Int`
+ --> tests/errors/structs/field_type.tarn:7:33
+  |
+7 | fn make() -> User => User(name: 'x', age: "30", email: "a@example.org")
+  |                                 ^^^ this is `Int`
+note: the field is declared here
+ --> tests/errors/structs/field_type.tarn:2:3
+  |
+2 |   name: Str
+  |   ^^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`
+
+error: expected `Int`, found `Str`
+ --> tests/errors/structs/field_type.tarn:7:43
+  |
+7 | fn make() -> User => User(name: 'x', age: "30", email: "a@example.org")
+  |                                           ^^^^ this is `Str`
+note: the field is declared here
+ --> tests/errors/structs/field_type.tarn:3:3
+  |
+3 |   age: Int
+  |   ^^^
+help: parse it with `.to_int()`, which gives an `Int?`
+
+error: expected `Str?`, found `Str`
+ --> tests/errors/structs/field_type.tarn:7:56
+  |
+7 | fn make() -> User => User(name: 'x', age: "30", email: "a@example.org")
+  |                                                        ^^^^^^^^^^^^^^^ this is `Str`
+note: the field is declared here
+ --> tests/errors/structs/field_type.tarn:4:3
+  |
+4 |   email: Str?
+  |   ^^^^^
+help: wrap the value: `Some(...)`

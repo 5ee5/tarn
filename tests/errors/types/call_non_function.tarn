@@ -1,0 +1,8 @@
+let limit = 10
+
+fn main(w: World) {
+  let size = 5
+  w.out.print("{size(2)}")
+  w.out.print("{limit()}")
+  w.out.print("{"text"(1)}")
+}

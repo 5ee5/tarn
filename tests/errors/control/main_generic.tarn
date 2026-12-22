@@ -1,0 +1,3 @@
+fn main[T](w: World, extra: T) -> Float {
+  1.0
+}

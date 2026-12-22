@@ -4,9 +4,9 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use tarn::check;
 use tarn::diag;
 use tarn::fmt;
-use tarn::parser;
 use tarn::source::SourceMap;
 
 const USAGE: &str = "\
@@ -15,7 +15,8 @@ Tarn 0.1
 usage:
   tarn fmt   [--check] PATH...   rewrite files in the standard style
                                  (PATH may be a directory, or - for standard input)
-  tarn check PATH...             report errors without running
+  tarn check PATH...             report syntax and type errors without running
+                                 (each file is a program; a directory is searched)
 
 not available yet: run, build, test, repl, lsp
 ";
@@ -156,7 +157,8 @@ fn cmd_fmt(args: &[String]) -> ExitCode {
     ExitCode::from(status)
 }
 
-/// For now this checks syntax only; the type checker arrives in phase 3.
+/// Checks each file as the root of a program. A module that several of the
+/// files import is reported once.
 fn cmd_check(args: &[String]) -> ExitCode {
     if args.is_empty() {
         eprintln!("tarn check: no files given");
@@ -169,26 +171,81 @@ fn cmd_check(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut map = SourceMap::new();
-    let mut all = Vec::new();
+    // Every file is checked as the root of a program, with the modules it
+    // imports. A file that another of the given files imports is a module
+    // of that program, not a program of its own, and is not reported twice.
+    struct Run {
+        key: std::path::PathBuf,
+        loaded: Vec<std::path::PathBuf>,
+        errors: Vec<String>,
+    }
+    let canonical =
+        |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let mut status = 0;
+    let mut runs = Vec::new();
     for path in files {
-        let shown = path.display().to_string();
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
+        let mut map = SourceMap::new();
+        let checked = match check::check_file(&mut map, &path) {
+            Ok(c) => c,
             Err(e) => {
-                eprintln!("tarn check: {shown}: {e}");
+                eprintln!("tarn check: {e}");
                 status = 2;
                 continue;
             }
         };
-        let file = map.add(shown, text.clone());
-        all.extend(parser::parse(file, &text).errors);
+        let key = canonical(&path);
+        let loaded = (0..map.len())
+            .map(|i| {
+                canonical(std::path::Path::new(
+                    &map.file(tarn::source::FileId(i as u32)).path,
+                ))
+            })
+            .filter(|p| *p != key)
+            .collect();
+        let errors = checked
+            .diags
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| d.render(&map, use_color()))
+            .collect();
+        runs.push(Run {
+            key,
+            loaded,
+            errors,
+        });
     }
-    if !all.is_empty() {
-        eprint!("{}", diag::render_all(&all, &map, use_color()));
-        let n = all.len();
-        eprintln!("\n{n} error{}", if n == 1 { "" } else { "s" });
+    let imported = |r: &Run| {
+        runs.iter()
+            .any(|other| other.key != r.key && other.loaded.contains(&r.key))
+    };
+    let mut covered: Vec<&std::path::PathBuf> = Vec::new();
+    let mut roots: Vec<&Run> = Vec::new();
+    for r in runs.iter().filter(|r| !imported(r)) {
+        covered.extend(&r.loaded);
+        roots.push(r);
+    }
+    // Files that only import each other have no root among them: the first
+    // of each such group stands in for it.
+    for r in &runs {
+        if imported(r) && !covered.contains(&&r.key) {
+            covered.push(&r.key);
+            covered.extend(&r.loaded);
+            roots.push(r);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut count = 0;
+    for text in roots.iter().flat_map(|r| &r.errors) {
+        if seen.insert(text) {
+            if count > 0 {
+                eprintln!();
+            }
+            eprint!("{text}");
+            count += 1;
+        }
+    }
+    if count > 0 {
+        eprintln!("\n{count} error{}", if count == 1 { "" } else { "s" });
         status = status.max(1);
     }
     ExitCode::from(status)

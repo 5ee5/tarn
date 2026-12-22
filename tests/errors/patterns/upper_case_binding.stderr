@@ -1,0 +1,15 @@
+error: this pattern matches an enum variant, but the value is `Int`
+ --> tests/errors/patterns/upper_case_binding.tarn:2:7
+  |
+2 |   let Total = 10
+  |       ^^^^^ can never match
+note: a name that starts with an upper-case letter is an enum variant
+help: to bind the value to a name, write it in lower case: `total`
+
+error: this pattern matches an enum variant, but the value is `Str`
+ --> tests/errors/patterns/upper_case_binding.tarn:3:7
+  |
+3 |   let Name = "tarn"
+  |       ^^^^ can never match
+note: a name that starts with an upper-case letter is an enum variant
+help: to bind the value to a name, write it in lower case: `name`

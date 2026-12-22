@@ -1,0 +1,54 @@
+error: field `left` is declared twice
+ --> tests/errors/names/defined_twice.tarn:4:3
+  |
+4 |   left: Int
+  |   ^^^^ second declaration
+note: first declared here
+ --> tests/errors/names/defined_twice.tarn:2:3
+  |
+2 |   left: Int
+  |   ^^^^
+
+error: variant `Left` is declared twice
+  --> tests/errors/names/defined_twice.tarn:10:3
+   |
+10 |   Left
+   |   ^^^^ second declaration
+note: first declared here
+  --> tests/errors/names/defined_twice.tarn:8:3
+   |
+ 8 |   Left
+   |   ^^^^
+
+error: `area` is defined twice
+  --> tests/errors/names/defined_twice.tarn:15:4
+   |
+15 | fn area(side: Int) -> Int => side * side
+   |    ^^^^ second definition
+note: first defined here
+  --> tests/errors/names/defined_twice.tarn:13:4
+   |
+13 | fn area(w: Int, h: Int) -> Int => w * h
+   |    ^^^^
+
+error: `Pair.sum` is defined twice
+  --> tests/errors/names/defined_twice.tarn:19:9
+   |
+19 | fn Pair.sum(self) -> Int => 0
+   |         ^^^ second definition
+note: first defined here
+  --> tests/errors/names/defined_twice.tarn:17:9
+   |
+17 | fn Pair.sum(self) -> Int => self.left + self.right
+   |         ^^^
+
+error: `Pair.left` has the same name as a field
+  --> tests/errors/names/defined_twice.tarn:21:9
+   |
+21 | fn Pair.left(self) -> Int => self.left
+   |         ^^^^ a method may not share a name with a field
+note: the field is declared here
+  --> tests/errors/names/defined_twice.tarn:2:3
+   |
+ 2 |   left: Int
+   |   ^^^^

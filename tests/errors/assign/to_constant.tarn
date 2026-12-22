@@ -1,0 +1,9 @@
+let limit = 10
+
+fn size() -> Int => 3
+
+fn main() {
+  limit = 20
+  main = size
+  missing = 1
+}

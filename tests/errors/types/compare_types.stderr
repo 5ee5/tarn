@@ -1,0 +1,15 @@
+error: cannot compare `Str` with `Int`
+ --> tests/errors/types/compare_types.tarn:3:6
+  |
+3 |   if answer == 42 {
+  |      ^^^^^^^^^^^^ `Str` on the left, `Int` on the right
+note: both sides of `==` must have the same type
+help: convert it with `str(...)`, or put it in a string: `"{value}"`
+
+error: cannot compare `Int` with `Float`
+ --> tests/errors/types/compare_types.tarn:6:6
+  |
+6 |   if w.args.len() > 1.5 {
+  |      ^^^^^^^^^^^^^^^^^^ `Int` on the left, `Float` on the right
+note: both sides of `>` must have the same type
+help: convert one side with `.to_float()` or `.to_int()`

@@ -1,0 +1,9 @@
+fn main(w: World) {
+  let answer = "42"
+  if answer == 42 {
+    w.out.print("yes")
+  }
+  if w.args.len() > 1.5 {
+    w.out.print("many")
+  }
+}

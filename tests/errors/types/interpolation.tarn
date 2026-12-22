@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let name = "tarn"
+  w.out.print("hello {nam}")
+  w.out.print("size {name.size()}")
+  w.out.print("sum {1 + "2"}")
+}

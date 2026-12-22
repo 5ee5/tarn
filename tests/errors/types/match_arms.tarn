@@ -1,0 +1,13 @@
+enum Level {
+  Low
+  Mid
+  High
+}
+
+fn score(l: Level) -> Int {
+  match l {
+    Low => 1
+    Mid => "2"
+    High => 3.0
+  }
+}

@@ -1,0 +1,5 @@
+fn repeat(text: Str, times: Int) -> Str => text.repeat(times)
+
+fn main(w: World) {
+  w.out.print(repeat(3, "ab"))
+}

@@ -1,0 +1,20 @@
+error: this lambda takes 2 parameters, but a function of 1 is expected here
+ --> tests/errors/types/lambda_wrong_shape.tarn:3:29
+  |
+3 |   let doubled = numbers.map(fn(a, b) => a + b)
+  |                             ^^^^^^^^^^^^^^^^^ expected `fn(Int) -> _`
+help: write it with 1 parameter
+
+error: expected `Bool`, found `Int`
+ --> tests/errors/types/lambda_wrong_shape.tarn:4:37
+  |
+4 |   let big = numbers.filter(fn(n) => n * 2)
+  |                                     ^^^^^ this is `Int`
+help: compare it with a number, for example `x != 0`
+
+error: expected `Bool`, found `Int`
+ --> tests/errors/types/lambda_wrong_shape.tarn:5:31
+  |
+5 |   numbers.sort_by(fn(a, b) => a - b)
+  |                               ^^^^^ this is `Int`
+help: compare it with a number, for example `x != 0`

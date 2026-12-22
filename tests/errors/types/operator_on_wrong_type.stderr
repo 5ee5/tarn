@@ -1,0 +1,28 @@
+error: `-` cannot be applied to `Str`
+ --> tests/errors/types/operator_on_wrong_type.tarn:3:14
+  |
+3 |   let loud = -name
+  |              ^^^^^ not a number
+note: `-` negates an `Int` or a `Float`
+
+error: `*` needs two values of the same type
+ --> tests/errors/types/operator_on_wrong_type.tarn:4:14
+  |
+4 |   let wide = name * 3
+  |              ^^^^^^^^ `Str` on the left, `Int` on the right
+help: to repeat a string, use `text.repeat(n)`
+
+error: `+` cannot be applied to `List[Int]`
+ --> tests/errors/types/operator_on_wrong_type.tarn:5:13
+  |
+5 |   let all = [1, 2] + [3]
+  |             ^^^^^^^^^^^^ both sides are `List[Int]`
+note: `+` adds two `Int`s or two `Float`s, and joins two `Str`s
+help: to join lists, use `a.extend(b)`, which adds the elements of `b` to `a`
+
+error: `|` cannot be applied to `Float`
+ --> tests/errors/types/operator_on_wrong_type.tarn:6:13
+  |
+6 |   let odd = 1.5 % 2.0 | 1.0
+  |             ^^^^^^^^^^^^^^^ both sides are `Float`
+note: this operator works on two `Int`s

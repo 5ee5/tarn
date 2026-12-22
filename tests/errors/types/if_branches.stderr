@@ -1,0 +1,11 @@
+error: expected `Str`, found `Int`
+ --> tests/errors/types/if_branches.tarn:2:42
+  |
+2 |   let size = if n > 100 { "big" } else { n }
+  |                                          ^ this is `Int`
+note: the branches of an `if` have one type; the first is here
+ --> tests/errors/types/if_branches.tarn:2:27
+  |
+2 |   let size = if n > 100 { "big" } else { n }
+  |                           ^^^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`

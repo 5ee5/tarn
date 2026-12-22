@@ -1,0 +1,7 @@
+fn sign(n: Int?) -> Int {
+  match n {
+    Some(x) if x > 0 => 1
+    Some(x) if x <= 0 => -1
+    None => 0
+  }
+}

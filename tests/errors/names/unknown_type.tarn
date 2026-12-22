@@ -1,0 +1,5 @@
+struct User {
+  name: String
+  age: Integer
+  tags: Vec[Str]
+}

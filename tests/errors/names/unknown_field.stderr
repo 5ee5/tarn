@@ -1,0 +1,6 @@
+error: `Point` has no field `z`
+ --> tests/errors/names/unknown_field.tarn:6:34
+  |
+6 | fn depth(p: Point) -> Float => p.z
+  |                                  ^ no such field
+note: its fields are: x, y

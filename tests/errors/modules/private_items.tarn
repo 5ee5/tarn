@@ -1,0 +1,10 @@
+use lib.shapes
+use lib.shapes.{Shape, scale, helper, Hidden}
+
+fn main(w: World) {
+  let s = shapes.unit()
+  w.out.print("{shapes.helper(2)}")
+  w.out.print("{shapes.secret}")
+  let h = shapes.Hidden(n: 1)
+  w.out.print("{s} {h}")
+}

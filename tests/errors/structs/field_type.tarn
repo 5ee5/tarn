@@ -1,0 +1,7 @@
+struct User {
+  name: Str
+  age: Int
+  email: Str?
+}
+
+fn make() -> User => User(name: 'x', age: "30", email: "a@example.org")

@@ -1,0 +1,11 @@
+struct Stack[T] {
+  items: List[T]
+}
+
+fn Stack.len(self) -> Int => self.items.len()
+
+struct Point {
+  x: Int
+}
+
+fn Point[T].get(self) -> Int => self.x

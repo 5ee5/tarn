@@ -1,0 +1,3 @@
+fn is_long(words: List[Str]) -> Bool {
+  words.len > 10
+}

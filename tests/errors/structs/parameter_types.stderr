@@ -1,0 +1,26 @@
+error: parameter `a` needs a type
+ --> tests/errors/structs/parameter_types.tarn:1:8
+  |
+1 | fn add(a, b) => a + b
+  |        ^ no type given
+help: write `a: Type`
+
+error: parameter `b` needs a type
+ --> tests/errors/structs/parameter_types.tarn:1:11
+  |
+1 | fn add(a, b) => a + b
+  |           ^ no type given
+help: write `b: Type`
+
+error: parameter `x` is listed twice
+ --> tests/errors/structs/parameter_types.tarn:3:18
+  |
+3 | fn scale(x: Int, x: Int, self) -> Int => x
+  |                  ^ already a parameter
+
+error: `self` is only available in methods
+ --> tests/errors/structs/parameter_types.tarn:3:26
+  |
+3 | fn scale(x: Int, x: Int, self) -> Int => x
+  |                          ^^^^ this function belongs to no type
+help: declare a method as `fn Type.name(self)`

@@ -216,9 +216,9 @@ A variant can always be written qualified: `Shape.Circle(1.0)`, `m.Shape.Circle(
 Unqualified, `Circle(1.0)` or the pattern `Circle(r)` is resolved as follows. Collect every
 enum in scope that has a variant with that name.
 
-1. If the expected type at that position is one of those enums, that enum is used. In a
-   pattern the expected type is the type of the matched value, so patterns never need
-   qualification.
+1. If the expected type at that position is an enum with a variant of that name, that
+   enum is used, whether or not its name is in scope. In a pattern the expected type is
+   the type of the matched value, so patterns never need qualification.
 2. Otherwise, if exactly one enum has the variant, it is used.
 3. Otherwise the name is ambiguous and must be qualified.
 
@@ -348,6 +348,12 @@ ignored otherwise. The body is an ordinary block of type `()`.
 A block is a sequence of statements in braces. Its value is the value of its final
 statement if that is an expression, otherwise `()`. A block opens a scope.
 
+Where no value is wanted, the value of the final expression is dropped, whatever its type,
+and the block has type `()`. These places are: the body of a function or lambda that
+returns `()`, the body of a loop and of a test, the block of an `if` without `else`, and a
+block, `if` or `match` used as a statement (in the last two, each branch or arm).
+So `fn log(xs: List[Int]) { xs.pop() }` is accepted although `pop` returns a value.
+
 ### 6.2 `let` and `var`
 
 `let pattern = expr` evaluates `expr` and binds the names in `pattern` (8). The pattern
@@ -377,6 +383,9 @@ Assigning to `m[key]` inserts the key if it is missing. Assigning to `xs[i]` req
 `while cond { ... }` evaluates the block while `cond` is `true`.
 `while let pattern = expr { ... }` evaluates `expr` before each round and continues while it
 matches, with the pattern's names bound in the block.
+
+A loop has type `()`. The one exception is `while true { ... }` with no `break` that
+leaves it: it never finishes, and has type `Never`.
 
 ### 6.5 `for`
 
@@ -408,7 +417,7 @@ the expression, if any, must start on the same line.
 
 `assert cond` stops the program with a runtime error if `cond` is `false`.
 `assert cond, message` adds a `Str` message. If the condition is a comparison, the error
-shows both operand values.
+shows both operand values (12). The operands are evaluated once.
 
 ## 7 Expressions
 
@@ -464,7 +473,8 @@ missing map key, stops the program. Use `get` (14) for a lookup that may fail.
 ### 7.4 `if`
 
 `if cond { a } else { b }` is an expression. Both blocks must have the same type, which is
-the type of the `if`. Without `else`, the block must have type `()`.
+the type of the `if`. Without `else`, the `if` has type `()` and the value of its block
+is dropped (6.1); using such an `if` where a value of another type is expected is an error.
 
 `if let pattern = expr { a } else { b }` matches `expr` against `pattern`; the names bound
 by the pattern are in scope in the first block only.
@@ -547,7 +557,7 @@ body, types are inferred:
 
 - A binding takes the type of its initializer unless annotated.
 - Type arguments of generic functions and types are inferred from the arguments and from
-  the expected type.
+  the expected type. They are never written at a call: `first[Int](xs)` is an error.
 - A lambda's parameter and return types are inferred from the expected function type, or
   from how the surrounding call uses them; otherwise they must be written.
 - The element type of `[]`, the types of `[:]`, and the argument of `None` are inferred
@@ -650,7 +660,7 @@ call that entered the library.
 | list index | `index N is out of bounds for a list of length M` |
 | string index | `index N is out of bounds for a string of length M` |
 | missing map key | `key K is not in the map` (K as text, strings quoted) |
-| failed `assert` | `assertion failed: SOURCE`, then the message or the operand values |
+| failed `assert` | `assertion failed: SOURCE`, or `assertion failed: SOURCE: MESSAGE`; for a comparison two more lines follow, `  left:  L` and `  right: R`, with the operand values as text (10.4) |
 | `panic(msg)` | `msg` |
 | `unwrap` and friends | see 14 |
 | ordering maps or functions | `values of type T cannot be ordered` |
@@ -709,7 +719,7 @@ These names are in scope in every module without `use`:
 | `panic(message: Str) -> Never` | stop with a runtime error |
 | `str[T](value: T) -> Str` | text of any value (10.4) |
 | `same[T](a: T, b: T) -> Bool` | identity (10.1) |
-| `debug[T](value: T)` | write the text of a value and the call position to standard error |
+| `debug[T](value: T)` | write `[path:line:column] text` to standard error, with the position of the call |
 | `min[T](a: T, b: T) -> T`, `max[T](a: T, b: T) -> T` | by the ordering of 10.2 |
 
 ### 14.2 `Int` and `Float`
@@ -748,7 +758,7 @@ Positions and lengths are in bytes.
 | `to_upper()`, `to_lower()` | ASCII letters only |
 | `pad_left(width: Int)`, `pad_right(width: Int)` | pad with spaces to at least `width` bytes |
 | `to_int() -> Int?` | optional `-`, then decimal digits; `None` on anything else or overflow |
-| `to_float() -> Float?` | decimal float syntax as in 1.4, with optional sign |
+| `to_float() -> Float?` | optional sign, digits, then optionally `.` and digits, then optionally an exponent (`e`, optional sign, digits); `"3"` is accepted and gives `3.0` |
 | `bytes() -> List[Int]` | |
 | `chars() -> List[Int]` | code points; an invalid UTF-8 byte yields 65533 |
 | `join(parts: List[Str]) -> Str` | `", ".join(names)` |
@@ -778,8 +788,8 @@ Positions and lengths are in bytes.
 | `filter(keep: fn(T) -> Bool) -> List[T]` | |
 | `fold[A](start: A, f: fn(A, T) -> A) -> A` | |
 | `each(f: fn(T))` | |
-| `any(test: fn(T) -> Bool)`, `all(test: fn(T) -> Bool)` | `Bool` |
-| `find(test: fn(T) -> Bool) -> T?` | first match |
+| `any(check: fn(T) -> Bool)`, `all(check: fn(T) -> Bool)` | `Bool` |
+| `find(check: fn(T) -> Bool) -> T?` | first match |
 
 | Method | Meaning |
 |---|---|
@@ -851,7 +861,7 @@ they cannot be constructed outside `std.world` (3.4).
 | `Fs.list(path: Str) -> Result[List[Str], Str]` | entry names, sorted |
 | `Fs.make_dir(path: Str) -> Result[(), Str]` | |
 | `Fs.remove(path: Str) -> Result[(), Str]` | a file or an empty directory |
-| `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`; paths are relative to it and may not leave it |
+| `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`; paths are relative to it and may not leave it. The restriction is on the path as written (`..` is refused); a symbolic link inside `dir` that points outside is followed |
 | `Fs.read_only() -> Fs` | the same file system without the writing operations |
 | `Proc.run(program: Str, args: List[Str]) -> Result[Output, Str]` | run to completion, capturing output |
 | `Clock.now_ms() -> Int` | milliseconds since the Unix epoch |
@@ -897,7 +907,7 @@ These are imported with `use`.
 ```
 tarn run   FILE [ARGS...]     run with the interpreter (--native: compile, then run)
 tarn build FILE [-o OUT]      compile to a static executable (--target linux | aetheros)
-tarn check FILE               report errors without running
+tarn check PATH...            report errors without running
 tarn fmt   [--check] FILES    rewrite files in the standard style
 tarn test  PATH               run tests
 tarn repl                     interactive session
@@ -906,6 +916,14 @@ tarn lsp                      language server on standard input/output
 
 Diagnostics go to standard error. `check`, `run` and `build` exit with status 1 if the
 program has errors.
+
+`tarn check` takes files and directories; a directory stands for every `.tarn` file below
+it. Each file is checked as the root of a program (3.1), together with the modules it
+imports. A file that another of the given files imports is checked as a module of that
+program only, because the modules it names are found from that program's root.
+
+After a syntax error the checker goes on: the rest of the file is still checked, except
+the bodies of the functions in which a syntax error lies.
 
 ### 15.1 Standard style
 

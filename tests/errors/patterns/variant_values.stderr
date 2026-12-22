@@ -1,0 +1,55 @@
+error: `Some` needs 1 value
+ --> tests/errors/patterns/variant_values.tarn:7:17
+  |
+7 |   let a: Int? = Some
+  |                 ^^^^ written `Some(...)`
+note: the variant is declared here
+ --> <std.prelude>:8:3
+  |
+8 |   Some(T)
+  |   ^^^^
+
+error: `None` has no fields
+ --> tests/errors/patterns/variant_values.tarn:8:17
+  |
+8 |   let b: Int? = None()
+  |                 ^^^^^^ remove the parentheses
+note: the variant is declared here
+ --> <std.prelude>:9:3
+  |
+9 |   None
+  |   ^^^^
+
+error: `Circle` needs 1 value
+ --> tests/errors/patterns/variant_values.tarn:9:11
+  |
+9 |   let c = Circle
+  |           ^^^^^^ written `Circle(...)`
+note: the variant is declared here
+ --> tests/errors/patterns/variant_values.tarn:2:3
+  |
+2 |   Circle(radius: Float)
+  |   ^^^^^^
+
+error: `Empty` has no fields
+  --> tests/errors/patterns/variant_values.tarn:10:11
+   |
+10 |   let d = Empty(1.0)
+   |           ^^^^^^^^^^ remove the parentheses
+note: the variant is declared here
+  --> tests/errors/patterns/variant_values.tarn:3:3
+   |
+ 3 |   Empty
+   |   ^^^^^
+
+error: `Circle` takes 1 argument, but 2 were given
+  --> tests/errors/patterns/variant_values.tarn:11:18
+   |
+11 |   let e = Circle(1.0, 2.0)
+   |                  ^^^^^^^^ too many arguments
+note: declared here
+  --> tests/errors/patterns/variant_values.tarn:2:3
+   |
+ 2 |   Circle(radius: Float)
+   |   ^^^^^^
+note: the parameters are: Float

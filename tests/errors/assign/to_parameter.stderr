@@ -1,0 +1,11 @@
+error: cannot assign to `n`
+ --> tests/errors/assign/to_parameter.tarn:4:5
+  |
+4 |     n -= 1
+  |     ^ parameters cannot be assigned
+note: the parameter is declared here
+ --> tests/errors/assign/to_parameter.tarn:1:14
+  |
+1 | fn countdown(n: Int) -> Int {
+  |              ^
+help: copy it to a variable first: `var n = n`

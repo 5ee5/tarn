@@ -1,0 +1,21 @@
+struct Pair {
+  left: Int
+  right: Int
+  left: Int
+}
+
+enum Side {
+  Left
+  Right
+  Left
+}
+
+fn area(w: Int, h: Int) -> Int => w * h
+
+fn area(side: Int) -> Int => side * side
+
+fn Pair.sum(self) -> Int => self.left + self.right
+
+fn Pair.sum(self) -> Int => 0
+
+fn Pair.left(self) -> Int => self.left

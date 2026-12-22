@@ -1,0 +1,3 @@
+fn main(args: List[Str]) -> Str {
+  args[0]
+}

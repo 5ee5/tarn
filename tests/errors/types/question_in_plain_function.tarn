@@ -1,0 +1,9 @@
+fn double(text: Str) -> Int {
+  let n = text.to_int()?
+  n * 2
+}
+
+fn main(w: World) {
+  let text = w.fs.read("numbers.txt")?
+  w.out.print(text)
+}

@@ -1,0 +1,3 @@
+use lib.shapes.{Shap, scael, Circle}
+
+fn main() {}

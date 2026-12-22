@@ -1,0 +1,10 @@
+error: `a` is bound twice in one pattern
+ --> tests/errors/patterns/bound_twice.tarn:3:9
+  |
+3 |     (a, a) => true
+  |         ^ second use
+note: first bound here
+ --> tests/errors/patterns/bound_twice.tarn:3:6
+  |
+3 |     (a, a) => true
+  |      ^

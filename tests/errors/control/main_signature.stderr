@@ -1,0 +1,12 @@
+error: `main` takes no parameters, or one `World`
+ --> tests/errors/control/main_signature.tarn:1:4
+  |
+1 | fn main(args: List[Str]) -> Str {
+  |    ^^^^ written `fn main()` or `fn main(w: World)`
+
+error: `main` cannot return `Str`
+ --> tests/errors/control/main_signature.tarn:1:4
+  |
+1 | fn main(args: List[Str]) -> Str {
+  |    ^^^^ returns `()`, `Int` or `Result[(), E]`
+note: an `Int` is the exit status; `Err(e)` prints the error and exits with status 1

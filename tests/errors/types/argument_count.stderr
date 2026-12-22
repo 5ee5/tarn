@@ -1,0 +1,35 @@
+error: `clamp` takes 3 arguments, but 2 were given
+ --> tests/errors/types/argument_count.tarn:4:23
+  |
+4 |   w.out.print("{clamp(5, 10)}")
+  |                       ^^^^^ too few arguments
+note: declared here
+ --> tests/errors/types/argument_count.tarn:1:4
+  |
+1 | fn clamp(x: Int, low: Int, high: Int) -> Int => max(low, min(x, high))
+  |    ^^^^^
+note: the parameters are: Int, Int, Int
+
+error: `clamp` takes 3 arguments, but 4 were given
+ --> tests/errors/types/argument_count.tarn:5:23
+  |
+5 |   w.out.print("{clamp(5, 0, 10, 20)}")
+  |                       ^^^^^^^^^^^^ too many arguments
+note: declared here
+ --> tests/errors/types/argument_count.tarn:1:4
+  |
+1 | fn clamp(x: Int, low: Int, high: Int) -> Int => max(low, min(x, high))
+  |    ^^^^^
+note: the parameters are: Int, Int, Int
+
+error: `Out.print` takes 1 argument, but 0 were given
+  --> tests/errors/types/argument_count.tarn:6:14
+   |
+ 6 |   w.out.print()
+   |              ^^ too few arguments
+note: declared here
+  --> <std.world>:92:12
+   |
+92 | pub fn Out.print(self, text: Str) {
+   |            ^^^^^
+note: the parameters are: Str

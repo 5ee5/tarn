@@ -1,0 +1,8 @@
+fn apply(f: fn(Int) -> Int, x: Int) -> Int => f(x)
+
+fn main(w: World) {
+  let n = apply(fn(x) => x + 1.5, 2)
+  let m = apply(fn(x: Str) => 1, 2)
+  let k = apply(3, 4)
+  w.out.print("{n} {m} {k}")
+}

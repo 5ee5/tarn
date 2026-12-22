@@ -1,0 +1,35 @@
+error: expected `Int`, found `Str`
+ --> tests/errors/types/let_annotation.tarn:2:20
+  |
+2 |   let count: Int = "5"
+  |                    ^^^ this is `Str`
+note: the type written here
+ --> tests/errors/types/let_annotation.tarn:2:14
+  |
+2 |   let count: Int = "5"
+  |              ^^^
+help: parse it with `.to_int()`, which gives an `Int?`
+
+error: expected `Float`, found `Int`
+ --> tests/errors/types/let_annotation.tarn:3:22
+  |
+3 |   let ratio: Float = 3
+  |                      ^ this is `Int`
+note: the type written here
+ --> tests/errors/types/let_annotation.tarn:3:14
+  |
+3 |   let ratio: Float = 3
+  |              ^^^^^
+help: convert it with `.to_float()`
+
+error: expected `Str`, found `Int`
+ --> tests/errors/types/let_annotation.tarn:4:19
+  |
+4 |   let name: Str = 42
+  |                   ^^ this is `Int`
+note: the type written here
+ --> tests/errors/types/let_annotation.tarn:4:13
+  |
+4 |   let name: Str = 42
+  |             ^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`

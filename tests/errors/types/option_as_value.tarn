@@ -1,0 +1,7 @@
+fn last_line(text: Str) -> Str {
+  let lines = text.lines()
+  let last: Str = lines.pop()
+  last
+}
+
+fn port(text: Str) -> Int => text.to_int() + 1

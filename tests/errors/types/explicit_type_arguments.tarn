@@ -1,0 +1,10 @@
+fn first[T](xs: List[T]) -> T => xs[0]
+
+fn zero() -> Int => 0
+
+fn main(w: World) {
+  let b = first[Str](["a"])
+  let c = zero[Int]()
+  let d: List[Int] = List[Int]()
+  w.out.print("{b} {c} {d}")
+}

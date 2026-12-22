@@ -1,0 +1,18 @@
+error: expected `Str`, found `Str?`
+ --> tests/errors/types/option_as_value.tarn:3:19
+  |
+3 |   let last: Str = lines.pop()
+  |                   ^^^^^^^^^^^ this is `Str?`
+note: the type written here
+ --> tests/errors/types/option_as_value.tarn:3:13
+  |
+3 |   let last: Str = lines.pop()
+  |             ^^^
+help: the value may be `None`: handle it with `match` or `if let Some(x) = ...`, give a default with `.unwrap_or(...)`, or pass it up with `?`
+
+error: `+` needs two values of the same type
+ --> tests/errors/types/option_as_value.tarn:7:30
+  |
+7 | fn port(text: Str) -> Int => text.to_int() + 1
+  |                              ^^^^^^^^^^^^^^^^^ `Int?` on the left, `Int` on the right
+help: one side may be `None`: take the value out first with `match`, `if let Some(x) = ...`, `.unwrap_or(...)` or `?`

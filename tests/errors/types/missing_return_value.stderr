@@ -1,0 +1,11 @@
+error: the function should return `Int`, but its body ends without a value
+ --> tests/errors/types/missing_return_value.tarn:8:1
+  |
+8 | }
+  | ^ the body ends here
+note: the function's return type
+ --> tests/errors/types/missing_return_value.tarn:1:30
+  |
+1 | fn largest(xs: List[Int]) -> Int {
+  |                              ^^^
+help: end the body with the value to return

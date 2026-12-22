@@ -3,15 +3,15 @@
 | Phase | What | Status |
 |---|---|---|
 | 1 | DESIGN.md, SPEC.md, 15 example programs | done (e89fbe4) |
-| 2 | Lexer, parser, formatter | done |
-| 3 | Type checker, diagnostics, 60+ error snapshots | not started |
+| 2 | Lexer, parser, formatter | done (b95ba71) |
+| 3 | Type checker, diagnostics, 60+ error snapshots | done |
 | 4 | Interpreter, `run`, `repl`, `test` | not started |
 | 5 | Native backend (Cranelift) and runtime | not started |
 | 6 | Standard library | not started |
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | not started |
 | 8 | Language server, tree-sitter grammar | not started |
 | 9 | AetherOS target, boot in QEMU | not started |
-| – | Fuzzing, leak checks, benchmarks | parser and formatter fuzzing done; the rest not started |
+| – | Fuzzing, leak checks, benchmarks | parser, formatter and type checker fuzzing done; the rest not started |
 
 ## Log
 
@@ -103,3 +103,63 @@ Known weak spots:
 - Closures cannot capture `var` bindings.
 - Struct fields are private to their module unless marked `pub`.
 - `Str` indexing yields bytes, and there is no character type.
+
+**Phase 3 (2026-12-22).** The type checker, and with it the first version of the standard
+library.
+
+- `src/types.rs`, `src/hir.rs`: types, and the typed tree the backends will run (D27).
+- `src/check/`: modules and imports (`mod.rs`), unification (`infer.rs`), constants
+  (`consts.rs`), function bodies (`body.rs`, `expr.rs`, `call.rs`), patterns (`pat.rs`)
+  and exhaustiveness (`exhaust.rs`, with a missing case shown as a pattern such as
+  `(false, Some(_))`).
+- `std/prelude.tarn` (1100 lines) and `std/world.tarn` (580 lines): all of SPEC 14.1 to
+  14.6 written in Tarn over about 50 built-in functions (D28, D29). `std.json`,
+  `std.path` and `std.args` are empty until phase 6. Nothing runs yet, so this code is
+  type-checked but untested; phase 4 tests it.
+- `tarn check` now reports type errors, and treats a directory as a set of programs (D39).
+
+Tests (`cargo test`, 93 tests, about 25 seconds in a debug build):
+
+- `tests/diagnostics.rs`: 111 type-error cases in `tests/errors/{names,types,assign,
+  patterns,structs,control,modules}/`, next to the 62 syntax cases. Every expected output
+  was read; about 25 were wrong or poor the first time and led to changes in the checker
+  (duplicate reports from parser and checker, a mismatch pointing at the `{` of a block
+  instead of at the value, "cannot tell what type" following another error, an arm
+  reported unreachable because the arm above it had a misspelt variant).
+- `tests/check.rs`: the standard library and all examples check without errors, and 17
+  groups of small programs that each rely on one rule (inference of `[]` and `None`,
+  generic functions and types, dropped values, `Never`, variant lookup, `?`, patterns,
+  assignment, captures, constants).
+- `tests/support/mod.rs` has `verify`, which checks what the backends will rely on: in a
+  program without errors every type is known and every reference exists. The fuzz tests
+  and `tests/check.rs` apply it to every accepted program.
+- `tests/fuzz.rs`: four new tests run the checker on random characters, random tokens,
+  edited copies of every `.tarn` file (whose imports resolve to other edited files) and
+  generated programs. No crash, no hang, every span inside its file.
+
+What the tests found, all fixed:
+
+1. A formatter bug from phase 2: `1 .5` (element 5 of the value 1) was printed as `1.5`,
+   a different program. The edited-programs fuzz test found it once `std/` and the new
+   error cases joined its corpus.
+2. A second formatter bug from phase 2: a comment between the dot and a method name
+   (`w. // why` and the name on the next line) moved into the argument list, and the next
+   run laid it out differently. Found by a long fuzz run from another seed.
+3. `Map` had fields named `keys` and `values` and methods of the same names, which the
+   checker (rightly, SPEC 5.2) refused.
+4. `examples/stack.tarn` had an unescaped `{c}` in a string (D38).
+
+Longest fuzz run, release build, 90 seconds: `TARN_SEED=500000 TARN_FUZZ=20 cargo test
+--release --test fuzz`. That is 60 000 inputs for each of the three parser crash tests,
+8 000 generated programs through the formatter, and through the type checker 6 000
+random-character inputs, 8 000 random-token inputs, 12 000 edited programs and 1 200
+generated programs. No failure after the two fixes above.
+
+Known gaps: `cannot tell what type` is reported per binding, so a function with several
+untyped empty lists gets several messages. Unreachable code after `return` is accepted
+silently. Both are within SPEC.md.
+
+Changes to SPEC.md in this phase: 3.3 (variant lookup through the expected type), 6.1
+(dropped values), 6.4 (`while true`), 6.8 and 12 (`assert` output), 7.4, 9 (no type
+arguments at calls), 14 (`check` parameter name, `to_float`, `debug`, `Fs.sub`), 15
+(`tarn check PATH...`).

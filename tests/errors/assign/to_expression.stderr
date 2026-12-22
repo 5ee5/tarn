@@ -1,0 +1,21 @@
+error: cannot assign to this expression
+ --> tests/errors/assign/to_expression.tarn:4:3
+  |
+4 |   size() = 4
+  |   ^^^^^^ not a variable, field or element
+note: assignment happens here
+ --> tests/errors/assign/to_expression.tarn:4:10
+  |
+4 |   size() = 4
+  |          ^
+
+error: cannot assign to this expression
+ --> tests/errors/assign/to_expression.tarn:5:3
+  |
+5 |   1 + 2 = 3
+  |   ^^^^^ not a variable, field or element
+note: assignment happens here
+ --> tests/errors/assign/to_expression.tarn:5:9
+  |
+5 |   1 + 2 = 3
+  |         ^

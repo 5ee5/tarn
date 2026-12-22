@@ -1,0 +1,6 @@
+error: the fields of `Point` are given by name
+ --> tests/errors/structs/positional_fields.tarn:6:29
+  |
+6 | fn make() -> Point => Point(1.0, 2.0)
+  |                             ^^^ which field is this?
+help: write `Point(x: ..., y: ...)`

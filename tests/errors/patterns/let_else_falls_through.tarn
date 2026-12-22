@@ -1,0 +1,6 @@
+fn port(text: Str, out: Out) -> Int {
+  let Some(n) = text.to_int() else {
+    out.print("bad port: {text}")
+  }
+  n
+}

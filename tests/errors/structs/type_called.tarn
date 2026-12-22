@@ -1,0 +1,12 @@
+enum Shape {
+  Circle(Float)
+  Empty
+}
+
+fn main(w: World) {
+  let s = Shape(1.0)
+  let n = Int("42")
+  let f = Float(3)
+  let t = Str(3)
+  w.out.print("{s} {n} {f} {t}")
+}

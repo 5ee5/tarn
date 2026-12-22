@@ -1,0 +1,9 @@
+fn main(w: World) {
+  let count = w.args.len()
+  if count {
+    w.out.print("has arguments")
+  }
+  while w.args.pop() {
+    w.out.print("popped")
+  }
+}

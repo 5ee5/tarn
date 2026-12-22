@@ -1,0 +1,6 @@
+error: an alternative of `|` cannot bind the name `n`
+ --> tests/errors/patterns/or_pattern_binding.tarn:9:11
+  |
+9 |     Small(n) | Large(n) => n
+  |           ^ use `_` here
+help: to use the value, write one arm for each alternative

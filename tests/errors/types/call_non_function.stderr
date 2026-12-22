@@ -1,0 +1,17 @@
+error: a value of type `Int` cannot be called
+ --> tests/errors/types/call_non_function.tarn:5:17
+  |
+5 |   w.out.print("{size(2)}")
+  |                 ^^^^ not a function
+
+error: `limit` is a constant, not a function
+ --> tests/errors/types/call_non_function.tarn:6:17
+  |
+6 |   w.out.print("{limit()}")
+  |                 ^^^^^ cannot be called
+
+error: a value of type `Str` cannot be called
+ --> tests/errors/types/call_non_function.tarn:7:17
+  |
+7 |   w.out.print("{"text"(1)}")
+  |                 ^^^^^^ not a function

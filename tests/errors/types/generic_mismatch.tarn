@@ -1,0 +1,7 @@
+fn pair[T](a: T, b: T) -> List[T] => [a, b]
+
+fn main(w: World) {
+  let xs = pair(1, "one")
+  let ys: List[Str] = pair(1, 2)
+  w.out.print("{xs} {ys}")
+}

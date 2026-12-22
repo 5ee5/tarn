@@ -1,0 +1,23 @@
+error: expected `Str`, found `Int`
+ --> tests/errors/types/return_type.tarn:3:12
+  |
+3 |     return n
+  |            ^ this is `Int`
+note: the function's return type
+ --> tests/errors/types/return_type.tarn:1:21
+  |
+1 | fn label(n: Int) -> Str {
+  |                     ^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`
+
+error: expected `Str`, found `Int`
+ --> tests/errors/types/return_type.tarn:5:3
+  |
+5 |   n * 2
+  |   ^^^^^ this is `Int`
+note: the function's return type
+ --> tests/errors/types/return_type.tarn:1:21
+  |
+1 | fn label(n: Int) -> Str {
+  |                     ^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`

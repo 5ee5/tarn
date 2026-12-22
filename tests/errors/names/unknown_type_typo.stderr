@@ -1,0 +1,6 @@
+error: cannot find type `Acount`
+ --> tests/errors/names/unknown_type_typo.tarn:6:21
+  |
+6 | fn deposit(account: Acount, amount: Int) {
+  |                     ^^^^^^ not found
+help: did you mean `Account`?

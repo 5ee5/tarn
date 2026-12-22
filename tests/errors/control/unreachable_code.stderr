@@ -1,0 +1,11 @@
+error: the function should return `Int`, but its body ends without a value
+  --> tests/errors/control/unreachable_code.tarn:10:1
+   |
+10 | }
+   | ^ the body ends here
+note: the function's return type
+  --> tests/errors/control/unreachable_code.tarn:6:14
+   |
+ 6 | fn spin() -> Int {
+   |              ^^^
+help: end the body with the value to return

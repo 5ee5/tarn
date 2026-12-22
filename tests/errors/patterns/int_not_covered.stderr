@@ -1,0 +1,13 @@
+error: this `match` does not cover every case
+ --> tests/errors/patterns/int_not_covered.tarn:2:3
+  |
+2 |   match day {
+  |   ^^^^^^^^^ some values of `Int` are not matched
+help: add a catch-all arm at the end: `_ => ...`
+
+error: this `match` does not cover every case
+ --> tests/errors/patterns/int_not_covered.tarn:9:3
+  |
+9 |   match word {
+  |   ^^^^^^^^^^ some values of `Str` are not matched
+help: add a catch-all arm at the end: `_ => ...`

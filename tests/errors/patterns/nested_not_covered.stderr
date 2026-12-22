@@ -1,0 +1,6 @@
+error: this `match` does not cover every case
+ --> tests/errors/patterns/nested_not_covered.tarn:2:3
+  |
+2 |   match x {
+  |   ^^^^^^^ `Ok(Some(_))` is not matched
+help: add an arm for it (`Ok(Some(_)) => ...`), or a catch-all arm (`_ => ...`)

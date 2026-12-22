@@ -1,0 +1,7 @@
+struct Point {
+  x: Float
+  y: Float
+  label: Str
+}
+
+fn origin() -> Point => Point(x: 0.0)

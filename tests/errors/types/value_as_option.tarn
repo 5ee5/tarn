@@ -1,0 +1,15 @@
+fn find(names: List[Str], wanted: Str) -> Int? {
+  for i in 0..names.len() {
+    if names[i] == wanted {
+      return i
+    }
+  }
+  None
+}
+
+fn parse(text: Str) -> Result[Int, Str] {
+  match text.to_int() {
+    Some(n) => n
+    None => Err("not a number: {text}")
+  }
+}

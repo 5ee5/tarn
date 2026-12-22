@@ -115,6 +115,57 @@ fn check_reports_errors_on_standard_error_with_status_1() {
 }
 
 #[test]
+fn check_reports_type_errors() {
+    let dir = scratch("check_types");
+    let file = dir.join("types.tarn");
+    std::fs::write(&file, "fn double(n: Int) -> Int => n * 2\n\nfn main(w: World) {\n  w.out.print(double(\"2\"))\n}\n").unwrap();
+    let out = tarn(&["check", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("types.tarn:4:22") && err.contains("expected `Int`, found `Str`"),
+        "{err}"
+    );
+    assert!(err.ends_with("2 errors\n"), "{err}");
+}
+
+/// A directory is a set of programs. A module in a subdirectory names its
+/// neighbours from the root of the program, so it can be checked only as
+/// part of the program that imports it.
+#[test]
+fn check_treats_imported_files_as_modules_of_their_program() {
+    let dir = scratch("check_modules");
+    std::fs::create_dir_all(dir.join("util")).unwrap();
+    std::fs::write(
+        dir.join("main.tarn"),
+        "use util.text\n\nfn main(w: World) {\n  w.out.print(text.shout(\"hi\"))\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("util/text.tarn"),
+        "use util.marks\n\npub fn shout(s: Str) -> Str => s.to_upper() + marks.bang()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("util/marks.tarn"),
+        "pub fn bang() -> Str => \"!\"\n",
+    )
+    .unwrap();
+    let out = tarn(&["check", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    // An error in a module is reported once, through the program.
+    std::fs::write(dir.join("util/marks.tarn"), "pub fn bang() -> Str => 1\n").unwrap();
+    let out = tarn(&["check", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("marks.tarn:1:25") && err.ends_with("1 error\n"),
+        "{err}"
+    );
+}
+
+#[test]
 fn the_examples_pass_check_and_fmt_check() {
     let out = tarn(&["check", "examples"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));

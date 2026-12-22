@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let names = ["b", "a"]
+  let sorted = names.sort()
+  w.out.print(sorted[0])
+  let text: Str = w.out.print("x")
+}

@@ -1,0 +1,6 @@
+error: `Str?` has no method `len`
+ --> tests/errors/types/method_on_option.tarn:2:17
+  |
+2 |   words.first().len()
+  |                 ^^^ the value may be `None`
+help: open the option first: `if let Some(x) = ...`, `match`, or `.unwrap_or(...)`; then call `.len()`

@@ -1,0 +1,6 @@
+error: `Str` has no method `trimm`
+ --> tests/errors/names/unknown_method_typo.tarn:2:8
+  |
+2 |   line.trimm().to_lowr()
+  |        ^^^^^ not found
+help: did you mean `trim`?

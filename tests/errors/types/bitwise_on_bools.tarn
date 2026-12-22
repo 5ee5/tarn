@@ -1,0 +1,7 @@
+fn ready(open: Bool, empty: Bool) -> Bool {
+  open & empty
+}
+
+fn either(open: Bool, empty: Bool) -> Bool {
+  open | empty
+}

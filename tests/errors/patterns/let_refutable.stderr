@@ -1,0 +1,13 @@
+error: this pattern does not match every value
+ --> tests/errors/patterns/let_refutable.tarn:2:7
+  |
+2 |   let Some(space) = text.find(" ")
+  |       ^^^^^^^^^^^ `None` is not matched
+help: add an `else` block that leaves (`let ... = ... else { return ... }`), or use `match`
+
+error: this pattern does not match every value
+ --> tests/errors/patterns/let_refutable.tarn:7:7
+  |
+7 |   let (n, true) = xs[0]
+  |       ^^^^^^^^^ `(_, false)` is not matched
+help: add an `else` block that leaves (`let ... = ... else { return ... }`), or use `match`

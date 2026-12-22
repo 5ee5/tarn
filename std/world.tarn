@@ -1,0 +1,581 @@
+// The world: every way a program can reach its surroundings.
+//
+// `main` is handed the one `World` that stands for the real system. A
+// `Sandbox` builds a world that lives in memory. The capability types have
+// private fields, so no other code can make one up.
+
+use std.prelude.{sys_write, sys_flush}
+
+pub struct World {
+  pub args: List[Str]
+  pub env: Env
+  pub out: Out
+  pub err: Out
+  pub input: In
+  pub fs: Fs
+  pub proc: Proc
+  pub clock: Clock
+}
+
+// ---- Intrinsics ----
+//
+// Each one sets a status that `sys_errno` returns: 0, or a Linux error
+// number.
+
+fn sys_errno() -> Int
+
+// The next piece of standard input; empty at the end.
+fn sys_read() -> Str
+
+fn fs_read(path: Str) -> Str
+
+fn fs_write(path: Str, data: Str, append: Bool)
+
+// 0: nothing there, 1: a file, 2: a directory.
+fn fs_kind(path: Str) -> Int
+
+fn fs_list(path: Str) -> List[Str]
+
+fn fs_mkdir(path: Str)
+
+fn fs_remove(path: Str)
+
+// Runs a program to its end and returns its exit status.
+fn proc_run(program: Str, args: List[Str]) -> Int
+
+// What the last program wrote.
+fn proc_out() -> Str
+
+fn proc_err() -> Str
+
+fn clock_now() -> Int
+
+fn clock_sleep(ms: Int)
+
+fn env_get(name: Str) -> Str
+
+fn arg_count() -> Int
+
+fn arg_at(index: Int) -> Str
+
+fn reason(code: Int) -> Str {
+  match code {
+    2 => "no such file or directory"
+    13 => "permission denied"
+    17 => "already exists"
+    20 => "not a directory"
+    21 => "is a directory"
+    30 => "read-only file system"
+    39 => "directory not empty"
+    _ => "error {code}"
+  }
+}
+
+fn failure(path: Str, code: Int) -> Str => "{path}: {reason(code)}"
+
+// ---- Output ----
+
+pub struct Out {
+  // 1 or 2 for the real streams, 0 for a sandbox.
+  fd: Int
+  buffer: List[Str]
+}
+
+pub fn Out.write(self, text: Str) {
+  if self.fd == 0 {
+    self.buffer.push(text)
+  } else {
+    sys_write(self.fd, text)
+  }
+}
+
+pub fn Out.print(self, text: Str) {
+  self.write(text + "\n")
+}
+
+pub fn Out.flush(self) {
+  if self.fd != 0 {
+    sys_flush()
+  }
+}
+
+// ---- Input ----
+
+pub struct In {
+  real: Bool
+  // Text that was read but not handed out yet, from `pos` on.
+  var pending: Str
+  var pos: Int
+  var at_end: Bool
+}
+
+// Reads more input. False at the end.
+fn In.fill(self) -> Bool {
+  if not self.real or self.at_end {
+    return false
+  }
+  sys_flush()
+  let chunk = sys_read()
+  if chunk.is_empty() {
+    self.at_end = true
+    return false
+  }
+  self.pending = self.pending.sub(self.pos, self.pending.len()) + chunk
+  self.pos = 0
+  true
+}
+
+pub fn In.read_line(self) -> Str? {
+  while true {
+    let nl = self.pending.find_from("\n", self.pos)
+    if nl >= 0 {
+      var end = nl
+      if end > self.pos and self.pending[end - 1] == '\r' {
+        end -= 1
+      }
+      let line = self.pending.sub(self.pos, end)
+      self.pos = nl + 1
+      return Some(line)
+    }
+    if not self.fill() {
+      break
+    }
+  }
+  var end = self.pending.len()
+  if self.pos >= end {
+    return None
+  }
+  let start = self.pos
+  self.pos = end
+  if self.pending[end - 1] == '\r' {
+    end -= 1
+  }
+  Some(self.pending.sub(start, end))
+}
+
+pub fn In.read_all(self) -> Str {
+  let parts = [self.pending.sub(self.pos, self.pending.len())]
+  if self.real and not self.at_end {
+    sys_flush()
+    while true {
+      let chunk = sys_read()
+      if chunk.is_empty() {
+        break
+      }
+      parts.push(chunk)
+    }
+    self.at_end = true
+  }
+  self.pending = ""
+  self.pos = 0
+  Str.concat_all(parts)
+}
+
+pub fn In.lines(self) -> List[Str] => self.read_all().lines()
+
+// ---- Files ----
+
+pub struct Fs {
+  // The files of a sandbox; `None` for the real file system.
+  mem: MemFs?
+  // The directory that paths are relative to; empty for none.
+  root: Str
+  // Made by `sub` or by a sandbox: paths may not leave `root`.
+  jailed: Bool
+  writable: Bool
+}
+
+struct MemFs {
+  files: Map[Str, Str]
+  dirs: Map[Str, Bool]
+}
+
+fn MemFs.has_dir(self, path: Str) -> Bool => path.is_empty() or self.dirs.has(path)
+
+// True if something in the directory would be left behind.
+fn MemFs.has_children(self, dir: Str) -> Bool {
+  for name in self.files.keys() {
+    if parent(name) == dir {
+      return true
+    }
+  }
+  for name in self.dirs.keys() {
+    if parent(name) == dir {
+      return true
+    }
+  }
+  false
+}
+
+fn parent(path: Str) -> Str {
+  var i = path.len() - 1
+  while i >= 0 and path[i] != '/' {
+    i -= 1
+  }
+  if i <= 0 {
+    ""
+  } else {
+    path.sub(0, i)
+  }
+}
+
+fn last_part(path: Str) -> Str {
+  var i = path.len() - 1
+  while i >= 0 and path[i] != '/' {
+    i -= 1
+  }
+  path.sub(i + 1, path.len())
+}
+
+// The path as the file system below sees it, or why it is refused.
+fn Fs.locate(self, path: Str) -> Result[Str, Str] {
+  if not self.jailed {
+    return Ok(path)
+  }
+  let parts: List[Str] = []
+  for part in path.split("/") {
+    if part == "" or part == "." {
+      continue
+    }
+    if part == ".." {
+      if parts.is_empty() {
+        return Err("{path}: path leaves the sandbox")
+      }
+      parts.pop()
+      continue
+    }
+    parts.push(part)
+  }
+  let inside = "/".join(parts)
+  if self.root.is_empty() {
+    if inside.is_empty() and self.mem.is_none() {
+      return Ok(".")
+    }
+    return Ok(inside)
+  }
+  if inside.is_empty() {
+    Ok(self.root)
+  } else {
+    Ok("{self.root}/{inside}")
+  }
+}
+
+pub fn Fs.read(self, path: Str) -> Result[Str, Str] {
+  let p = self.locate(path)?
+  match self.mem {
+    Some(mem) => {
+      if mem.has_dir(p) {
+        return Err(failure(path, 21))
+      }
+      match mem.files.get(p) {
+        Some(data) => Ok(data)
+        None => Err(failure(path, 2))
+      }
+    }
+    None => {
+      let data = fs_read(p)
+      let code = sys_errno()
+      if code != 0 {
+        Err(failure(path, code))
+      } else {
+        Ok(data)
+      }
+    }
+  }
+}
+
+pub fn Fs.write(self, path: Str, data: Str) -> Result[(), Str] => self.store(path, data, false)
+
+pub fn Fs.append(self, path: Str, data: Str) -> Result[(), Str] => self.store(path, data, true)
+
+fn Fs.store(self, path: Str, data: Str, append: Bool) -> Result[(), Str] {
+  let p = self.locate(path)?
+  if not self.writable {
+    return Err(failure(path, 30))
+  }
+  match self.mem {
+    Some(mem) => {
+      if mem.has_dir(p) {
+        return Err(failure(path, 21))
+      }
+      if mem.files.has(parent(p)) {
+        return Err(failure(path, 20))
+      }
+      if not mem.has_dir(parent(p)) {
+        return Err(failure(path, 2))
+      }
+      if append {
+        mem.files[p] = mem.files.get_or(p, "") + data
+      } else {
+        mem.files[p] = data
+      }
+      Ok(())
+    }
+    None => {
+      fs_write(p, data, append)
+      let code = sys_errno()
+      if code != 0 {
+        Err(failure(path, code))
+      } else {
+        Ok(())
+      }
+    }
+  }
+}
+
+fn Fs.kind(self, path: Str) -> Int {
+  let Ok(p) = self.locate(path) else {
+    return 0
+  }
+  match self.mem {
+    Some(mem) => if mem.has_dir(p) { 2 } else if mem.files.has(p) { 1 } else { 0 }
+    None => fs_kind(p)
+  }
+}
+
+pub fn Fs.exists(self, path: Str) -> Bool => self.kind(path) != 0
+
+pub fn Fs.is_dir(self, path: Str) -> Bool => self.kind(path) == 2
+
+pub fn Fs.list(self, path: Str) -> Result[List[Str], Str] {
+  let p = self.locate(path)?
+  match self.mem {
+    Some(mem) => {
+      if mem.files.has(p) {
+        return Err(failure(path, 20))
+      }
+      if not mem.has_dir(p) {
+        return Err(failure(path, 2))
+      }
+      let names: List[Str] = []
+      for name in mem.files.keys() {
+        if parent(name) == p {
+          names.push(last_part(name))
+        }
+      }
+      for name in mem.dirs.keys() {
+        if parent(name) == p {
+          names.push(last_part(name))
+        }
+      }
+      names.sort()
+      Ok(names)
+    }
+    None => {
+      let names = fs_list(p)
+      let code = sys_errno()
+      if code != 0 {
+        return Err(failure(path, code))
+      }
+      names.sort()
+      Ok(names)
+    }
+  }
+}
+
+pub fn Fs.make_dir(self, path: Str) -> Result[(), Str] {
+  let p = self.locate(path)?
+  if not self.writable {
+    return Err(failure(path, 30))
+  }
+  match self.mem {
+    Some(mem) => {
+      if mem.has_dir(p) or mem.files.has(p) {
+        return Err(failure(path, 17))
+      }
+      if mem.files.has(parent(p)) {
+        return Err(failure(path, 20))
+      }
+      if not mem.has_dir(parent(p)) {
+        return Err(failure(path, 2))
+      }
+      mem.dirs[p] = true
+      Ok(())
+    }
+    None => {
+      fs_mkdir(p)
+      let code = sys_errno()
+      if code != 0 {
+        Err(failure(path, code))
+      } else {
+        Ok(())
+      }
+    }
+  }
+}
+
+pub fn Fs.remove(self, path: Str) -> Result[(), Str] {
+  let p = self.locate(path)?
+  if not self.writable {
+    return Err(failure(path, 30))
+  }
+  match self.mem {
+    Some(mem) => {
+      if mem.files.has(p) {
+        mem.files.remove(p)
+        return Ok(())
+      }
+      if p.is_empty() or not mem.dirs.has(p) {
+        return Err(failure(path, 2))
+      }
+      if mem.has_children(p) {
+        return Err(failure(path, 39))
+      }
+      mem.dirs.remove(p)
+      Ok(())
+    }
+    None => {
+      fs_remove(p)
+      let code = sys_errno()
+      if code != 0 {
+        Err(failure(path, code))
+      } else {
+        Ok(())
+      }
+    }
+  }
+}
+
+pub fn Fs.sub(self, dir: Str) -> Fs {
+  match self.locate(dir) {
+    Ok(root) => Fs(mem: self.mem, root: root, jailed: true, writable: self.writable)
+    // A directory outside the sandbox gives a file system with nothing in it.
+    Err(_) => Fs(mem: Some(MemFs(files: [:], dirs: [:])), root: "", jailed: true, writable: false)
+  }
+}
+
+pub fn Fs.read_only(self) -> Fs {
+  Fs(mem: self.mem, root: self.root, jailed: self.jailed, writable: false)
+}
+
+// ---- Processes, time, environment ----
+
+pub struct Proc {
+  real: Bool
+}
+
+pub struct Output {
+  pub code: Int
+  pub out: Str
+  pub err: Str
+}
+
+pub fn Proc.run(self, program: Str, args: List[Str]) -> Result[Output, Str] {
+  if not self.real {
+    return Err(failure(program, 13))
+  }
+  sys_flush()
+  let code = proc_run(program, args)
+  let status = sys_errno()
+  if status != 0 {
+    return Err(failure(program, status))
+  }
+  Ok(Output(code: code, out: proc_out(), err: proc_err()))
+}
+
+pub struct Clock {
+  real: Bool
+  var now: Int
+}
+
+pub fn Clock.now_ms(self) -> Int {
+  if self.real {
+    clock_now()
+  } else {
+    self.now
+  }
+}
+
+pub fn Clock.sleep_ms(self, ms: Int) {
+  if ms <= 0 {
+    return
+  }
+  if self.real {
+    sys_flush()
+    clock_sleep(ms)
+  } else {
+    self.now += ms
+  }
+}
+
+pub struct Env {
+  real: Bool
+  vars: Map[Str, Str]
+}
+
+pub fn Env.get(self, name: Str) -> Str? {
+  if not self.real {
+    return self.vars.get(name)
+  }
+  let value = env_get(name)
+  if sys_errno() != 0 {
+    None
+  } else {
+    Some(value)
+  }
+}
+
+// ---- Sandbox ----
+
+pub struct Sandbox {
+  pub world: World
+}
+
+pub fn Sandbox.new() -> Sandbox {
+  Sandbox(
+    world: World(
+      args: [],
+      env: Env(real: false, vars: [:]),
+      out: Out(fd: 0, buffer: []),
+      err: Out(fd: 0, buffer: []),
+      input: In(real: false, pending: "", pos: 0, at_end: true),
+      fs: Fs(mem: Some(MemFs(files: [:], dirs: [:])), root: "", jailed: true, writable: true),
+      proc: Proc(real: false),
+      clock: Clock(real: false, now: 0),
+    ),
+  )
+}
+
+pub fn Sandbox.output(self) -> Str => Str.concat_all(self.world.out.buffer)
+
+pub fn Sandbox.errors(self) -> Str => Str.concat_all(self.world.err.buffer)
+
+pub fn Sandbox.set_input(self, text: Str) {
+  self.world.input.pending = text
+  self.world.input.pos = 0
+}
+
+pub fn Sandbox.set_env(self, name: Str, value: Str) {
+  self.world.env.vars[name] = value
+}
+
+// ---- Starting a program ----
+
+fn real_world() -> World {
+  let args: List[Str] = []
+  for i in 0..arg_count() {
+    args.push(arg_at(i))
+  }
+  World(
+    args: args,
+    env: Env(real: true, vars: [:]),
+    out: Out(fd: 1, buffer: []),
+    err: Out(fd: 2, buffer: []),
+    input: In(real: true, pending: "", pos: 0, at_end: false),
+    fs: Fs(mem: None, root: "", jailed: false, writable: true),
+    proc: Proc(real: true),
+    clock: Clock(real: true, now: 0),
+  )
+}
+
+// The exit status for what `main` returned.
+fn exit_code[E](result: Result[(), E]) -> Int {
+  match result {
+    Ok(_) => 0
+    Err(error) => {
+      sys_flush()
+      sys_write(2, "error: {error}\n")
+      1
+    }
+  }
+}

@@ -1,0 +1,11 @@
+error: expected `Str`, found `Result[Str, Str]`
+ --> tests/errors/types/result_as_value.tarn:2:19
+  |
+2 |   let text: Str = fs.read("config.txt")
+  |                   ^^^^^^^^^^^^^^^^^^^^^ this is `Result[Str, Str]`
+note: the type written here
+ --> tests/errors/types/result_as_value.tarn:2:13
+  |
+2 |   let text: Str = fs.read("config.txt")
+  |             ^^^
+help: the value may be an error: handle it with `match`, or pass the error up with `?`

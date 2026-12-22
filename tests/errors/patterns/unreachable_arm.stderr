@@ -1,0 +1,20 @@
+error: this arm can never be reached
+  --> tests/errors/patterns/unreachable_arm.tarn:11:5
+   |
+11 |     Word(w) => w
+   |     ^^^^^^^ every value it matches is taken by an earlier arm
+help: remove the arm, or move it above the arm that covers it
+
+error: this arm can never be reached
+  --> tests/errors/patterns/unreachable_arm.tarn:12:5
+   |
+12 |     End => "end"
+   |     ^^^ every value it matches is taken by an earlier arm
+help: remove the arm, or move it above the arm that covers it
+
+error: this arm can never be reached
+  --> tests/errors/patterns/unreachable_arm.tarn:19:5
+   |
+19 |     1 => true
+   |     ^ every value it matches is taken by an earlier arm
+help: remove the arm, or move it above the arm that covers it

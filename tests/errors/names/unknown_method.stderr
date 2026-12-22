@@ -1,0 +1,20 @@
+error: `List[Str]` has no method `length`
+ --> tests/errors/names/unknown_method.tarn:3:23
+  |
+3 |   w.out.print("{names.length()} names")
+  |                       ^^^^^^ not found
+help: the method is called `len`
+
+error: `List[Str]` has no method `append`
+ --> tests/errors/names/unknown_method.tarn:4:9
+  |
+4 |   names.append("cy")
+  |         ^^^^^^ not found
+help: the method is called `push`
+
+error: `Str` has no method `toUpperCase`
+ --> tests/errors/names/unknown_method.tarn:5:24
+  |
+5 |   w.out.print(names[0].toUpperCase())
+  |                        ^^^^^^^^^^^ not found
+help: the method is called `to_upper`

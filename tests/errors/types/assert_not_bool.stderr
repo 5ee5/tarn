@@ -1,0 +1,28 @@
+error: expected `Bool`, found `Int`
+ --> tests/errors/types/assert_not_bool.tarn:3:10
+  |
+3 |   assert n
+  |          ^ this is `Int`
+note: the condition of `assert` is a `Bool`
+help: compare it with a number, for example `x != 0`
+
+error: expected `Str`, found `Int`
+ --> tests/errors/types/assert_not_bool.tarn:4:18
+  |
+4 |   assert n == 3, 42
+  |                  ^^ this is `Int`
+help: convert it with `str(...)`, or put it in a string: `"{value}"`
+
+error: expected `Bool`, found `Float`
+ --> tests/errors/types/assert_not_bool.tarn:5:10
+  |
+5 |   assert n.to_float()
+  |          ^^^^^^^^^^^^ this is `Float`
+note: the condition of `assert` is a `Bool`
+
+error: expected `()`, found `Int`
+ --> tests/errors/types/assert_not_bool.tarn:6:10
+  |
+6 |   return 5
+  |          ^ this is `Int`
+note: a test returns nothing

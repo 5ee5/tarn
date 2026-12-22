@@ -1,0 +1,19 @@
+error: methods of `Str` can be declared only in the standard library
+ --> tests/errors/structs/method_on_foreign_type.tarn:1:4
+  |
+1 | fn Str.shout(self) -> Str => self.to_upper() + "!"
+  |    ^^^ this type is declared elsewhere
+help: write a plain function that takes the value instead: `fn shout(value: Str, ...)`
+
+error: methods of `List` can be declared only in the standard library
+ --> tests/errors/structs/method_on_foreign_type.tarn:3:4
+  |
+3 | fn List[T].second(self) -> T? => self.get(1)
+  |    ^^^^ this type is declared elsewhere
+help: write a plain function that takes the value instead: `fn second(value: List[T], ...)`
+
+error: cannot find type `Missing`
+ --> tests/errors/structs/method_on_foreign_type.tarn:5:4
+  |
+5 | fn Missing.go(self) {}
+  |    ^^^^^^^ not found

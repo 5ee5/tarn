@@ -1,0 +1,35 @@
+error: expected `Int`, found `Str`
+ --> tests/errors/types/generic_mismatch.tarn:4:20
+  |
+4 |   let xs = pair(1, "one")
+  |                    ^^^^^ this argument is `Str`
+note: `pair` is declared here
+ --> tests/errors/types/generic_mismatch.tarn:1:4
+  |
+1 | fn pair[T](a: T, b: T) -> List[T] => [a, b]
+  |    ^^^^
+help: parse it with `.to_int()`, which gives an `Int?`
+
+error: expected `Str`, found `Int`
+ --> tests/errors/types/generic_mismatch.tarn:5:28
+  |
+5 |   let ys: List[Str] = pair(1, 2)
+  |                            ^ this argument is `Int`
+note: `pair` is declared here
+ --> tests/errors/types/generic_mismatch.tarn:1:4
+  |
+1 | fn pair[T](a: T, b: T) -> List[T] => [a, b]
+  |    ^^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`
+
+error: expected `Str`, found `Int`
+ --> tests/errors/types/generic_mismatch.tarn:5:31
+  |
+5 |   let ys: List[Str] = pair(1, 2)
+  |                               ^ this argument is `Int`
+note: `pair` is declared here
+ --> tests/errors/types/generic_mismatch.tarn:1:4
+  |
+1 | fn pair[T](a: T, b: T) -> List[T] => [a, b]
+  |    ^^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`

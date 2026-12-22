@@ -1,0 +1,3 @@
+fn greet(name: Str, age: Int) -> Str {
+  "Hello " + name + ", you are " + age
+}

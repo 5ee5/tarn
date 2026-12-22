@@ -1,0 +1,23 @@
+error: `?` cannot be used here: the function returns `Result[Int, Str]`
+ --> tests/errors/types/question_mixed.tarn:2:27
+  |
+2 |   let line = lines.first()?
+  |                           ^ this is an option, but the function returns a result
+note: the function's return type
+ --> tests/errors/types/question_mixed.tarn:1:38
+  |
+1 | fn first_number(lines: List[Str]) -> Result[Int, Str] {
+  |                                      ^^^^^^^^^^^^^^^^
+help: say what the error is: `.ok_or(error)?`
+
+error: `?` cannot be used here: the function returns `Int?`
+ --> tests/errors/types/question_mixed.tarn:7:27
+  |
+7 |   let text = fs.read(path)?
+  |                           ^ this is a result, but the function returns an option
+note: the function's return type
+ --> tests/errors/types/question_mixed.tarn:6:31
+  |
+6 | fn size(fs: Fs, path: Str) -> Int? {
+  |                               ^^^^
+help: drop the error with `.ok()?`

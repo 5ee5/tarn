@@ -1,0 +1,17 @@
+error: this `if` has no `else`, so it has no value
+ --> tests/errors/types/if_without_else.tarn:2:16
+  |
+2 |   let s: Int = if n < 0 { -1 }
+  |                ^^ a `Int` is expected here
+help: add an `else` branch that gives the value for the other case
+
+error: expected `Str`, found `()`
+ --> tests/errors/types/if_without_else.tarn:8:3
+  |
+8 |   text
+  |   ^^^^ this is `()`
+note: the function's return type
+ --> tests/errors/types/if_without_else.tarn:6:21
+  |
+6 | fn label(n: Int) -> Str {
+  |                     ^^^

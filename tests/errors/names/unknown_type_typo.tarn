@@ -1,0 +1,8 @@
+struct Account {
+  owner: Str
+  var balance: Int
+}
+
+fn deposit(account: Acount, amount: Int) {
+  account.balance += amount
+}

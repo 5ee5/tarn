@@ -1,0 +1,5 @@
+fn mean(total: Int, count: Int) -> Float {
+  total / count * 1.0
+}
+
+fn half(x: Float) -> Float => x / 2

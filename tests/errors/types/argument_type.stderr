@@ -1,0 +1,23 @@
+error: expected `Str`, found `Int`
+ --> tests/errors/types/argument_type.tarn:4:22
+  |
+4 |   w.out.print(repeat(3, "ab"))
+  |                      ^ this argument is `Int`
+note: `repeat` is declared here
+ --> tests/errors/types/argument_type.tarn:1:4
+  |
+1 | fn repeat(text: Str, times: Int) -> Str => text.repeat(times)
+  |    ^^^^^^
+help: convert it with `str(...)`, or put it in a string: `"{value}"`
+
+error: expected `Int`, found `Str`
+ --> tests/errors/types/argument_type.tarn:4:25
+  |
+4 |   w.out.print(repeat(3, "ab"))
+  |                         ^^^^ this argument is `Str`
+note: `repeat` is declared here
+ --> tests/errors/types/argument_type.tarn:1:4
+  |
+1 | fn repeat(text: Str, times: Int) -> Str => text.repeat(times)
+  |    ^^^^^^
+help: parse it with `.to_int()`, which gives an `Int?`

@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let items = []
+  let table = [:]
+  let nothing = None
+  w.out.print("{items.len()}")
+}

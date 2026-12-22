@@ -1,0 +1,4 @@
+fn config(fs: Fs) -> Str {
+  let text: Str = fs.read("config.txt")
+  text.trim()
+}

@@ -1,0 +1,38 @@
+error: `shapes` is a module, not a value
+ --> tests/errors/modules/module_as_value.tarn:4:11
+  |
+4 |   let s = shapes
+  |           ^^^^^^ a module cannot be used as a value
+help: use one of its items: `shapes.item`, where `item` is declared `pub` in module `lib.shapes`
+
+error: `shapes` is a module, not a function
+ --> tests/errors/modules/module_as_value.tarn:6:3
+  |
+6 |   shapes()
+  |   ^^^^^^ cannot be called
+help: call one of its functions: `shapes.name(...)`
+
+error: module `lib.shapes` has no item `missing`
+ --> tests/errors/modules/module_as_value.tarn:7:24
+  |
+7 |   w.out.print("{shapes.missing(1)} {shapes.Missing(x: 1)} {maths.pi}")
+  |                        ^^^^^^^ not found
+
+error: module `lib.shapes` has no type `Missing`
+ --> tests/errors/modules/module_as_value.tarn:7:44
+  |
+7 |   w.out.print("{shapes.missing(1)} {shapes.Missing(x: 1)} {maths.pi}")
+  |                                            ^^^^^^^ not found
+
+error: cannot find `maths`
+ --> tests/errors/modules/module_as_value.tarn:7:60
+  |
+7 |   w.out.print("{shapes.missing(1)} {shapes.Missing(x: 1)} {maths.pi}")
+  |                                                            ^^^^^ not found in this scope
+
+error: cannot find module `maths`
+ --> tests/errors/modules/module_as_value.tarn:8:10
+  |
+8 |   let x: maths.Number = 1
+  |          ^^^^^ not imported
+help: add `use maths` at the top of the file

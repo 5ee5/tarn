@@ -1,0 +1,12 @@
+error: a lambda cannot use the `var` binding `total`
+ --> tests/errors/assign/lambda_var.tarn:4:5
+  |
+4 |     total += n
+  |     ^^^^^ used inside a lambda
+note: declared with `var` here
+ --> tests/errors/assign/lambda_var.tarn:2:7
+  |
+2 |   var total = 0
+  |       ^^^^^
+note: a lambda copies the values it uses when it is created, so later changes would be lost
+help: copy it to a `let` first (`let current = total`), or keep shared state in a struct or a list

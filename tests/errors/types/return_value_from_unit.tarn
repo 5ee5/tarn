@@ -1,0 +1,4 @@
+fn log(out: Out, message: Str) {
+  out.print(message)
+  return message.len()
+}

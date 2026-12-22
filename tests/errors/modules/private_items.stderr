@@ -1,0 +1,71 @@
+error: `helper` is private to module `lib.shapes`
+  --> tests/errors/modules/private_items.tarn:2:31
+   |
+ 2 | use lib.shapes.{Shape, scale, helper, Hidden}
+   |                               ^^^^^^ not visible here
+note: defined here without `pub`
+  --> tests/errors/modules/lib/shapes.tarn:35:4
+   |
+35 | fn helper(n: Int) -> Int => n + secret
+   |    ^^^^^^
+help: mark it `pub` to use it from other modules
+
+error: `Hidden` is private to module `lib.shapes`
+  --> tests/errors/modules/private_items.tarn:2:39
+   |
+ 2 | use lib.shapes.{Shape, scale, helper, Hidden}
+   |                                       ^^^^^^ not visible here
+note: defined here without `pub`
+  --> tests/errors/modules/lib/shapes.tarn:11:8
+   |
+11 | struct Hidden {
+   |        ^^^^^^
+help: mark it `pub` to use it from other modules
+
+error: `helper` is private to module `lib.shapes`
+  --> tests/errors/modules/private_items.tarn:6:24
+   |
+ 6 |   w.out.print("{shapes.helper(2)}")
+   |                        ^^^^^^ not visible here
+note: defined here without `pub`
+  --> tests/errors/modules/lib/shapes.tarn:35:4
+   |
+35 | fn helper(n: Int) -> Int => n + secret
+   |    ^^^^^^
+help: mark it `pub` to use it from other modules
+
+error: `secret` is private to module `lib.shapes`
+  --> tests/errors/modules/private_items.tarn:7:24
+   |
+ 7 |   w.out.print("{shapes.secret}")
+   |                        ^^^^^^ not visible here
+note: defined here without `pub`
+  --> tests/errors/modules/lib/shapes.tarn:15:5
+   |
+15 | let secret = 42
+   |     ^^^^^^
+help: mark it `pub` to use it from other modules
+
+error: `Hidden` is private to module `lib.shapes`
+  --> tests/errors/modules/private_items.tarn:8:18
+   |
+ 8 |   let h = shapes.Hidden(n: 1)
+   |                  ^^^^^^ not visible here
+note: defined here without `pub`
+  --> tests/errors/modules/lib/shapes.tarn:11:8
+   |
+11 | struct Hidden {
+   |        ^^^^^^
+help: mark it `pub` to use it from other modules
+
+error: `Hidden` cannot be built here: its field `n` is private
+  --> tests/errors/modules/private_items.tarn:8:18
+   |
+ 8 |   let h = shapes.Hidden(n: 1)
+   |                  ^^^^^^ only module `lib.shapes` can build it
+note: this field is not `pub`
+  --> tests/errors/modules/lib/shapes.tarn:12:3
+   |
+12 |   n: Int
+   |   ^
+help: call a `pub` function of module `lib.shapes` that builds the value

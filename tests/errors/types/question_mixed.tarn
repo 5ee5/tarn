@@ -1,0 +1,9 @@
+fn first_number(lines: List[Str]) -> Result[Int, Str] {
+  let line = lines.first()?
+  Ok(line.len())
+}
+
+fn size(fs: Fs, path: Str) -> Int? {
+  let text = fs.read(path)?
+  Some(text.len())
+}

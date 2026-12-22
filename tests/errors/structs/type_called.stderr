@@ -1,0 +1,27 @@
+error: `Shape` is an enum; it is built through one of its variants
+ --> tests/errors/structs/type_called.tarn:7:11
+  |
+7 |   let s = Shape(1.0)
+  |           ^^^^^ not a variant
+help: its variants are `Shape.Circle`, `Shape.Empty`
+
+error: `Int` is a type, not a function
+ --> tests/errors/structs/type_called.tarn:8:11
+  |
+8 |   let n = Int("42")
+  |           ^^^ cannot be called
+help: to convert: `x.to_int()` on a `Float` or a `Str`
+
+error: `Float` is a type, not a function
+ --> tests/errors/structs/type_called.tarn:9:11
+  |
+9 |   let f = Float(3)
+  |           ^^^^^ cannot be called
+help: to convert: `x.to_float()` on an `Int` or a `Str`
+
+error: `Str` is a type, not a function
+  --> tests/errors/structs/type_called.tarn:10:11
+   |
+10 |   let t = Str(3)
+   |           ^^^ cannot be called
+help: to convert any value to text: `str(x)`

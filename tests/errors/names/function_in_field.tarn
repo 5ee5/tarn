@@ -1,0 +1,8 @@
+struct Button {
+  label: Str
+  on_click: fn(Str)
+}
+
+fn press(b: Button) {
+  b.on_click(b.label)
+}

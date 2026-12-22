@@ -1,0 +1,9 @@
+fn first_word(text: Str) -> Str {
+  let Some(space) = text.find(" ")
+  text.slice(0, space)
+}
+
+fn head(xs: List[(Int, Bool)]) -> Int {
+  let (n, true) = xs[0]
+  n
+}

@@ -1,0 +1,4 @@
+fn describe(n: Int) -> Str {
+  let size = if n > 100 { "big" } else { n }
+  size
+}

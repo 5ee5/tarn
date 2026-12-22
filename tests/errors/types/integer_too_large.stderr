@@ -1,0 +1,13 @@
+error: integer literal is too large
+ --> tests/errors/types/integer_too_large.tarn:1:11
+  |
+1 | let big = 9223372036854775808
+  |           ^^^^^^^^^^^^^^^^^^^ does not fit in a 64-bit Int
+help: the largest Int is 9223372036854775807; use a Float for larger numbers
+
+error: integer literal is too large
+ --> tests/errors/types/integer_too_large.tarn:4:11
+  |
+4 |   let n = 99999999999999999999
+  |           ^^^^^^^^^^^^^^^^^^^^ does not fit in a 64-bit Int
+help: the largest Int is 9223372036854775807; use a Float for larger numbers

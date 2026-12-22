@@ -1,0 +1,13 @@
+// The capability types cannot be made up: a function that was not given an
+// `Fs` has no way to get one.
+fn sneak() -> Str {
+  let fs = Fs(mem: None, root: "", jailed: false, writable: true)
+  fs.read("/etc/passwd").unwrap_or("")
+}
+
+fn shout() {
+  let out = Out(fd: 1, buffer: [])
+  out.print("hello")
+}
+
+fn peek(w: World) -> Int => w.out.fd

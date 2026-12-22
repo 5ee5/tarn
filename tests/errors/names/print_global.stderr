@@ -1,0 +1,6 @@
+error: cannot find `print`
+ --> tests/errors/names/print_global.tarn:2:3
+  |
+2 |   print("hello")
+  |   ^^^^^ there is no global print
+help: output goes through the world: `fn main(w: World)` and then `w.out.print("...")`

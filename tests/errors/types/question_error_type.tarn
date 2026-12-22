@@ -1,0 +1,20 @@
+enum ParseError {
+  Empty
+  Bad(Str)
+}
+
+fn number(text: Str) -> Result[Int, ParseError] {
+  if text.is_empty() {
+    return Err(Empty)
+  }
+  text.to_int().ok_or(Bad(text))
+}
+
+fn sum(fs: Fs, path: Str) -> Result[Int, Str] {
+  let text = fs.read(path)?
+  var total = 0
+  for line in text.lines() {
+    total += number(line)?
+  }
+  Ok(total)
+}

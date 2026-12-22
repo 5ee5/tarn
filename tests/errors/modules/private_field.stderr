@@ -1,0 +1,23 @@
+error: field `id` of `Tag` is private
+ --> tests/errors/modules/private_field.tarn:6:19
+  |
+6 |   w.out.print("{t.id}")
+  |                   ^^ not visible here
+note: declared here without `pub`
+ --> tests/errors/modules/lib/shapes.tarn:8:3
+  |
+8 |   id: Int
+  |   ^^
+help: mark the field `pub` in module `lib.shapes`, or add a `pub` method that returns it
+
+error: `Tag` cannot be built here: its field `id` is private
+ --> tests/errors/modules/private_field.tarn:7:11
+  |
+7 |   let u = Tag(text: "b", id: 2)
+  |           ^^^ only module `lib.shapes` can build it
+note: this field is not `pub`
+ --> tests/errors/modules/lib/shapes.tarn:8:3
+  |
+8 |   id: Int
+  |   ^^
+help: call a `pub` function of module `lib.shapes` that builds the value

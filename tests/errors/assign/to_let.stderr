@@ -1,0 +1,11 @@
+error: cannot assign to `n`
+ --> tests/errors/assign/to_let.tarn:5:7
+  |
+5 |       n += 1
+  |       ^ this binding cannot change
+note: declared here
+ --> tests/errors/assign/to_let.tarn:2:7
+  |
+2 |   let n = 0
+  |       ^
+help: declare it with `var n = ...` to assign to it later

@@ -1,0 +1,17 @@
+error: cannot index a value of type `()`
+ --> tests/errors/types/unit_value_used.tarn:4:15
+  |
+4 |   w.out.print(sorted[0])
+  |               ^^^^^^ not a list, a string or a map
+note: `()` is what an expression without a value has, such as a call to a function with no `->`
+
+error: expected `Str`, found `()`
+ --> tests/errors/types/unit_value_used.tarn:5:19
+  |
+5 |   let text: Str = w.out.print("x")
+  |                   ^^^^^^^^^^^^^^^^ this is `()`
+note: the type written here
+ --> tests/errors/types/unit_value_used.tarn:5:13
+  |
+5 |   let text: Str = w.out.print("x")
+  |             ^^^

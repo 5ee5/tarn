@@ -1,0 +1,12 @@
+error: cannot index a value of type `Int`
+ --> tests/errors/types/index_non_list.tarn:3:17
+  |
+3 |   w.out.print("{n[0]}")
+  |                 ^ not a list, a string or a map
+
+error: cannot index a value of type `(Int, Str)`
+ --> tests/errors/types/index_non_list.tarn:5:15
+  |
+5 |   w.out.print(pair[1])
+  |               ^^^^ not a list, a string or a map
+help: the elements of a tuple are read with `.0`, `.1`, ...

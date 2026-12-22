@@ -1,0 +1,7 @@
+fn main(w: World) {
+  let name = "tarn"
+  let loud = -name
+  let wide = name * 3
+  let all = [1, 2] + [3]
+  let odd = 1.5 % 2.0 | 1.0
+}

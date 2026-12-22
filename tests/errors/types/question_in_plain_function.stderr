@@ -1,0 +1,18 @@
+error: `?` cannot be used here: the function returns `Int`
+ --> tests/errors/types/question_in_plain_function.tarn:2:24
+  |
+2 |   let n = text.to_int()?
+  |                        ^ `?` returns early from the function, which needs an option as the return type
+note: the function's return type
+ --> tests/errors/types/question_in_plain_function.tarn:1:25
+  |
+1 | fn double(text: Str) -> Int {
+  |                         ^^^
+help: handle the other case here with `match`, or change the function's return type
+
+error: `?` cannot be used here: the function returns `()`
+ --> tests/errors/types/question_in_plain_function.tarn:7:38
+  |
+7 |   let text = w.fs.read("numbers.txt")?
+  |                                      ^ `?` returns early from the function, which needs a result as the return type
+help: handle the other case here with `match`, or change the function's return type

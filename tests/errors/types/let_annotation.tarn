@@ -1,0 +1,5 @@
+fn main() {
+  let count: Int = "5"
+  let ratio: Float = 3
+  let name: Str = 42
+}

@@ -226,3 +226,135 @@ fn shrink(text: &str, message: &str, check: &impl Fn(&str)) -> String {
     std::panic::set_hook(previous_hook);
     best
 }
+
+/// What the backends rely on in a program that was checked without errors:
+/// every type is known, and every reference points at something.
+pub fn verify(program: &mut tarn::hir::Program) -> Result<(), String> {
+    use tarn::hir::{ExprKind, Stmt};
+    use tarn::types::Ty;
+
+    fn known(t: &Ty) -> bool {
+        match t {
+            Ty::Var(_) | Ty::Error => false,
+            Ty::List(t) => known(t),
+            Ty::Tuple(ts) => ts.iter().all(known),
+            Ty::Fn(ps, r) => ps.iter().all(known) && known(r),
+            Ty::Adt(_, _, ts) => ts.iter().all(known),
+            _ => true,
+        }
+    }
+
+    let shapes: Vec<(usize, usize, bool)> = program
+        .fns
+        .iter()
+        .map(|f| {
+            (
+                f.type_params.len(),
+                f.param_types.len(),
+                f.body.is_some() || f.intrinsic.is_some(),
+            )
+        })
+        .collect();
+    let adts = program.adts.len();
+    let mut problems: Vec<String> = Vec::new();
+    for f in &mut program.fns {
+        let name = f.name.clone();
+        let mut bad = |what: String| problems.push(format!("{name}: {what}"));
+        if !f.param_types.iter().all(known) || !known(&f.ret) {
+            bad("unknown type in the signature".to_string());
+        }
+        // A function without a body is built into the backends and has no
+        // locals at all.
+        if f.body.is_some()
+            && (f.params as usize != f.param_types.len() || f.params as usize > f.locals.len())
+        {
+            bad("parameter count and locals disagree".to_string());
+        }
+        for l in &f.locals {
+            if !known(&l.ty) {
+                bad(format!("local `{}` has the type `{}`", l.name, l.ty));
+            }
+        }
+        let locals = f.locals.len() as u32;
+        if let Some(body) = &mut f.body {
+            body.walk_mut(&mut |e| {
+                if !known(&e.ty) {
+                    bad(format!("an expression has the type `{}`", e.ty));
+                }
+                let mut local = |id: tarn::hir::LocalId| {
+                    if id.0 >= locals {
+                        bad(format!("local {} does not exist", id.0));
+                    }
+                };
+                match &e.kind {
+                    ExprKind::Local(id) => local(*id),
+                    ExprKind::ForRange { local: id, .. } => local(*id),
+                    ExprKind::Lambda { captures, .. } => captures.iter().for_each(|c| local(*c)),
+                    ExprKind::Block(stmts, _) => {
+                        for s in stmts {
+                            if let Stmt::Assign {
+                                place: tarn::hir::Place::Local(id),
+                                ..
+                            } = s
+                            {
+                                local(*id);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                match &e.kind {
+                    ExprKind::Call { func, targs, args } => match shapes.get(func.0 as usize) {
+                        None => bad(format!("function {} does not exist", func.0)),
+                        Some((tparams, params, has_code)) => {
+                            if *tparams != targs.len() || !targs.iter().all(known) {
+                                bad(format!(
+                                    "call of function {} with wrong type arguments",
+                                    func.0
+                                ));
+                            }
+                            if *params != args.len() {
+                                bad(format!(
+                                    "call of function {} with {} arguments",
+                                    func.0,
+                                    args.len()
+                                ));
+                            }
+                            if !has_code {
+                                bad(format!("call of function {}, which has no code", func.0));
+                            }
+                        }
+                    },
+                    ExprKind::FnRef { func, targs } => match shapes.get(func.0 as usize) {
+                        None => bad(format!("function {} does not exist", func.0)),
+                        Some((tparams, _, _)) => {
+                            if *tparams != targs.len() || !targs.iter().all(known) {
+                                bad(format!(
+                                    "reference to function {} with wrong type arguments",
+                                    func.0
+                                ));
+                            }
+                        }
+                    },
+                    ExprKind::Struct { adt, .. } | ExprKind::Variant { adt, .. }
+                        if adt.0 as usize >= adts =>
+                    {
+                        bad(format!("type {} does not exist", adt.0));
+                    }
+                    _ => {}
+                }
+            });
+        }
+    }
+    if let Some(entry) = program.entry
+        && entry.0 as usize >= shapes.len()
+    {
+        problems.push("the entry function does not exist".to_string());
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        problems.truncate(10);
+        Err(problems.join("\n"))
+    }
+}

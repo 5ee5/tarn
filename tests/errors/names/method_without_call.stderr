@@ -1,0 +1,6 @@
+error: `List[Str]` has no field `len`
+ --> tests/errors/names/method_without_call.tarn:2:9
+  |
+2 |   words.len > 10
+  |         ^^^ this is a method
+help: call it with parentheses: `.len()`

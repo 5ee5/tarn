@@ -1,0 +1,6 @@
+fn same(pair: (Int, Int)) -> Bool {
+  match pair {
+    (a, a) => true
+    _ => false
+  }
+}

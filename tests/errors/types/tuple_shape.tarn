@@ -1,0 +1,8 @@
+fn pair() -> (Int, Str) => (1, "one")
+
+fn main(w: World) {
+  let (a, b, c) = pair()
+  let t: (Int, Int) = (1, 2, 3)
+  let u: (Int, Str) = ("one", 1)
+  w.out.print("{a} {b} {c} {t} {u}")
+}

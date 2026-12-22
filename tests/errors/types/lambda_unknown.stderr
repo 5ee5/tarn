@@ -1,0 +1,13 @@
+error: cannot tell what type `x` has
+ --> tests/errors/types/lambda_unknown.tarn:2:18
+  |
+2 |   let twice = fn(x) => x
+  |                  ^ nothing says what this is
+help: write the type, for example `x: Int`
+
+error: cannot call `len` here: the type of the value is not known yet
+ --> tests/errors/types/lambda_unknown.tarn:3:25
+  |
+3 |   let size = fn(s) => s.len()
+  |                         ^^^ which type's method is this?
+help: write the type where the value is declared, for example `let xs: List[Int] = []` or `fn(s: Str) => ...`

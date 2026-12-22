@@ -1,0 +1,13 @@
+error: cannot find `False`
+ --> tests/errors/names/true_upper.tarn:2:14
+  |
+2 |   var done = False
+  |              ^^^^^ not a type or a variant
+help: the booleans are written `true` and `false`
+
+error: cannot find `True`
+ --> tests/errors/names/true_upper.tarn:4:12
+  |
+4 |     done = True
+  |            ^^^^ not a type or a variant
+help: the booleans are written `true` and `false`

@@ -1,0 +1,13 @@
+fn name(day: Int) -> Str {
+  match day {
+    0 => "Sunday"
+    6 => "Saturday"
+  }
+}
+
+fn kind(word: Str) -> Int {
+  match word {
+    "yes" | "y" => 1
+    "no" | "n" => 0
+  }
+}

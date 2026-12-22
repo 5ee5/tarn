@@ -1,0 +1,8 @@
+fn kind(n: Int) -> Str {
+  match n {
+    "zero" => "nothing"
+    true => "one"
+    (a, b) => "pair"
+    _ => "many"
+  }
+}

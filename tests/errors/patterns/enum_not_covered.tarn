@@ -1,0 +1,13 @@
+enum Shape {
+  Circle(radius: Float)
+  Rect(w: Float, h: Float)
+  Triangle(a: Float, b: Float, c: Float)
+  Empty
+}
+
+fn area(s: Shape) -> Float {
+  match s {
+    Circle(r) => 3.14159 * r * r
+    Rect(w, h) => w * h
+  }
+}

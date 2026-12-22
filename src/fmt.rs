@@ -1155,8 +1155,34 @@ impl<'a> Formatter<'a> {
         let mut head_has_call = false;
         let mut hard: Vec<bool> = Vec::new();
         for (i, seg) in segments.iter().enumerate() {
+            // A comment before the name (`a. // why` and then the name on
+            // the next line) goes to the end of the line before `.name`.
+            let name_at = match &seg.kind {
+                ExprKind::Field { name, .. } => Some(name.span.lo),
+                ExprKind::TupleField { index_span, .. } => Some(index_span.lo),
+                _ => None,
+            };
+            let mut before: Vec<Doc> = Vec::new();
+            while let (Some(c), Some(at)) = (self.pending_comment(), name_at)
+                && c.span.lo < at
+            {
+                if before.is_empty() {
+                    before.push(Doc::Trailing(c.text.clone()));
+                } else {
+                    before.push(text(c.text.clone()));
+                }
+                before.push(Doc::Hard);
+                self.next += 1;
+            }
             let doc = match &seg.kind {
                 ExprKind::Field { name, .. } => text(format!(".{}", name.name)),
+                // `1 .5` is element 5 of `1`; without the space it would
+                // read as the number 1.5.
+                ExprKind::TupleField { index, .. }
+                    if i == 0 && matches!(cur.kind, ExprKind::Int(_)) =>
+                {
+                    text(format!(" .{index}"))
+                }
                 ExprKind::TupleField { index, .. } => text(format!(".{index}")),
                 ExprKind::Index { index, .. } => {
                     concat(vec![text("["), self.expr(index), text("]")])
@@ -1171,6 +1197,12 @@ impl<'a> Formatter<'a> {
                     self.call_args(args, list)
                 }
                 _ => text(""),
+            };
+            let doc = if before.is_empty() {
+                doc
+            } else {
+                before.push(doc);
+                indent(concat(before))
             };
             hard.push(has_hard(&doc));
             if !breakable {

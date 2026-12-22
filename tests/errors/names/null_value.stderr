@@ -1,0 +1,6 @@
+error: cannot find `null`
+ --> tests/errors/names/null_value.tarn:7:3
+  |
+7 |   null
+  |   ^^^^ not a Tarn value
+help: Tarn has no null: a value that may be missing has type `T?` and is `None` or `Some(value)`

@@ -1,0 +1,29 @@
+error: `+` needs two values of the same type
+ --> tests/errors/types/recursive_inference.tarn:4:26
+  |
+4 |   let n = apply(fn(x) => x + 1.5, 2)
+  |                          ^^^^^^^ `Int` on the left, `Float` on the right
+note: numbers are never converted automatically
+help: convert one side with `.to_float()` or `.to_int()`
+
+error: expected `fn(Int) -> Int`, found `fn(Str) -> Int`
+ --> tests/errors/types/recursive_inference.tarn:5:17
+  |
+5 |   let m = apply(fn(x: Str) => 1, 2)
+  |                 ^^^^^^^^^^^^^^^ this argument is `fn(Str) -> Int`
+note: `apply` is declared here
+ --> tests/errors/types/recursive_inference.tarn:1:4
+  |
+1 | fn apply(f: fn(Int) -> Int, x: Int) -> Int => f(x)
+  |    ^^^^^
+
+error: expected `fn(Int) -> Int`, found `Int`
+ --> tests/errors/types/recursive_inference.tarn:6:17
+  |
+6 |   let k = apply(3, 4)
+  |                 ^ this argument is `Int`
+note: `apply` is declared here
+ --> tests/errors/types/recursive_inference.tarn:1:4
+  |
+1 | fn apply(f: fn(Int) -> Int, x: Int) -> Int => f(x)
+  |    ^^^^^

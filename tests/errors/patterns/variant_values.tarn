@@ -1,0 +1,13 @@
+enum Shape {
+  Circle(radius: Float)
+  Empty
+}
+
+fn main(w: World) {
+  let a: Int? = Some
+  let b: Int? = None()
+  let c = Circle
+  let d = Empty(1.0)
+  let e = Circle(1.0, 2.0)
+  w.out.print("{a} {b} {c} {d} {e}")
+}

@@ -1,0 +1,6 @@
+fn size() -> Int => 3
+
+fn main() {
+  size() = 4
+  1 + 2 = 3
+}

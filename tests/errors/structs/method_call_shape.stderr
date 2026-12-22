@@ -1,0 +1,26 @@
+error: `push` is a method: it is called on a value
+  --> tests/errors/structs/method_call_shape.tarn:13:9
+   |
+13 |   Stack.push(1)
+   |         ^^^^ called on the type `Stack`
+help: write `value.push(...)`, where `value` is a `Stack`
+
+error: `new` is not a method: it takes no `self`
+  --> tests/errors/structs/method_call_shape.tarn:14:13
+   |
+14 |   let t = s.new()
+   |             ^^^ called on a value
+help: call it on the type: `Stack.new(...)`
+
+error: `Stack.new` cannot be used as a value
+  --> tests/errors/structs/method_call_shape.tarn:15:11
+   |
+15 |   let f = Stack.new
+   |           ^^^^^^^^^ a method or associated function is not a value
+help: call it, or wrap it in a lambda: `fn(x) => x.new()`
+
+error: `Stack` has no associated function `pop`
+  --> tests/errors/structs/method_call_shape.tarn:16:9
+   |
+16 |   Stack.pop()
+   |         ^^^ not found

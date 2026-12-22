@@ -1,0 +1,8 @@
+fn find(names: List[Str], wanted: Str) -> Str {
+  for name in names {
+    if name == wanted {
+      return name
+    }
+  }
+  null
+}

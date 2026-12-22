@@ -1,0 +1,3 @@
+fn first_len(words: List[Str]) -> Int {
+  words.first().len()
+}

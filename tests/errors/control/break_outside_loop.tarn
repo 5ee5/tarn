@@ -1,0 +1,10 @@
+fn main(w: World) {
+  break
+  for arg in w.args {
+    w.args.each(fn(a) {
+      if a == arg {
+        continue
+      }
+    })
+  }
+}

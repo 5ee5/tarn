@@ -1,0 +1,15 @@
+fn pick(n: Int) -> Int {
+  return n
+  n + 1
+}
+
+fn spin() -> Int {
+  while true {
+    break
+  }
+}
+
+fn never() -> Int {
+  while true {
+  }
+}

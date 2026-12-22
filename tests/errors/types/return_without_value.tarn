@@ -1,0 +1,6 @@
+fn first_word(text: Str) -> Str {
+  if text.is_empty() {
+    return
+  }
+  text.split(" ")[0]
+}

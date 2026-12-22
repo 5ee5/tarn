@@ -1,0 +1,5 @@
+error: function `helper` has no body
+ --> tests/errors/structs/no_body.tarn:1:4
+  |
+1 | fn helper(x: Int) -> Int
+  |    ^^^^^^ a body is `{ ... }` or `=> expression`

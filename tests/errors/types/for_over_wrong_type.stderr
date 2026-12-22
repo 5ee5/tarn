@@ -1,0 +1,20 @@
+error: cannot loop over a value of type `Str`
+ --> tests/errors/types/for_over_wrong_type.tarn:2:12
+  |
+2 |   for c in "hello" {
+  |            ^^^^^^^ not a list, a map or a range
+help: loop over its bytes with `.bytes()`, its characters with `.chars()`, or its lines with `.lines()`
+
+error: cannot loop over a value of type `Int`
+ --> tests/errors/types/for_over_wrong_type.tarn:5:12
+  |
+5 |   for i in 10 {
+  |            ^^ not a list, a map or a range
+help: to count, loop over a range: `for i in 0..n`
+
+error: cannot loop over a value of type `Str?`
+ --> tests/errors/types/for_over_wrong_type.tarn:8:14
+  |
+8 |   for arg in w.args.first() {
+  |              ^^^^^^^^^^^^^^ not a list, a map or a range
+help: to use the value inside an option, write `if let Some(x) = ...`

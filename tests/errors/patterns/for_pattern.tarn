@@ -1,0 +1,7 @@
+fn total(items: List[Int?]) -> Int {
+  var sum = 0
+  for Some(n) in items {
+    sum += n
+  }
+  sum
+}

@@ -1,0 +1,3 @@
+fn is_first(xs: List[Int], x: Int) -> Bool {
+  xs.first() == x
+}

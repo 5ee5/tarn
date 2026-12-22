@@ -1,0 +1,6 @@
+error: the pattern of a `for` loop must match every element
+ --> tests/errors/patterns/for_pattern.tarn:3:7
+  |
+3 |   for Some(n) in items {
+  |       ^^^^^^^ `None` is not matched
+help: bind the element to a name and use `match` or `if let` in the loop

@@ -1,0 +1,6 @@
+error: cannot find `avarage`
+  --> tests/errors/names/unknown_function.tarn:10:17
+   |
+10 |   w.out.print("{avarage([1.0, 2.0])}")
+   |                 ^^^^^^^ not found in this scope
+help: did you mean `average`?

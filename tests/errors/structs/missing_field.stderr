@@ -1,0 +1,10 @@
+error: missing fields `y`, `label` of `Point`
+ --> tests/errors/structs/missing_field.tarn:7:37
+  |
+7 | fn origin() -> Point => Point(x: 0.0)
+  |                                     ^ every field needs a value
+note: the struct is declared here
+ --> tests/errors/structs/missing_field.tarn:1:8
+  |
+1 | struct Point {
+  |        ^^^^^

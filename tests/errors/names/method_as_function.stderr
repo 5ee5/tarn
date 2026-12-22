@@ -1,0 +1,13 @@
+error: cannot find `len`
+ --> tests/errors/names/method_as_function.tarn:3:17
+  |
+3 |   w.out.print("{len(words)}")
+  |                 ^^^ not a function
+help: the length is a method: `value.len()`
+
+error: cannot find `push`
+ --> tests/errors/names/method_as_function.tarn:4:3
+  |
+4 |   push(words, "c")
+  |   ^^^^ not found in this scope
+help: `push` is a method of `List`: call it on a value, as in `value.push(...)`

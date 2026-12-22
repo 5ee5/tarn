@@ -1,0 +1,6 @@
+error: `self` is only available in methods
+ --> tests/errors/names/self_outside_method.tarn:5:9
+  |
+5 | fn bump(self) {
+  |         ^^^^ this function belongs to no type
+help: declare a method as `fn Type.name(self)`

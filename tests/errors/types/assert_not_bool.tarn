@@ -1,0 +1,7 @@
+test "numbers" {
+  let n = 3
+  assert n
+  assert n == 3, 42
+  assert n.to_float()
+  return 5
+}

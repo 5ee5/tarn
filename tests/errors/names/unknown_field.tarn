@@ -1,0 +1,6 @@
+struct Point {
+  x: Float
+  y: Float
+}
+
+fn depth(p: Point) -> Float => p.z

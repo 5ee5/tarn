@@ -1,0 +1,3 @@
+fn clean(line: Str) -> Str {
+  line.trimm().to_lowr()
+}

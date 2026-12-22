@@ -1,0 +1,6 @@
+struct Point {
+  x: Float
+  y: Float
+}
+
+fn make() -> Point => Point(x: 1.0, y: 2.0, z: 3.0, x: 4.0, yy: 5.0)

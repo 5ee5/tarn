@@ -143,3 +143,80 @@ reported, and an input that takes longer than 20 seconds aborts the run with the
 gives the `?` to the return type. The grammar in SPEC 2 now has `"(" type ")"`. The
 formatter writes the parentheses only where they are needed.
 
+
+## Phase 3
+
+**D27. The checker produces a typed tree that both backends run.** `src/hir.rs`: names are
+resolved to numbered locals and functions, every expression carries its type, and the
+conveniences of the surface language are gone: `?`, `if let`, `while let`, `let ... else`,
+compound assignment, map literals, map indexing, `for` over a map, string interpolation
+and `assert` are rewritten into calls, `match` and plain assignment. The interpreter and
+the native backend then implement one small language, which is the best protection for
+the rule that they must agree.
+
+**D28. `Option`, `Result` and `Map` are written in Tarn.** `std/prelude.tarn` declares
+them like any other type; the compiler finds them by name. `Map` is an insertion-ordered
+open-addressing hash table over two lists. Only the functions without a body in the
+standard library are built into the backends (about 50: memory, text, floats, system
+calls). Everything else in SPEC 14 is Tarn code that both backends run, so it cannot
+behave differently between them. The standard library is compiled into the `tarn` binary
+(`include_str!`), so the tool is one file.
+
+**D29. Built-in functions return plain values, not `Result`.** A built-in that can fail
+(reading a file, running a process) returns a simple value and leaves a Linux error number
+that `sys_errno()` reads; the Tarn code around it builds the `Result` and the message.
+This keeps the backends free of any knowledge of generic types.
+
+**D30. Where no value is wanted, the last expression's value is dropped.** SPEC 6.1 now
+says so. Without this rule `fn f(xs: List[Int]) { xs.pop() }` and a loop body ending in a
+call that returns something were type errors, and half of the phase 1 examples needed a
+`let _ =`. The alternative, an "unused value" error, was judged worse for small scripts.
+
+**D31. `while true` without `break` has type `Never`.** So a function whose body is an
+endless loop with `return` inside needs no dummy value after the loop.
+
+**D32. A variant is found through the expected type even when its enum is not in scope.**
+SPEC 3.3 said "one of those enums [in scope]". With `use shapes` (no braces) a
+`match shape { Circle(r) => ... }` would have needed `shapes.Shape.Circle` in every arm.
+Patterns never need qualification; the same now holds for `let s: shapes.Shape = Circle(1.0)`.
+
+**D33. The body of a function that contains a syntax error is not type-checked.** The
+parser's recovery can leave such a body in a shape the author never wrote, and type errors
+about it would be noise. Everything else in the file is checked. Signatures are always
+checked.
+
+**D34. One mistake, one message.** Three mechanisms: an expression that failed has the
+type "error", which fits everywhere and is never reported again; when two types fail to
+match, whatever was still unknown in them is given up, so "cannot tell what type" does not
+follow a mismatch; and the reachability and coverage checks of a `match` are skipped when
+one of its patterns is itself wrong. The price is that a second, independent mistake in
+the same expression can stay hidden until the first is fixed.
+
+**D35. Type arguments are never written at a call.** `first[Int](xs)` parses as indexing
+`first`, and the checker answers with "type arguments are not written in a call". The
+expected type and the arguments always decide; where they cannot, an annotation on the
+binding does (`let xs: List[Int] = []`).
+
+**D36. Runtime errors inside the standard library point at the user's call.** As SPEC 12
+requires. Both backends keep one "last call from user code into the standard library"
+position and report that, so the two agree without stack walking.
+
+**D37. `assert` is rewritten by the checker.** `assert a == b, msg` becomes: evaluate `a`
+and `b` once into temporaries, compare, and on failure call `assert_compare_failed` (in
+the prelude) with the source text of the condition, the message and both values. The
+message format is in SPEC 12.
+
+**D38. Small corrections to SPEC.md found while implementing it.** `test` is a keyword,
+so the parameters of `List.any`, `all` and `find` are named `check`. `Str.to_float`
+accepts `"3"`. `Fs.sub` restricts the path as written; it does not resolve symbolic links.
+`debug` prints `[path:line:column] text`. `"(a[b]{c})"` in `examples/stack.tarn` was an
+interpolation of `c`, which the checker rejected; the braces are now escaped.
+
+**D39. `tarn check DIR` checks programs, not files.** Every file is checked as a program
+root, but a file that another given file imports is reported only as part of that
+program. A module in a subdirectory names its neighbours from the program's root
+(`use util.marks`), so checking it on its own would look for `util/util/marks.tarn`.
+
+**D40. The parser and the checker do not repeat each other.** Missing parameter types and
+a misplaced `self` are syntax errors; the checker stays silent where the parser has
+already reported at the same position.

@@ -1,0 +1,19 @@
+error: `Point` has no field `z`
+ --> tests/errors/structs/unknown_field.tarn:6:45
+  |
+6 | fn make() -> Point => Point(x: 1.0, y: 2.0, z: 3.0, x: 4.0, yy: 5.0)
+  |                                             ^ no such field
+note: its fields are: x, y
+
+error: field `x` is given twice
+ --> tests/errors/structs/unknown_field.tarn:6:53
+  |
+6 | fn make() -> Point => Point(x: 1.0, y: 2.0, z: 3.0, x: 4.0, yy: 5.0)
+  |                                                     ^ already given
+
+error: `Point` has no field `yy`
+ --> tests/errors/structs/unknown_field.tarn:6:61
+  |
+6 | fn make() -> Point => Point(x: 1.0, y: 2.0, z: 3.0, x: 4.0, yy: 5.0)
+  |                                                             ^^ no such field
+note: its fields are: x, y

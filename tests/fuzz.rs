@@ -1,7 +1,9 @@
-//! Randomised tests for the lexer, parser and formatter.
+//! Randomised tests for the lexer, parser, formatter and type checker.
 //!
-//! - No input may crash or hang the parser, and every error it reports must
-//!   point inside the file.
+//! - No input may crash or hang the parser or the type checker, and every
+//!   error they report must point inside a file.
+//! - A program the type checker accepts is complete: every type in it is
+//!   known.
 //! - Whatever parses without errors must format to text that parses to the
 //!   same tree, keeps every comment, and does not change when formatted
 //!   again.
@@ -13,7 +15,8 @@ mod support;
 
 use std::path::Path;
 
-use support::{Rng, fuzz, programs, rounds, tarn_files};
+use support::{Rng, fuzz, programs, rounds, tarn_files, verify};
+use tarn::check;
 use tarn::diag;
 use tarn::fmt;
 use tarn::parser;
@@ -65,6 +68,36 @@ fn check_any(text: &str) {
     if parsed.errors.is_empty() {
         check_formatting(text);
     }
+}
+
+/// The type checker must accept any text: it reports errors with positions
+/// inside the files, and what it accepts is complete enough to run.
+/// `load` supplies the modules that the text imports.
+fn check_types_with(text: &str, load: check::Loader) {
+    let mut map = SourceMap::new();
+    let mut checked = check::check(&mut map, "fuzz.tarn", text, load);
+    for d in &checked.diags {
+        assert!(!d.message.is_empty());
+        let spans = std::iter::once(d.span).chain(d.notes.iter().filter_map(|n| n.span));
+        for span in spans {
+            assert!(
+                (span.file.0 as usize) < map.len(),
+                "a span names a file that does not exist"
+            );
+            check_span(span, &map.file(span.file).text);
+        }
+    }
+    let rendered = diag::render_all(&checked.diags, &map, false);
+    assert_eq!(rendered.is_empty(), checked.diags.is_empty());
+    if checked.diags.is_empty()
+        && let Err(problems) = verify(&mut checked.program)
+    {
+        panic!("the checker accepted a program that is not complete:\n{problems}");
+    }
+}
+
+fn check_types(text: &str) {
+    check_types_with(text, &|_| None);
 }
 
 /// The properties that hold for every input without syntax errors.
@@ -238,6 +271,7 @@ fn noise(seed: u64) -> String {
 fn corpus() -> Vec<String> {
     let mut files = tarn_files(Path::new("examples"));
     files.extend(tarn_files(Path::new("tests")));
+    files.extend(tarn_files(Path::new("std")));
     assert!(files.len() > 50);
     files
         .iter()
@@ -298,6 +332,37 @@ fn edited_programs_never_crash_the_parser() {
         rounds(3000),
         |seed| mutate(seed, &corpus),
         check_any,
+    );
+}
+
+#[test]
+fn random_characters_never_crash_the_checker() {
+    fuzz("noise", rounds(300), noise, check_types);
+}
+
+#[test]
+fn random_tokens_never_crash_the_checker() {
+    fuzz("soup", rounds(400), soup, check_types);
+}
+
+/// Edited programs are the hardest input for the checker: mostly right,
+/// wrong in a few places. Whatever they import is another edited program.
+#[test]
+fn edited_programs_never_crash_the_checker() {
+    let corpus = corpus();
+    fuzz(
+        "mutate",
+        rounds(600),
+        |seed| mutate(seed, &corpus),
+        |text| {
+            let load = |name: &str| {
+                let seed = name.bytes().fold(text.len() as u64, |h, b| {
+                    h.wrapping_mul(31).wrapping_add(u64::from(b))
+                });
+                Some((name.to_string(), mutate(seed, &corpus)))
+            };
+            check_types_with(text, &load);
+        },
     );
 }
 
@@ -375,6 +440,13 @@ fn generated_programs_parse_and_format() {
         );
         check_formatting(text);
     });
+}
+
+/// The generator knows the grammar, not the types: nearly all of its
+/// programs have type errors, and plenty of them.
+#[test]
+fn generated_programs_never_crash_the_checker() {
+    fuzz("generated", rounds(60), programs::program, check_types);
 }
 
 /// Long lines must be broken, unless they hold something that cannot be:

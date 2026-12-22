@@ -171,3 +171,21 @@ fn subtraction_never_starts_a_line() {
 fn syntax_errors_are_returned_not_formatted() {
     assert!(fmt::format_source("fn f( {").is_err());
 }
+
+/// Found by fuzzing: `1 .5` is element 5 of the value 1, and printing it as
+/// `1.5` would turn it into a number.
+#[test]
+fn an_integer_before_a_tuple_index_keeps_its_space() {
+    check("fn f() {\n  e = 1\t.5\n}\n", "fn f() {\n  e = 1 .5\n}\n");
+    check("fn f() {\n  e = x.0.1\n}\n", "fn f() {\n  e = x.0.1\n}\n");
+}
+
+/// Found by fuzzing: a comment between the dot and the name used to move
+/// into the argument list, where the next run laid it out differently.
+#[test]
+fn a_comment_before_a_method_name_stays_before_it() {
+    let want = "fn f() {\n  w // why\n    .t(\"\")\n}\n";
+    check("fn f() {\n  w. // why\n  t(\"\")\n}\n", want);
+    check(want, want);
+    check("fn f() {\n  w // why\n  .t(\"\")\n}\n", want);
+}

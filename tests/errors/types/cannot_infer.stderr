@@ -1,0 +1,20 @@
+error: cannot tell what type `items` has
+ --> tests/errors/types/cannot_infer.tarn:2:7
+  |
+2 |   let items = []
+  |       ^^^^^ this is a `List[_]`, where `_` is not known
+help: write the type, for example `items: List[Int]`
+
+error: cannot tell what type `table` has
+ --> tests/errors/types/cannot_infer.tarn:3:7
+  |
+3 |   let table = [:]
+  |       ^^^^^ this is a `Map[_, _]`, where `_` is not known
+help: write the type, for example `table: Map[Int, Int]`
+
+error: cannot tell what type `nothing` has
+ --> tests/errors/types/cannot_infer.tarn:4:7
+  |
+4 |   let nothing = None
+  |       ^^^^^^^ this is a `_?`, where `_` is not known
+help: write the type, for example `nothing: Int?`

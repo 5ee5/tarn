@@ -1,0 +1,56 @@
+error: string interpolation cannot be used in a constant
+ --> tests/errors/control/constants.tarn:3:12
+  |
+3 | let name = "tarn-{size}"
+  |            ^^^^^^^^^^^^^ not a constant expression
+note: a constant is a literal, another constant, or operators applied to those
+help: compute the value in a function instead
+
+error: a call cannot be used in a constant
+ --> tests/errors/control/constants.tarn:4:11
+  |
+4 | let now = clock()
+  |           ^^^^^^^ not a constant expression
+note: a constant is a literal, another constant, or operators applied to those
+help: compute the value in a function instead
+
+error: constant `a` depends on itself
+ --> tests/errors/control/constants.tarn:5:5
+  |
+5 | let a = b + 1
+  |     ^ its value needs its own value
+
+error: this constant cannot be computed: integer overflow in `+`
+ --> tests/errors/control/constants.tarn:7:12
+  |
+7 | let huge = 9223372036854775807 + 1
+  |            ^^^^^^^^^^^^^^^^^^^^^^^ fails when evaluated
+
+error: this constant cannot be computed: division by zero
+ --> tests/errors/control/constants.tarn:8:13
+  |
+8 | let ratio = 1 / 0
+  |             ^^^^^ fails when evaluated
+
+error: `+` needs two values of the same type
+ --> tests/errors/control/constants.tarn:9:13
+  |
+9 | let mixed = 1 + 2.5
+  |             ^^^^^^^ `Int` on the left, `Float` on the right
+
+error: expected `Int`, found `Bool`
+  --> tests/errors/control/constants.tarn:10:17
+   |
+10 | let flag: Int = true
+   |                 ^^^^ this is a `Bool`
+note: the constant is declared with this type
+  --> tests/errors/control/constants.tarn:10:11
+   |
+10 | let flag: Int = true
+   |           ^^^
+
+error: this constant cannot be computed: shift count 64 is out of range
+  --> tests/errors/control/constants.tarn:11:13
+   |
+11 | let shift = 1 << 64
+   |             ^^^^^^^ fails when evaluated
