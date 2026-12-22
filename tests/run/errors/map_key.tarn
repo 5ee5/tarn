@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let ages = ["ann": 31]
+  w.out.print("{ages["ann"]}")
+  w.out.print("{ages["bob"]}")
+}

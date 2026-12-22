@@ -1,0 +1,2 @@
+runtime error: n is 3, which is too many
+  at tests/run/errors/panic.tarn:3:5

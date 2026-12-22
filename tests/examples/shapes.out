@@ -1,0 +1,7 @@
+circle: 3.14
+rectangle: 6.00
+square: 4.00
+triangle: 6.00
+nothing: 0.00
+total area 19.142
+largest is Rect(2.0, 3.0)

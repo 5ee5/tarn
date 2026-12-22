@@ -1,0 +1,2 @@
+runtime error: assertion failed: ready
+  at tests/run/errors/assert_plain.tarn:4:3

@@ -1,0 +1,2 @@
+runtime error: shift count -1 is out of range
+  at tests/run/errors/shift_negative.tarn:3:17

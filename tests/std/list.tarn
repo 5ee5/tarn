@@ -1,0 +1,246 @@
+// List[T]: SPEC 14.4.
+
+test "literals, length and indexing" {
+  let xs = [10, 20, 30]
+  assert xs.len() == 3
+  assert xs[0] == 10
+  assert xs[2] == 30
+  assert not xs.is_empty()
+  let empty: List[Int] = []
+  assert empty.is_empty()
+  assert empty.len() == 0
+}
+
+test "push and pop" {
+  let xs: List[Int] = []
+  xs.push(1)
+  xs.push(2)
+  assert xs == [1, 2]
+  assert xs.pop() == Some(2)
+  assert xs.pop() == Some(1)
+  assert xs.pop() == None
+  assert xs.is_empty()
+}
+
+test "get, first and last" {
+  let xs = ["a", "b", "c"]
+  assert xs.get(0) == Some("a")
+  assert xs.get(2) == Some("c")
+  assert xs.get(3) == None
+  assert xs.get(-1) == None
+  assert xs.first() == Some("a")
+  assert xs.last() == Some("c")
+  let empty: List[Str] = []
+  assert empty.first() == None
+  assert empty.last() == None
+}
+
+test "assignment to an element" {
+  let xs = [1, 2, 3]
+  xs[1] = 20
+  xs[0] += 5
+  assert xs == [6, 20, 3]
+}
+
+test "insert and remove" {
+  let xs = [1, 2, 3]
+  xs.insert(0, 0)
+  xs.insert(4, 4)
+  xs.insert(2, 15)
+  assert xs == [0, 1, 15, 2, 3, 4]
+  assert xs.remove(2) == 15
+  assert xs.remove(0) == 0
+  assert xs.remove(3) == 4
+  assert xs == [1, 2, 3]
+  xs.clear()
+  assert xs == []
+}
+
+test "extend, slice and copy" {
+  let xs = [1, 2]
+  xs.extend([3, 4])
+  xs.extend([])
+  assert xs == [1, 2, 3, 4]
+  assert xs.slice(1, 3) == [2, 3]
+  assert xs.slice(0, 0) == []
+  assert xs.slice(4, 4) == []
+  let ys = xs.copy()
+  ys.push(5)
+  assert xs.len() == 4
+  assert ys.len() == 5
+  assert not same(xs, ys)
+  // A list can be extended by itself.
+  xs.extend(xs)
+  assert xs == [1, 2, 3, 4, 1, 2, 3, 4]
+}
+
+test "lists are shared, not copied" {
+  let xs = [1]
+  let ys = xs
+  ys.push(2)
+  assert xs == [1, 2]
+  assert same(xs, ys)
+}
+
+test "contains and index_of" {
+  let xs = ["a", "b", "c", "b"]
+  assert xs.contains("b")
+  assert not xs.contains("z")
+  assert xs.index_of("b") == Some(1)
+  assert xs.index_of("z") == None
+  assert [[1], [2]].contains([2])
+  assert [Some(1), None].index_of(None) == Some(1)
+}
+
+test "reverse" {
+  let xs = [1, 2, 3, 4]
+  xs.reverse()
+  assert xs == [4, 3, 2, 1]
+  let one = [1]
+  one.reverse()
+  assert one == [1]
+  let none: List[Int] = []
+  none.reverse()
+  assert none == []
+}
+
+test "sort" {
+  let xs = [3, 1, 2, 5, 4, 1]
+  xs.sort()
+  assert xs == [1, 1, 2, 3, 4, 5]
+  let words = ["pear", "Apple", "fig", "apple"]
+  words.sort()
+  assert words == ["Apple", "apple", "fig", "pear"]
+  let pairs = [(2, "b"), (1, "z"), (2, "a")]
+  pairs.sort()
+  assert pairs == [(1, "z"), (2, "a"), (2, "b")]
+  let none: List[Int] = []
+  none.sort()
+  assert none == []
+  let floats = [2.5, -1.0, 0.0]
+  floats.sort()
+  assert floats == [-1.0, 0.0, 2.5]
+}
+
+test "sort is stable" {
+  let people = [("bo", 30), ("al", 25), ("cy", 30), ("di", 25), ("ed", 30)]
+  people.sort_by(fn(a, b) => a.1 < b.1)
+  assert people == [("al", 25), ("di", 25), ("bo", 30), ("cy", 30), ("ed", 30)]
+  people.sort_by(fn(a, b) => a.0.len() > b.0.len())
+  assert people.len() == 5
+}
+
+test "sort a long list" {
+  let xs: List[Int] = []
+  var x = 12345
+  for i in 0..2000 {
+    x = (x * 1103515245 + 12345) % 2147483648
+    xs.push(x % 1000)
+  }
+  let ys = xs.copy()
+  ys.sort()
+  assert ys.len() == 2000
+  for i in 1..ys.len() {
+    assert ys[i - 1] <= ys[i]
+  }
+  var sum_before = 0
+  var sum_after = 0
+  for v in xs {
+    sum_before += v
+  }
+  for v in ys {
+    sum_after += v
+  }
+  assert sum_before == sum_after
+}
+
+test "map, filter and fold" {
+  let xs = [1, 2, 3, 4]
+  assert xs.map(fn(x) => x * x) == [1, 4, 9, 16]
+  assert xs.map(fn(x) => "{x}") == ["1", "2", "3", "4"]
+  assert xs.filter(fn(x) => x % 2 == 0) == [2, 4]
+  assert xs.fold(0, fn(a, x) => a + x) == 10
+  assert xs.fold("", fn(a, x) => a + str(x)) == "1234"
+  let none: List[Int] = []
+  assert none.map(fn(x) => x + 1) == []
+  assert none.fold(7, fn(a, x) => a + x) == 7
+}
+
+test "each, any, all and find" {
+  let xs = [1, 2, 3]
+  let seen: List[Int] = []
+  xs.each(fn(x) {
+    seen.push(x * 10)
+  })
+  assert seen == [10, 20, 30]
+  assert xs.any(fn(x) => x > 2)
+  assert not xs.any(fn(x) => x > 3)
+  assert xs.all(fn(x) => x > 0)
+  assert not xs.all(fn(x) => x > 1)
+  assert xs.find(fn(x) => x > 1) == Some(2)
+  assert xs.find(fn(x) => x > 5) == None
+  let none: List[Int] = []
+  assert not none.any(fn(x) => true)
+  assert none.all(fn(x) => false)
+}
+
+test "for loops" {
+  var total = 0
+  for x in [1, 2, 3] {
+    total += x
+  }
+  assert total == 6
+  var count = 0
+  for i in 0..5 {
+    count += i
+  }
+  assert count == 10
+  count = 0
+  for i in 1..=5 {
+    count += i
+  }
+  assert count == 15
+  for i in 5..5 {
+    count = -1
+  }
+  for i in 5..1 {
+    count = -1
+  }
+  assert count == 15
+  var pairs = ""
+  for (name, n) in [("a", 1), ("b", 2)] {
+    pairs += "{name}{n}"
+  }
+  assert pairs == "a1b2"
+}
+
+test "a list may grow while it is looped over" {
+  let xs = [1, 2, 3]
+  var seen = 0
+  for x in xs {
+    if x < 3 {
+      xs.push(x + 10)
+    }
+    seen += 1
+  }
+  assert seen == 5
+  assert xs == [1, 2, 3, 11, 12]
+}
+
+test "nested lists" {
+  let grid = [[1, 2], [3, 4]]
+  grid[1][0] = 30
+  grid[0].push(5)
+  assert grid == [[1, 2, 5], [30, 4]]
+  assert str(grid) == "[[1, 2, 5], [30, 4]]"
+  assert grid.map(fn(row) => row.len()) == [3, 2]
+}
+
+test "ordering of lists" {
+  assert [1, 2] < [1, 3]
+  assert [1, 2] < [1, 2, 0]
+  assert not ([1, 2] < [1, 2])
+  assert [2] > [1, 9, 9]
+  let empty: List[Int] = []
+  assert empty < [0]
+}

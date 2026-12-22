@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let s = "abc"
+  w.out.print("{s[0]}")
+  w.out.print("{s[3]}")
+}

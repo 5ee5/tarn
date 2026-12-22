@@ -1,0 +1,7 @@
+fn main(w: World) {
+  let rows = [[1, 2], []]
+  let firsts = rows.map(fn(row) {
+    row.first().unwrap()
+  })
+  w.out.print("{firsts}")
+}

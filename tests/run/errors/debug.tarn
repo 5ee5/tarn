@@ -1,0 +1,6 @@
+fn main(w: World) {
+  w.out.print("first")
+  debug([1, 2])
+  debug("text")
+  w.out.print("last")
+}

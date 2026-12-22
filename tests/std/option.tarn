@@ -1,0 +1,138 @@
+// Option and Result: SPEC 14.5, and the `?` operator (8).
+
+fn half(n: Int) -> Int? {
+  if n % 2 == 0 {
+    Some(n / 2)
+  } else {
+    None
+  }
+}
+
+fn quarter(n: Int) -> Int? {
+  let h = half(n)?
+  half(h)
+}
+
+fn parse(text: Str) -> Result[Int, Str] {
+  match text.to_int() {
+    Some(n) => Ok(n)
+    None => Err("not a number: {text}")
+  }
+}
+
+fn sum(a: Str, b: Str) -> Result[Int, Str] {
+  Ok(parse(a)? + parse(b)?)
+}
+
+test "option methods" {
+  let some = Some(3)
+  let none: Int? = None
+  assert some.is_some()
+  assert not some.is_none()
+  assert none.is_none()
+  assert some.unwrap() == 3
+  assert some.expect("there") == 3
+  assert some.unwrap_or(0) == 3
+  assert none.unwrap_or(0) == 0
+  assert some.map(fn(x) => x * 2) == Some(6)
+  assert none.map(fn(x) => x * 2) == None
+  assert some.map(fn(x) => "{x}") == Some("3")
+  assert some.ok_or("missing") == Ok(3)
+  assert none.ok_or("missing") == Err("missing")
+}
+
+test "result methods" {
+  let ok: Result[Int, Str] = Ok(3)
+  let err: Result[Int, Str] = Err("bad")
+  assert ok.is_ok()
+  assert not ok.is_err()
+  assert err.is_err()
+  assert ok.unwrap() == 3
+  assert ok.expect("fine") == 3
+  assert ok.unwrap_or(0) == 3
+  assert err.unwrap_or(0) == 0
+  assert ok.map(fn(x) => x + 1) == Ok(4)
+  assert err.map(fn(x) => x + 1) == Err("bad")
+  assert ok.map_err(fn(e) => e.len()) == Ok(3)
+  assert err.map_err(fn(e) => e.len()) == Err(3)
+  assert ok.ok() == Some(3)
+  assert err.ok() == None
+}
+
+test "? passes None up" {
+  assert quarter(8) == Some(2)
+  assert quarter(6) == None
+  assert quarter(5) == None
+}
+
+test "? passes Err up" {
+  assert sum("1", "2") == Ok(3)
+  assert sum("x", "2") == Err("not a number: x")
+  assert sum("1", "y") == Err("not a number: y")
+}
+
+test "if let and while let" {
+  var total = 0
+  if let Some(n) = half(10) {
+    total += n
+  }
+  if let Some(n) = half(3) {
+    total += 1000
+  } else {
+    total += 1
+  }
+  assert total == 6
+  let stack = [1, 2, 3]
+  var sum = 0
+  while let Some(top) = stack.pop() {
+    sum += top
+  }
+  assert sum == 6
+  assert stack.is_empty()
+}
+
+fn first_even(xs: List[Int]) -> Int {
+  for x in xs {
+    let Some(h) = half(x) else {
+      continue
+    }
+    return h
+  }
+  -1
+}
+
+test "let else" {
+  assert first_even([3, 5, 8, 10]) == 4
+  assert first_even([3, 5]) == -1
+}
+
+test "match on options and results" {
+  let text = match half(4) {
+    Some(0) => "zero"
+    Some(n) if n > 1 => "big {n}"
+    Some(_) => "one"
+    None => "odd"
+  }
+  assert text == "big 2"
+  let r: Result[Int?, Str] = Ok(None)
+  let shape = match r {
+    Ok(Some(_)) => 1
+    Ok(None) => 2
+    Err(_) => 3
+  }
+  assert shape == 2
+}
+
+test "ordering and text" {
+  let none: Int? = None
+  assert Some(1) < Some(2)
+  assert Some(100) < none
+  assert str(Some(1)) == "Some(1)"
+  assert str(none) == "None"
+  let ok: Result[Int, Str] = Ok(1)
+  let err: Result[Int, Str] = Err("e")
+  assert str(ok) == "Ok(1)"
+  assert str(err) == "Err(\"e\")"
+  assert ok < err
+  assert str(Some(Some(()))) == "Some(Some(()))"
+}

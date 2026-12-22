@@ -1,0 +1,151 @@
+// Str: SPEC 14.3. Positions and lengths are in bytes.
+
+test "length and indexing" {
+  assert "".len() == 0
+  assert "abc".len() == 3
+  assert "é".len() == 2
+  assert "abc"[0] == 'a'
+  assert "abc"[2] == 99
+  assert "".is_empty()
+  assert not " ".is_empty()
+}
+
+test "concatenation and interpolation" {
+  let name = "tarn"
+  assert "a" + "b" == "ab"
+  assert "" + "" == ""
+  assert "{name}!" == "tarn!"
+  assert "{name.len()} {1 + 2} {true} {1.5}" == "4 3 true 1.5"
+  assert "\{name\}" == "\{" + "name" + "\}"
+  assert "{"nested {name}"}" == "nested tarn"
+  assert "a\tb".len() == 3
+  assert "\x41\u{e9}" == "Aé"
+}
+
+test "slice" {
+  assert "hello".slice(1, 3) == "el"
+  assert "hello".slice(0, 5) == "hello"
+  assert "hello".slice(2, 2) == ""
+  assert "hello".slice(5, 5) == ""
+}
+
+test "searching" {
+  assert "hello".find("l") == Some(2)
+  assert "hello".find("lo") == Some(3)
+  assert "hello".find("x") == None
+  assert "hello".find("") == Some(0)
+  assert "".find("a") == None
+  assert "hello".contains("ell")
+  assert not "hello".contains("elo")
+  assert "hello".starts_with("he")
+  assert "hello".starts_with("")
+  assert not "hello".starts_with("hello!")
+  assert "hello".ends_with("llo")
+  assert not "hello".ends_with("hell")
+  assert "aaa".find("aa") == Some(0)
+}
+
+test "split and join" {
+  assert "a,b,c".split(",") == ["a", "b", "c"]
+  assert "a,,c".split(",") == ["a", "", "c"]
+  assert ",a,".split(",") == ["", "a", ""]
+  assert "abc".split(",") == ["abc"]
+  assert "".split(",") == [""]
+  assert "a--b--c".split("--") == ["a", "b", "c"]
+  assert ", ".join(["a", "b", "c"]) == "a, b, c"
+  assert ", ".join([]) == ""
+  assert "".join(["a", "b"]) == "ab"
+  assert "-".join(["only"]) == "only"
+}
+
+test "lines" {
+  assert "a\nb\nc".lines() == ["a", "b", "c"]
+  assert "a\nb\n".lines() == ["a", "b"]
+  assert "a\r\nb\r\n".lines() == ["a", "b"]
+  assert "a\n\nb".lines() == ["a", "", "b"]
+  assert "".lines() == []
+  assert "\n".lines() == [""]
+  assert "no newline".lines() == ["no newline"]
+}
+
+test "trimming" {
+  assert "  hi  ".trim() == "hi"
+  assert "\t\nhi\r\n".trim() == "hi"
+  assert "  hi  ".trim_start() == "hi  "
+  assert "  hi  ".trim_end() == "  hi"
+  assert "   ".trim() == ""
+  assert "".trim() == ""
+  assert "a b".trim() == "a b"
+}
+
+test "replace and repeat" {
+  assert "a-b-c".replace("-", "+") == "a+b+c"
+  assert "aaa".replace("aa", "b") == "ba"
+  assert "abc".replace("x", "y") == "abc"
+  assert "abc".replace("b", "") == "ac"
+  assert "ab".repeat(3) == "ababab"
+  assert "ab".repeat(0) == ""
+  assert "".repeat(5) == ""
+}
+
+test "case and padding" {
+  assert "Hello, World 1!".to_upper() == "HELLO, WORLD 1!"
+  assert "Hello, World 1!".to_lower() == "hello, world 1!"
+  assert "é".to_upper() == "é"
+  assert "ab".pad_left(5) == "   ab"
+  assert "ab".pad_right(5) == "ab   "
+  assert "abcdef".pad_left(3) == "abcdef"
+  assert "".pad_right(2) == "  "
+}
+
+test "to_int" {
+  assert "42".to_int() == Some(42)
+  assert "-42".to_int() == Some(-42)
+  assert "0".to_int() == Some(0)
+  assert "007".to_int() == Some(7)
+  assert "9223372036854775807".to_int() == Some(Int.max())
+  assert "-9223372036854775808".to_int() == Some(Int.min())
+  assert "9223372036854775808".to_int() == None
+  assert "-9223372036854775809".to_int() == None
+  assert "".to_int() == None
+  assert "-".to_int() == None
+  assert "+5".to_int() == None
+  assert "4 2".to_int() == None
+  assert "42a".to_int() == None
+  assert "0x10".to_int() == None
+  assert " 42".to_int() == None
+}
+
+test "bytes and chars" {
+  assert "abc".bytes() == [97, 98, 99]
+  assert "".bytes() == []
+  assert "é".bytes() == [195, 169]
+  assert "aé€😀".chars() == [97, 233, 8364, 128512]
+  assert "\xff".chars() == [65533]
+  assert "a\xc3".chars() == [97, 65533]
+  assert Str.from_bytes([104, 105]) == "hi"
+  assert Str.from_bytes([]) == ""
+  assert Str.from_chars([97, 233, 8364, 128512]) == "aé€😀"
+  assert Str.from_chars([55296]) == "\u{fffd}"
+  assert Str.from_chars([1114112]) == "\u{fffd}"
+  assert Str.from_chars("round trip ✓".chars()) == "round trip ✓"
+}
+
+test "comparison is by bytes" {
+  assert "a" < "b"
+  assert "a" < "ab"
+  assert "" < "a"
+  assert "B" < "a"
+  assert "abc" == "abc"
+  assert not ("abc" < "abc")
+  assert "abc" <= "abc"
+  assert max("apple", "pear") == "pear"
+}
+
+test "text of strings inside values is quoted" {
+  assert str("plain") == "plain"
+  assert str(["a", "b"]) == "[\"a\", \"b\"]"
+  assert str(Some("x")) == "Some(\"x\")"
+  assert str(("q\"uote", "back\\slash")) == "(\"q\\\"uote\", \"back\\\\slash\")"
+  assert str(["line\nbreak", "tab\t", "\x01"]) == "[\"line\\nbreak\", \"tab\\t\", \"\\x01\"]"
+}

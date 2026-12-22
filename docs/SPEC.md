@@ -583,8 +583,11 @@ by element (enum values must also be the same variant); maps are equal when they
 same keys with equal values, in any order. Two function values are equal only if they are
 the same object. `a != b` is `not (a == b)`.
 
-`same(a, b)` tests identity instead: it is `true` when `a` and `b` are the same object. For
-`Int`, `Float`, `Bool` and `()` it compares values (bit patterns for floats).
+`same(a, b)` tests identity instead: it is `true` when `a` and `b` are the same object.
+Every evaluation of a list or map literal, a struct construction, a tuple, a variant with
+fields or a lambda makes a new object. `Int`, `Float`, `Bool`, `Str`, `()` and variants
+without fields have no identity: for them `same` compares values (bit patterns for floats,
+bytes for strings).
 
 Comparing structures that contain themselves does not terminate.
 
@@ -648,9 +651,12 @@ runtime error: index 7 is out of bounds for a list of length 3
   at src/main.tarn:12:9
 ```
 
-The position is `path:line:column` of the operation, with the path as it was given to the
-toolchain. If the error is raised inside the standard library, the position is that of the
-call that entered the library.
+The position is `path:line:column` of the start of the expression or statement that
+failed, with the path as it was given to the toolchain. If the error is raised inside the
+standard library, the position is that of the innermost call from the program's own code
+into the library: for `xs.map(fn(x) => 10 / x)` a division by zero is reported at `10 / x`,
+and for `xs.map(fn(x) => x.unwrap())` a failing `unwrap` at `x.unwrap()`. A stack overflow
+is reported at a call that was being made when the stack ran out.
 
 | Cause | Message |
 |---|---|
@@ -662,8 +668,9 @@ call that entered the library.
 | missing map key | `key K is not in the map` (K as text, strings quoted) |
 | failed `assert` | `assertion failed: SOURCE`, or `assertion failed: SOURCE: MESSAGE`; for a comparison two more lines follow, `  left:  L` and `  right: R`, with the operand values as text (10.4) |
 | `panic(msg)` | `msg` |
-| `unwrap` and friends | see 14 |
-| ordering maps or functions | `values of type T cannot be ordered` |
+| `unwrap` and friends | see 14.5 |
+| arguments out of range | `slice A..B is out of bounds for a string of length M` (also `for a list`), `insert position N is out of bounds for a list of length M`, `byte value N is not in 0..=255`, `` `split` needs a separator that is not empty ``, `` `repeat` needs a count that is not negative, got N ``, `` `pow` needs an exponent that is not negative, got N `` |
+| ordering maps or functions | `maps cannot be ordered`, `functions cannot be ordered` |
 | float to integer | `float F does not fit in an Int` |
 | recursion too deep | `stack overflow` |
 | allocation failure | `out of memory` |
@@ -695,11 +702,24 @@ Code that is not given a capability cannot perform the matching kind of I/O.
 
 ### 13.3 Tests
 
-`tarn test path` runs every `test` block in the given file, or in all `.tarn` files under
-the given directory, each as if it were a function `fn() -> ()`. A test fails if it ends
-in a runtime error. The runner prints one line per test and a summary, and exits with
-status 1 if any test failed. Tests have no world; they build a `Sandbox` (14.6) when they
-need one.
+`tarn test PATH...` runs every `test` block in the given files, or in all `.tarn` files
+under the given directories, each as if it were a function `fn() -> ()`. Each file is
+checked as a program root; the tests of the modules it imports are not run with it. A test
+fails if it ends in a runtime error. The runner prints one line per test and a summary:
+
+```
+ok    tests/std/list.tarn: push and pop
+FAIL  tests/std/list.tarn: sort
+      assertion failed: xs == [1, 2]
+        left:  [2, 1]
+        right: [1, 2]
+      at tests/std/list.tarn:14:3
+
+2 tests: 1 passed, 1 failed
+```
+
+It exits with status 1 if any test failed or any file has errors. Tests have no world;
+they build a `Sandbox` (14.6) when they need one.
 
 ## 14 Standard library
 
@@ -861,7 +881,7 @@ they cannot be constructed outside `std.world` (3.4).
 | `Fs.list(path: Str) -> Result[List[Str], Str]` | entry names, sorted |
 | `Fs.make_dir(path: Str) -> Result[(), Str]` | |
 | `Fs.remove(path: Str) -> Result[(), Str]` | a file or an empty directory |
-| `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`; paths are relative to it and may not leave it. The restriction is on the path as written (`..` is refused); a symbolic link inside `dir` that points outside is followed |
+| `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`; paths are relative to it and may not leave it. The restriction is on the path as written: a leading `/` means `dir` itself, and a `..` that would climb above `dir` is refused. A symbolic link inside `dir` that points outside is followed |
 | `Fs.read_only() -> Fs` | the same file system without the writing operations |
 | `Proc.run(program: Str, args: List[Str]) -> Result[Output, Str]` | run to completion, capturing output |
 | `Clock.now_ms() -> Int` | milliseconds since the Unix epoch |
@@ -909,13 +929,15 @@ tarn run   FILE [ARGS...]     run with the interpreter (--native: compile, then 
 tarn build FILE [-o OUT]      compile to a static executable (--target linux | aetheros)
 tarn check PATH...            report errors without running
 tarn fmt   [--check] FILES    rewrite files in the standard style
-tarn test  PATH               run tests
+tarn test  PATH...            run tests
 tarn repl                     interactive session
 tarn lsp                      language server on standard input/output
 ```
 
 Diagnostics go to standard error. `check`, `run` and `build` exit with status 1 if the
-program has errors.
+program has errors, and every command exits with status 2 if it is used wrongly or a file
+cannot be read. `run` otherwise exits with the status of the program (13.1), which is 101
+after a runtime error (12).
 
 `tarn check` takes files and directories; a directory stands for every `.tarn` file below
 it. Each file is checked as the root of a program (3.1), together with the modules it

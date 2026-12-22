@@ -1,0 +1,10 @@
+// Standard output is buffered and standard error is not, but each stream
+// keeps its own order.
+fn main(w: World) {
+  w.out.write("a")
+  w.err.write("1")
+  w.out.write("b\n")
+  w.err.print("2")
+  w.out.flush()
+  w.out.print("c")
+}

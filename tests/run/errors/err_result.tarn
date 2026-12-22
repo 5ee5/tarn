@@ -1,0 +1,14 @@
+fn load(name: Str) -> Result[Int, Str] {
+  if name == "good" {
+    Ok(1)
+  } else {
+    Err("cannot load {name}")
+  }
+}
+
+fn main(w: World) -> Result[(), Str] {
+  w.out.print("{load("good")?}")
+  w.out.print("{load("bad")?}")
+  w.out.print("never")
+  Ok(())
+}

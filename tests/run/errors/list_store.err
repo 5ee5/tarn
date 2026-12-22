@@ -1,0 +1,2 @@
+runtime error: index 0 is out of bounds for a list of length 0
+  at tests/run/errors/list_store.tarn:3:3

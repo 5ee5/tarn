@@ -1,0 +1,2 @@
+runtime error: shift count 64 is out of range
+  at tests/run/errors/shift_range.tarn:4:17

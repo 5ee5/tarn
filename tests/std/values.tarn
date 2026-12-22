@@ -1,0 +1,258 @@
+// Structs, enums, tuples, closures and the universal operations (SPEC 10).
+
+struct Point {
+  x: Int
+  y: Int
+}
+
+struct Counter {
+  var count: Int
+  name: Str
+}
+
+enum Shape {
+  Dot
+  Circle(Float)
+  Rect(Float, Float)
+}
+
+enum Tree {
+  Leaf
+  Node(Tree, Int, Tree)
+}
+
+fn Point.sum(self) -> Int => self.x + self.y
+
+fn Counter.bump(self) -> Int {
+  self.count += 1
+  self.count
+}
+
+fn Tree.insert(self, value: Int) -> Tree {
+  match self {
+    Leaf => Node(Leaf, value, Leaf)
+    Node(l, v, r) => if value < v {
+      Node(l.insert(value), v, r)
+    } else {
+      Node(l, v, r.insert(value))
+    }
+  }
+}
+
+fn Tree.walk(self, out: List[Int]) {
+  if let Node(l, v, r) = self {
+    l.walk(out)
+    out.push(v)
+    r.walk(out)
+  }
+}
+
+test "structs" {
+  let p = Point(x: 1, y: 2)
+  assert p.x == 1
+  assert p.sum() == 3
+  assert p == Point(y: 2, x: 1)
+  assert p != Point(x: 1, y: 3)
+  assert str(p) == "Point(x: 1, y: 2)"
+  assert not same(p, Point(x: 1, y: 2))
+  assert same(p, p)
+}
+
+test "mutable fields are shared" {
+  let c = Counter(count: 0, name: "hits")
+  let d = c
+  assert c.bump() == 1
+  assert d.bump() == 2
+  d.count = 10
+  assert c.count == 10
+  assert str(c) == "Counter(count: 10, name: \"hits\")"
+}
+
+test "enums" {
+  let shapes = [Circle(1.5), Dot, Rect(2.0, 3.0)]
+  assert str(shapes) == "[Circle(1.5), Dot, Rect(2.0, 3.0)]"
+  assert shapes[1] == Dot
+  assert shapes[0] != Circle(2.5)
+  assert Dot < Circle(0.0)
+  assert Circle(9.0) < Rect(0.0, 0.0)
+  assert Rect(1.0, 2.0) < Rect(1.0, 3.0)
+  assert same(Dot, Dot)
+  shapes.sort()
+  assert shapes[0] == Dot
+}
+
+test "recursive enums" {
+  var tree = Leaf
+  for v in [5, 2, 8, 1, 9, 3] {
+    tree = tree.insert(v)
+  }
+  let out: List[Int] = []
+  tree.walk(out)
+  assert out == [1, 2, 3, 5, 8, 9]
+  assert Leaf.insert(1) == Node(Leaf, 1, Leaf)
+  assert str(Leaf.insert(1)) == "Node(Leaf, 1, Leaf)"
+}
+
+test "tuples" {
+  let t = (1, "two", 3.0)
+  assert t.0 == 1
+  assert t.1 == "two"
+  assert t == (1, "two", 3.0)
+  assert str(t) == "(1, \"two\", 3.0)"
+  let (a, b, _) = t
+  assert a == 1 and b == "two"
+  assert (1, 2) < (1, 3)
+  assert (1, 9) < (2, 0)
+  assert str(()) == "()"
+  assert () == ()
+}
+
+fn describe(p: (Int, Int)) -> Str {
+  match p {
+    (0, 0) => "origin"
+    (0, _) | (_, 0) => "axis"
+    (x, y) if x == y => "diagonal"
+    _ => "plane"
+  }
+}
+
+test "match" {
+  assert describe((0, 0)) == "origin"
+  assert describe((0, 5)) == "axis"
+  assert describe((5, 0)) == "axis"
+  assert describe((3, 3)) == "diagonal"
+  assert describe((3, 4)) == "plane"
+  let word = match "b" {
+    "a" => 1
+    "b" => 2
+    _ => 0
+  }
+  assert word == 2
+  let flag = match true {
+    true => "yes"
+    false => "no"
+  }
+  assert flag == "yes"
+}
+
+fn adder(n: Int) -> fn(Int) -> Int => fn(x) => x + n
+
+fn twice(f: fn(Int) -> Int, x: Int) -> Int => f(f(x))
+
+fn counter() -> fn() -> Int {
+  let state = [0]
+  fn() {
+    state[0] += 1
+    state[0]
+  }
+}
+
+fn double(x: Int) -> Int => x * 2
+
+test "closures" {
+  let add5 = adder(5)
+  assert add5(1) == 6
+  assert twice(add5, 0) == 10
+  assert twice(double, 3) == 12
+  let next = counter()
+  assert next() == 1
+  assert next() == 2
+  let other = counter()
+  assert other() == 1
+  assert next() == 3
+  let fs = [adder(1), adder(10), double]
+  assert fs.map(fn(f) => f(100)) == [101, 110, 200]
+}
+
+test "function equality is identity" {
+  let f = double
+  let g = double
+  assert f == g
+  assert same(f, g)
+  let a = adder(1)
+  assert a == a
+  assert a != adder(1)
+  assert str(f) == "<fn>"
+}
+
+test "equal values are the same map key" {
+  let m: Map[(Int, Str), Int] = [:]
+  m[(1, "a" + "b")] = 1
+  assert m[(1, "ab")] == 1
+  let points = [Point(x: 1, y: 2): "p"]
+  assert points[Point(x: 1, y: 2)] == "p"
+  assert points.get(Point(x: 2, y: 1)) == None
+  let shapes = [Circle(0.0): "zero", Dot: "dot"]
+  assert shapes[Circle(-0.0)] == "zero"
+  assert shapes[Dot] == "dot"
+  let fns = [double: "double"]
+  assert fns[double] == "double"
+}
+
+test "same on values that cannot change" {
+  let a = "text"
+  let b = a
+  assert same(a, b)
+  assert same("te" + "xt", a)
+  assert not same("text", "Text")
+  assert same(1, 1)
+  assert same(true, true)
+  assert not same(1, 2)
+  assert same((), ())
+  // Every construction of a value with fields is a new object.
+  assert not same(Some(1), Some(1))
+  assert not same((1, 2), (1, 2))
+  let pair = (1, 2)
+  assert same(pair, pair)
+  let none: Int? = None
+  assert same(none, None)
+}
+
+test "equality is structural and deep" {
+  let a = [[Point(x: 1, y: 2)], []]
+  let b = [[Point(x: 1, y: 2)], []]
+  assert a == b
+  b[1].push(Point(x: 0, y: 0))
+  assert a != b
+  let nan = 0.0 / 0.0
+  assert [nan] != [nan]
+  assert not ([nan] < [nan])
+}
+
+test "shadowing and blocks" {
+  let x = 1
+  let y = if x > 0 {
+    let x = x + 10
+    x * 2
+  } else {
+    0
+  }
+  assert x == 1
+  assert y == 22
+  var n = 0
+  while true {
+    n += 1
+    if n % 2 == 0 {
+      continue
+    }
+    if n > 6 {
+      break
+    }
+  }
+  assert n == 7
+}
+
+fn depth(n: Int) -> Int => if n == 0 { 0 } else { 1 + depth(n - 1) }
+
+test "deep recursion" {
+  assert depth(100000) == 100000
+}
+
+test "a long chain is freed without overflowing" {
+  var tree = Leaf
+  for i in 0..300000 {
+    tree = Node(tree, i, Leaf)
+  }
+  let list: List[List[Int]] = []
+  assert list.is_empty()
+}

@@ -1,0 +1,6 @@
+use lib.math
+
+fn main(w: World) {
+  w.out.print("{math.mean([2, 4])}")
+  w.out.print("{math.mean([])}")
+}

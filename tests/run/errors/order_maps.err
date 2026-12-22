@@ -1,0 +1,2 @@
+runtime error: maps cannot be ordered
+  at tests/run/errors/order_maps.tarn:4:17

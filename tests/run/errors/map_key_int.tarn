@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let names = [1: "one"]
+  names[2] += "!"
+  w.out.print("{names}")
+}

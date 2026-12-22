@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let nan = 0.0 / 0.0
+  w.out.print("{nan.to_int()}")
+}

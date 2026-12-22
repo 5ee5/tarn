@@ -1,0 +1,2 @@
+runtime error: key "bob" is not in the map
+  at tests/run/errors/map_key.tarn:4:17

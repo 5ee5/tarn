@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let xs = [1, 2]
+  xs[1] += 1
+  xs[2] += 1
+  w.out.print("{xs}")
+}

@@ -1,0 +1,4 @@
+fn main(w: World) {
+  w.out.print(Str.from_bytes([104, 105]))
+  w.out.print(Str.from_bytes([104, 256]))
+}

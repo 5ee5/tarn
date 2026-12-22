@@ -1,0 +1,9 @@
+top: three, size 3
+three
+two
+one
+empty pop: None
+"(a[b]{c})" balanced: true
+"(]" balanced: false
+"((" balanced: false
+"" balanced: true

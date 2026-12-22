@@ -1,0 +1,2 @@
+runtime error: integer overflow in `pow`
+  at tests/run/errors/overflow_pow.tarn:3:17

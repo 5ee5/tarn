@@ -1,0 +1,5 @@
+ok: example.org:8080, 3 retries
+failed: missing setting 'port'
+failed: 'port' should be a number, got 'eighty'
+failed: 'port' is out of range: 70000
+failed: no '=' in line: host example.org

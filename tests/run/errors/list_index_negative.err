@@ -1,0 +1,2 @@
+runtime error: index -1 is out of bounds for a list of length 3
+  at tests/run/errors/list_index_negative.tarn:4:17

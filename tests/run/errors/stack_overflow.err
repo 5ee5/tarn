@@ -1,0 +1,2 @@
+runtime error: stack overflow
+  at tests/run/errors/stack_overflow.tarn:1:30

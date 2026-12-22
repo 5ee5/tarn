@@ -1,0 +1,2 @@
+runtime error: integer overflow in `abs`
+  at tests/run/errors/overflow_abs.tarn:2:17

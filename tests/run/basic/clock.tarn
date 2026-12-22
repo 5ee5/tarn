@@ -1,0 +1,9 @@
+fn main(w: World) {
+  let before = w.clock.now_ms()
+  w.clock.sleep_ms(30)
+  let after = w.clock.now_ms()
+  // 2020-01-01 in milliseconds: the clock is the real one.
+  w.out.print("after 2020: {before > 1577836800000}")
+  w.out.print("slept at least 30 ms: {after - before >= 30}")
+  w.out.print("slept less than 5 s: {after - before < 5000}")
+}

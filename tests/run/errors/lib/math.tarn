@@ -1,0 +1,7 @@
+pub fn mean(xs: List[Int]) -> Int {
+  var total = 0
+  for x in xs {
+    total += x
+  }
+  total / xs.len()
+}

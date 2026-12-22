@@ -1,0 +1,12 @@
+fn check(n: Int) -> Int {
+  if n > 2 {
+    panic("n is {n}, which is too many")
+  }
+  n
+}
+
+fn main(w: World) {
+  for i in 0..5 {
+    w.out.print("{check(i)}")
+  }
+}

@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let xs = [1, 2, 0, 4]
+  let inverses = xs.map(fn(x) => 100 / x)
+  w.out.print("{inverses}")
+}

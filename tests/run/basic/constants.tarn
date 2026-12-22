@@ -1,0 +1,13 @@
+let limit = 3
+let greeting = "hello"
+let scale = 2.5 * 2.0
+let wide = limit * 100 + 1
+let loud = greeting + "!"
+let yes = not false and limit > 2
+
+fn main(w: World) {
+  for i in 0..limit {
+    w.out.print("{greeting} {scale * i.to_float()}")
+  }
+  w.out.print("{wide} {loud} {yes}")
+}

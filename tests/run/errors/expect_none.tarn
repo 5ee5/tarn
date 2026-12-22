@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let xs: List[Int] = []
+  w.out.print("{xs.first().expect("the list has a first element")}")
+}

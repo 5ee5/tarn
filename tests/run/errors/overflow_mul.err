@@ -1,0 +1,2 @@
+runtime error: integer overflow in `*`
+  at tests/run/errors/overflow_mul.tarn:4:9

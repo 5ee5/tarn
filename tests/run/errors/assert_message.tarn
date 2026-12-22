@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let count = 3
+  assert count < 3, "too many: {count}"
+}

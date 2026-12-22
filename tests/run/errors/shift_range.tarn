@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let n = 64
+  w.out.print("{1 << 63}")
+  w.out.print("{1 << n}")
+}

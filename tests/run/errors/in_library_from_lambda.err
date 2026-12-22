@@ -1,0 +1,2 @@
+runtime error: unwrap on None
+  at tests/run/errors/in_library_from_lambda.tarn:4:5

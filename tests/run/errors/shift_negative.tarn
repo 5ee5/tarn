@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let n = -1
+  w.out.print("{8 >> n}")
+}

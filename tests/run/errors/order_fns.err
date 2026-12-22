@@ -1,0 +1,2 @@
+runtime error: functions cannot be ordered
+  at tests/run/errors/order_fns.tarn:7:3

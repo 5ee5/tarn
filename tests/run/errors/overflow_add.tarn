@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let big = Int.max()
+  w.out.print("before")
+  w.out.print("{big + 1}")
+  w.out.print("after")
+}

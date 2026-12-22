@@ -1,0 +1,6 @@
+fn forever(n: Int) -> Int => forever(n + 1) + 1
+
+fn main(w: World) {
+  w.out.print("going down")
+  w.out.print("{forever(0)}")
+}

@@ -1,0 +1,3 @@
+code 0, out ["hello from a child\n"], err [""]
+code 7, out ["to-out\n"], err ["to-err\n"]
+failed: no-such-program-anywhere: no such file or directory

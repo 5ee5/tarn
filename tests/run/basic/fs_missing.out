@@ -1,0 +1,10 @@
+Err("tests/run/basic/no-such-file.txt: no such file or directory")
+Err("tests/run/basic: is a directory")
+Err("tests/run/basic/fs_missing.tarn: not a directory")
+true true
+false false
+Err("tests/run/basic/fs_missing.tarn/x: not a directory")
+true Err("../errors/panic.tarn: path leaves the sandbox")
+Err("tests/run/basic/never-written.txt: read-only file system")
+false
+["math.tarn"]

@@ -1,0 +1,2 @@
+runtime error: index 2 is out of bounds for a list of length 2
+  at tests/run/errors/list_remove.tarn:4:17

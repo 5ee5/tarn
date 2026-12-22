@@ -1,0 +1,2 @@
+runtime error: integer overflow in `+`
+  at tests/run/errors/overflow_compound.tarn:4:5

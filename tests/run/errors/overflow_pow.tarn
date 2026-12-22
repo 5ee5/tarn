@@ -1,0 +1,4 @@
+fn main(w: World) {
+  w.out.print("{2.pow(62)}")
+  w.out.print("{2.pow(63)}")
+}

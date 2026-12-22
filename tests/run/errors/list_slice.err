@@ -1,0 +1,2 @@
+runtime error: slice 1..4 is out of bounds for a list of length 3
+  at tests/run/errors/list_slice.tarn:3:17

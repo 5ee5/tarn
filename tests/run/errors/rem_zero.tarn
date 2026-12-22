@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let zero = 0
+  w.out.print("{7 % zero}")
+}

@@ -1,0 +1,9 @@
+fn main(w: World) {
+  var n = 0
+  while let Some(line) = w.input.read_line() {
+    n += 1
+    w.out.print("{n}: [{line}] {line.len()}")
+  }
+  w.out.print("end after {n} lines")
+  assert w.input.read_line() == None
+}

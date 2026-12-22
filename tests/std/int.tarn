@@ -1,0 +1,84 @@
+// Int: arithmetic, the methods of SPEC 14.2, and text.
+
+test "arithmetic follows the usual rules" {
+  assert 7 + 3 == 10
+  assert 7 - 10 == -3
+  assert 6 * 7 == 42
+  assert 7 / 2 == 3
+  assert -7 / 2 == -3
+  assert 7 % 3 == 1
+  assert -7 % 3 == -1
+  assert 7 % -3 == 1
+  assert 2 + 3 * 4 == 14
+  assert (2 + 3) * 4 == 20
+  assert -(3 - 5) == 2
+}
+
+test "bit operations" {
+  assert 0b1100 & 0b1010 == 0b1000
+  assert 0b1100 | 0b1010 == 0b1110
+  assert 0b1100 ^ 0b1010 == 0b0110
+  assert ~0 == -1
+  assert 1 << 10 == 1024
+  assert -16 >> 2 == -4
+  assert 1 << 63 == Int.min()
+  assert 3 << 63 == Int.min()
+  assert 0xff == 255
+}
+
+test "comparison" {
+  assert 1 < 2
+  assert not (2 < 1)
+  assert 2 <= 2
+  assert 3 > 2
+  assert 3 >= 3
+  assert 1 != 2
+  assert min(3, 5) == 3
+  assert max(3, 5) == 5
+  assert min(-1, -1) == -1
+}
+
+test "limits" {
+  assert Int.max() == 9223372036854775807
+  assert Int.min() == -9223372036854775808
+  assert Int.max().wrap_add(1) == Int.min()
+  assert Int.min().wrap_sub(1) == Int.max()
+  assert Int.max().wrap_mul(2) == -2
+}
+
+test "abs and pow" {
+  assert (-5).abs() == 5
+  assert 5.abs() == 5
+  assert 0.abs() == 0
+  assert 2.pow(10) == 1024
+  assert 2.pow(0) == 1
+  assert 0.pow(0) == 1
+  assert (-3).pow(3) == -27
+  assert 10.pow(18) == 1000000000000000000
+  assert 2.pow(62) == 4611686018427387904
+  assert (-2).pow(63) == Int.min()
+  assert 1.pow(1000000) == 1
+  assert (-1).pow(1000001) == -1
+}
+
+test "conversion" {
+  assert 3.to_float() == 3.0
+  assert (-3).to_float() == -3.0
+  assert 255.to_hex() == "ff"
+  assert 0.to_hex() == "0"
+  assert 4096.to_hex() == "1000"
+  assert (-1).to_hex() == "ffffffffffffffff"
+  assert Int.min().to_hex() == "8000000000000000"
+  assert Int.max().to_hex() == "7fffffffffffffff"
+}
+
+test "text" {
+  assert str(0) == "0"
+  assert str(-42) == "-42"
+  assert str(Int.max()) == "9223372036854775807"
+  assert str(Int.min()) == "-9223372036854775808"
+  assert "{1 + 1}" == "2"
+  assert 'a' == 97
+  assert '\n' == 10
+  assert 'é' == 233
+}

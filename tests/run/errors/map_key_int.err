@@ -1,0 +1,2 @@
+runtime error: key 2 is not in the map
+  at tests/run/errors/map_key_int.tarn:3:3

@@ -1,0 +1,5 @@
+fn main(w: World) {
+  w.out.print("{w.input.read_line()}")
+  w.out.print("[{w.input.read_all()}]")
+  w.out.print("{w.input.lines()}")
+}

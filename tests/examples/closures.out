@@ -1,0 +1,7 @@
+add5(1) = 6, add10(1) = 11
+<49>
+third call gives 3
+evens [4, 2, 6]
+squares [9, 1, 16, 1, 25, 81, 4, 36]
+sum 31, any > 8: true
+below 4: [3, 1, 1, 2]

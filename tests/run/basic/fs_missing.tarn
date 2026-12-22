@@ -1,0 +1,18 @@
+fn main(w: World) {
+  let fs = w.fs
+  w.out.print("{fs.read("tests/run/basic/no-such-file.txt")}")
+  w.out.print("{fs.read("tests/run/basic")}")
+  w.out.print("{fs.list("tests/run/basic/fs_missing.tarn")}")
+  w.out.print("{fs.exists("tests/run/basic/fs_missing.tarn")} {fs.is_dir("tests/run/basic")}")
+  w.out.print("{fs.exists("tests/run/nope")} {fs.is_dir("tests/run/basic/fs_missing.tarn")}")
+  w.out.print("{fs.read("tests/run/basic/fs_missing.tarn/x")}")
+  let jail = fs.sub("tests/run/basic")
+  w.out.print("{jail.exists("fs_missing.tarn")} {jail.read("../errors/panic.tarn")}")
+  let ro = fs.read_only()
+  w.out.print("{ro.write("tests/run/basic/never-written.txt", "x")}")
+  w.out.print("{fs.exists("tests/run/basic/never-written.txt")}")
+  match fs.list("tests/run/errors/lib") {
+    Ok(names) => w.out.print("{names}")
+    Err(e) => w.out.print(e)
+  }
+}

@@ -1,0 +1,2 @@
+runtime error: index 3 is out of bounds for a string of length 3
+  at tests/run/errors/str_index.tarn:4:17

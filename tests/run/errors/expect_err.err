@@ -1,0 +1,2 @@
+runtime error: reading the count: [1, 2]
+  at tests/run/errors/expect_err.tarn:3:17

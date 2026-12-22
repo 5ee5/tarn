@@ -1,0 +1,2 @@
+runtime error: division by zero
+  at tests/run/errors/div_zero.tarn:1:36

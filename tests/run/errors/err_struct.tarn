@@ -1,0 +1,8 @@
+struct Problem {
+  code: Int
+  what: Str
+}
+
+fn main() -> Result[(), Problem] {
+  Err(Problem(code: 7, what: "broken"))
+}

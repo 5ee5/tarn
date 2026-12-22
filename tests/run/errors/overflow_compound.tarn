@@ -1,0 +1,7 @@
+fn main(w: World) {
+  var total = Int.max() - 2
+  for i in 0..5 {
+    total += 1
+    w.out.print("{total}")
+  }
+}

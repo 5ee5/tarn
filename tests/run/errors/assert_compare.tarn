@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let got = ["a", "b"]
+  assert got == ["a", "c"]
+}

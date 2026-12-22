@@ -1,0 +1,2 @@
+runtime error: unwrap on Err("no luck")
+  at tests/run/errors/unwrap_err.tarn:3:17

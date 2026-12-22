@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let small = Int.min()
+  w.out.print("{small - 1}")
+}

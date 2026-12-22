@@ -1,0 +1,145 @@
+// The world, tested through a Sandbox (SPEC 14.6).
+
+fn greet(w: World) {
+  w.out.print("hello")
+  w.out.write("a")
+  w.out.write("b\n")
+  w.err.print("oops")
+}
+
+test "output is captured" {
+  let box = Sandbox.new()
+  greet(box.world)
+  assert box.output() == "hello\nab\n"
+  assert box.errors() == "oops\n"
+}
+
+test "input" {
+  let box = Sandbox.new()
+  assert box.world.input.read_line() == None
+  box.set_input("one\ntwo\r\n\nlast")
+  assert box.world.input.read_line() == Some("one")
+  assert box.world.input.read_line() == Some("two")
+  assert box.world.input.read_line() == Some("")
+  assert box.world.input.read_line() == Some("last")
+  assert box.world.input.read_line() == None
+  box.set_input("a\nb\nc\n")
+  assert box.world.input.read_line() == Some("a")
+  assert box.world.input.read_all() == "b\nc\n"
+  assert box.world.input.read_all() == ""
+  box.set_input("x\ny\n")
+  assert box.world.input.lines() == ["x", "y"]
+}
+
+test "arguments and environment" {
+  let box = Sandbox.new()
+  assert box.world.args == []
+  box.world.args.push("--flag")
+  assert box.world.args == ["--flag"]
+  assert box.world.env.get("HOME") == None
+  box.set_env("HOME", "/home/me")
+  assert box.world.env.get("HOME") == Some("/home/me")
+}
+
+test "files" {
+  let box = Sandbox.new()
+  let fs = box.world.fs
+  assert not fs.exists("notes.txt")
+  assert fs.read("notes.txt") == Err("notes.txt: no such file or directory")
+  assert fs.write("notes.txt", "one\n") == Ok(())
+  assert fs.exists("notes.txt")
+  assert not fs.is_dir("notes.txt")
+  assert fs.read("notes.txt") == Ok("one\n")
+  assert fs.append("notes.txt", "two\n") == Ok(())
+  assert fs.read("notes.txt") == Ok("one\ntwo\n")
+  assert fs.write("notes.txt", "new") == Ok(())
+  assert fs.read("notes.txt") == Ok("new")
+  assert fs.append("fresh.txt", "x") == Ok(())
+  assert fs.read("fresh.txt") == Ok("x")
+  assert fs.remove("notes.txt") == Ok(())
+  assert not fs.exists("notes.txt")
+  assert fs.remove("notes.txt") == Err("notes.txt: no such file or directory")
+}
+
+test "directories" {
+  let box = Sandbox.new()
+  let fs = box.world.fs
+  assert fs.make_dir("src") == Ok(())
+  assert fs.is_dir("src")
+  assert fs.exists("src")
+  assert fs.make_dir("src") == Err("src: already exists")
+  assert fs.write("src/b.txt", "b") == Ok(())
+  assert fs.write("src/a.txt", "a") == Ok(())
+  assert fs.make_dir("src/deep") == Ok(())
+  assert fs.list("src") == Ok(["a.txt", "b.txt", "deep"])
+  assert fs.list("missing") == Err("missing: no such file or directory")
+  assert fs.list("src/a.txt") == Err("src/a.txt: not a directory")
+  assert fs.read("src") == Err("src: is a directory")
+  assert fs.write("src", "x") == Err("src: is a directory")
+  assert fs.write("nowhere/a.txt", "x") == Err("nowhere/a.txt: no such file or directory")
+  assert fs.remove("src") == Err("src: directory not empty")
+  assert fs.remove("src/deep") == Ok(())
+  assert fs.remove("src/a.txt") == Ok(())
+  assert fs.remove("src/b.txt") == Ok(())
+  assert fs.remove("src") == Ok(())
+  assert not fs.exists("src")
+  assert fs.list("") == Ok([])
+}
+
+test "a sub file system cannot be left" {
+  let box = Sandbox.new()
+  let fs = box.world.fs
+  assert fs.make_dir("data") == Ok(())
+  assert fs.write("secret.txt", "s") == Ok(())
+  assert fs.write("data/in.txt", "in") == Ok(())
+  let data = fs.sub("data")
+  assert data.read("in.txt") == Ok("in")
+  assert data.read("../secret.txt") == Err("../secret.txt: path leaves the sandbox")
+  // A leading `/` is the directory itself, as after a change of root.
+  assert data.read("/secret.txt") == Err("/secret.txt: no such file or directory")
+  assert data.read("/in.txt") == Ok("in")
+  assert data.read("./x/../in.txt") == Ok("in")
+  assert data.read("a/../../secret.txt") == Err("a/../../secret.txt: path leaves the sandbox")
+  assert data.write("out.txt", "out") == Ok(())
+  assert fs.read("data/out.txt") == Ok("out")
+  assert data.list("") == Ok(["in.txt", "out.txt"])
+  assert data.exists("in.txt")
+  assert not data.exists("../secret.txt")
+}
+
+test "a read-only file system refuses writes" {
+  let box = Sandbox.new()
+  let fs = box.world.fs
+  assert fs.write("a.txt", "a") == Ok(())
+  let ro = fs.read_only()
+  assert ro.read("a.txt") == Ok("a")
+  assert ro.write("a.txt", "b") == Err("a.txt: read-only file system")
+  assert ro.append("a.txt", "b") == Err("a.txt: read-only file system")
+  assert ro.remove("a.txt") == Err("a.txt: read-only file system")
+  assert ro.make_dir("d") == Err("d: read-only file system")
+  assert ro.sub("").write("x", "y") == Err("x: read-only file system")
+  assert fs.read("a.txt") == Ok("a")
+}
+
+test "the sandbox clock moves only by sleeping" {
+  let box = Sandbox.new()
+  let clock = box.world.clock
+  assert clock.now_ms() == 0
+  clock.sleep_ms(250)
+  clock.sleep_ms(50)
+  assert clock.now_ms() == 300
+}
+
+test "the sandbox runs no programs" {
+  let box = Sandbox.new()
+  assert box.world.proc.run("ls", []).is_err()
+}
+
+test "two sandboxes share nothing" {
+  let a = Sandbox.new()
+  let b = Sandbox.new()
+  a.world.out.print("a")
+  assert a.world.fs.write("f", "1") == Ok(())
+  assert b.output() == ""
+  assert not b.world.fs.exists("f")
+}

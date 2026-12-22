@@ -220,3 +220,58 @@ program. A module in a subdirectory names its neighbours from the program's root
 **D40. The parser and the checker do not repeat each other.** Missing parameter types and
 a misplaced `self` are syntax errors; the checker stays silent where the parser has
 already reported at the same position.
+
+**D41. The interpreter walks the typed tree and ignores the types.** Values describe
+themselves (a struct value carries its type's id, a list its length), so `==`, `<`, text
+and hashing work on any value without type information, and generic functions need no
+instantiation. Options, results and maps are ordinary enum and struct values; the three
+`Map` hooks in the prelude are called for `==`, text and hashing of a map. The interpreter
+is written to be obviously right, not fast: the native backend is tested against it.
+
+**D42. Ordering maps or functions: the message names no type.** SPEC 12 said `values of
+type T cannot be ordered`. The check happens at run time on a value, possibly deep inside
+a list of tuples, where only "this is a map" or "this is a function" is known. The
+messages are now `maps cannot be ordered` and `functions cannot be ordered`; SPEC 12 is
+updated.
+
+**D43. Strings and fieldless variants have no identity.** `same` on two strings compares
+their bytes, as it compares the values of numbers. Strings cannot change, so identity was
+only an accident of the implementation: a literal, a slice and a constant-folded string
+would have differed between the two backends. Everything that can be told apart by
+mutation, or is built from fields, keeps identity, and SPEC 10.1 now says which
+expressions make a new object.
+
+**D44. Runtime error positions are the start of the failing expression.** For `a + b` the
+start of `a`, for `xs[i]` the start of `xs`, for a compound assignment the start of the
+statement. One rule, easy to reproduce in the native backend, and the message names the
+operation anyway. A stack overflow is reported at the call being made.
+
+**D45. One shared implementation of number text and of the math functions.** Float to
+text (shortest round-trip), `fixed`, float parsing and string quoting live in
+`src/text.rs`, written without the standard library so the native runtime can include the
+same file. `sqrt`, `pow`, `exp`, `ln`, `sin`, `cos` and rounding come from the `libm`
+crate in both backends. The backends therefore agree to the last bit, on any machine.
+
+**D46. Program stack: 1 GiB reserved, overflow found by address.** The interpreter runs
+on a thread whose stack size it knows and compares the address of a local variable with a
+floor before every call and every recursive step of `==`, `<`, text and hashing. Freeing
+a long chain of objects is done with a work list, not by recursion. Development builds
+use `opt-level = 1`: without it the interpreter's frames are about ten times larger
+(16,000 nested Tarn calls instead of 250,000) and the tests ten times slower.
+
+**D47. `Fs.sub`: a leading `/` is the directory itself.** `sub("data").read("/x")` reads
+`data/x`, as after a change of root. Only a `..` that would climb above the directory is
+refused (`a/../b` is fine). SPEC 14.6 said "`..` is refused", which was stricter than the
+implementation and than it needs to be.
+
+**D48. Exit statuses of the toolchain.** 0 success; 1 the program has errors, a test
+failed, or `fmt --check` found unformatted files; 2 wrong usage or an unreadable file;
+101 a runtime error; otherwise the status the program returned. `tarn test` prints `ok` /
+`FAIL` lines on standard output in the format now given in SPEC 13.3.
+
+**D49. Tests of the language are written in the language where possible.** `tests/std/`
+holds `test` blocks run by `tarn test`; `tests/run/` holds whole programs with their
+expected output, error output and exit status; `tests/examples/` holds the same for the
+programs in `examples/`. The Rust harness (`tests/programs.rs`) runs all of them through
+the binary. `hash` is not part of the public library (SPEC 14.1 lists no such function),
+so hashing is tested through map keys.

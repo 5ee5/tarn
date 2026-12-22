@@ -1,0 +1,2 @@
+runtime error: byte value 256 is not in 0..=255
+  at tests/run/errors/from_bytes.tarn:3:15

@@ -1,0 +1,7 @@
+fn main(w: World) {
+  w.out.print("{w.args.len()} arguments")
+  let shouted = w.args.map(fn(a) => a.to_upper())
+  for i in 0..shouted.len() {
+    w.out.print("{i}: [{shouted[i]}]")
+  }
+}

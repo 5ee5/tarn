@@ -1,0 +1,2 @@
+runtime error: `repeat` needs a count that is not negative, got -1
+  at tests/run/errors/repeat_negative.tarn:2:15

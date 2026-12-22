@@ -1,0 +1,4 @@
+fn main(w: World) -> Int {
+  w.out.print("leaving with 3")
+  3
+}

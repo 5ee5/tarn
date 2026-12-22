@@ -1,0 +1,4 @@
+runtime error: assertion failed: count < 3: too many: 3
+  left:  3
+  right: 3
+  at tests/run/errors/assert_message.tarn:3:3

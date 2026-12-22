@@ -1,0 +1,13 @@
+fn main(w: World) -> Result[(), Str] {
+  let echo = w.proc.run("echo", ["hello", "from a child"])?
+  w.out.print("code {echo.code}, out {repr_of(echo.out)}, err {repr_of(echo.err)}")
+  let sh = w.proc.run("sh", ["-c", "echo to-out; echo to-err >&2; exit 7"])?
+  w.out.print("code {sh.code}, out {repr_of(sh.out)}, err {repr_of(sh.err)}")
+  match w.proc.run("no-such-program-anywhere", []) {
+    Ok(o) => w.out.print("ran? {o.code}")
+    Err(e) => w.out.print("failed: {e}")
+  }
+  Ok(())
+}
+
+fn repr_of(text: Str) -> Str => str([text])

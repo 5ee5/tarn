@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let a = ["k": 1]
+  let b = ["k": 2]
+  w.out.print("{a < b}")
+}

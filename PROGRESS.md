@@ -4,8 +4,8 @@
 |---|---|---|
 | 1 | DESIGN.md, SPEC.md, 15 example programs | done (e89fbe4) |
 | 2 | Lexer, parser, formatter | done (b95ba71) |
-| 3 | Type checker, diagnostics, 60+ error snapshots | done |
-| 4 | Interpreter, `run`, `repl`, `test` | not started |
+| 3 | Type checker, diagnostics, 60+ error snapshots | done (431fdfd) |
+| 4 | Interpreter, `run`, `repl`, `test` | interpreter, `run` and `test` done; `repl` in progress |
 | 5 | Native backend (Cranelift) and runtime | not started |
 | 6 | Standard library | not started |
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | not started |
@@ -163,3 +163,30 @@ Changes to SPEC.md in this phase: 3.3 (variant lookup through the expected type)
 (dropped values), 6.4 (`while true`), 6.8 and 12 (`assert` output), 7.4, 9 (no type
 arguments at calls), 14 (`check` parameter name, `to_float`, `debug`, `Fs.sub`), 15
 (`tarn check PATH...`).
+
+**Phase 4, first part (2026-12-22).** The interpreter, `tarn run` and `tarn test`.
+
+- `src/interp.rs`: a tree-walking interpreter over the checked tree. All intrinsics of
+  the standard library (text, lists, files, processes, clock, environment, arguments) are
+  implemented on the host. Runtime errors carry `path:line:column`, flush standard output
+  first and exit with status 101.
+- `src/text.rs`: number formatting and parsing shared with the future native runtime.
+- `tarn run FILE [ARGS...]` and `tarn test PATH...`.
+- Tests: 90 `test` blocks in Tarn (`tests/std/`: Int, Float, Str, List, Map, Option and
+  Result, values and closures, the world through a `Sandbox`); 64 whole programs with
+  recorded output (`tests/run/`: 51 runtime-error and exit-status cases, 13 programs that
+  use real input, arguments, processes, files and the clock) plus the 15 examples
+  (`tests/examples/`); command-line tests for `run` and `test`.
+
+The standard library had never been executed before this phase. All 15 examples ran
+correctly at the first attempt and the library passed its tests without a fix: the type
+checker and the phase 3 review of the library did their job. What the tests did find:
+
+- Three tests of mine assumed things the spec does not say (a public `hash`, nested
+  named functions, a block as a value). The tests were corrected, not the language.
+- `Fs.sub`: the spec said "`..` is refused"; the library refuses only a `..` that leaves
+  the directory, and treats a leading `/` as the directory itself. The spec was the one
+  that was wrong (D47).
+- Unoptimised builds overflowed the 1 GiB stack at about 16,000 nested calls (D46).
+
+Not yet done in this phase: `tarn repl`.

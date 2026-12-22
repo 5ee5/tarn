@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let xs = [1, 2, 3]
+  w.out.print("{xs.remove(0)}")
+  w.out.print("{xs.remove(2)}")
+}

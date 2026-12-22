@@ -1,0 +1,7 @@
+1 + 2 * 3 = 7.0
+(1 + 2) * 3 = 9.0
+-(4 - 6) / 0.5 = 4.0
+2 * (3 + : error: unexpected end of input
+7 / (2 - 2): error: division by zero
+3 $ 4: error: unexpected character '$' at column 3
+1 2: error: unexpected input after the expression

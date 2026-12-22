@@ -1,0 +1,9 @@
+// More output than any buffer holds, to see that nothing is lost or reordered.
+fn main(w: World) {
+  var sum = 0
+  for i in 0..20000 {
+    w.out.print("line {i} {"x".repeat(i % 50)}")
+    sum += i
+  }
+  w.out.print("sum {sum}")
+}

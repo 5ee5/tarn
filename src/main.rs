@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use tarn::check;
 use tarn::diag;
 use tarn::fmt;
+use tarn::interp;
 use tarn::source::SourceMap;
 
 const USAGE: &str = "\
@@ -17,12 +18,23 @@ usage:
                                  (PATH may be a directory, or - for standard input)
   tarn check PATH...             report syntax and type errors without running
                                  (each file is a program; a directory is searched)
+  tarn run   FILE [ARGS...]      run a program with the interpreter
+  tarn test  PATH...             run the `test` blocks of files and directories
 
-not available yet: run, build, test, repl, lsp
+not available yet: build, repl, lsp
 ";
 
 fn main() -> ExitCode {
-    tarn::stack::with_deep_stack(run)
+    // Commands that run a program need a stack as deep as its recursion.
+    let runs = matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("run" | "test" | "repl")
+    );
+    if runs {
+        tarn::stack::with_stack(tarn::stack::RUN_STACK_BYTES, run)
+    } else {
+        tarn::stack::with_deep_stack(run)
+    }
 }
 
 fn run() -> ExitCode {
@@ -43,7 +55,9 @@ fn run() -> ExitCode {
             println!("tarn {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        "run" | "build" | "test" | "repl" | "lsp" => {
+        "run" => cmd_run(rest),
+        "test" => cmd_test(rest),
+        "build" | "repl" | "lsp" => {
             eprintln!("tarn: `{command}` is not available yet");
             ExitCode::from(2)
         }
@@ -159,6 +173,126 @@ fn cmd_fmt(args: &[String]) -> ExitCode {
 
 /// Checks each file as the root of a program. A module that several of the
 /// files import is reported once.
+/// Checks the program in `path` and prints its errors. The error value is
+/// the exit status: 2 if the file cannot be read, 1 if it has errors.
+fn load_program(command: &str, path: &Path, map: &mut SourceMap) -> Result<check::Checked, u8> {
+    let checked = match check::check_file(map, path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("tarn {command}: {e}");
+            return Err(2);
+        }
+    };
+    let errors: Vec<_> = checked.diags.iter().filter(|d| d.is_error()).collect();
+    if errors.is_empty() {
+        return Ok(checked);
+    }
+    for (i, d) in errors.iter().enumerate() {
+        if i > 0 {
+            eprintln!();
+        }
+        eprint!("{}", d.render(map, use_color()));
+    }
+    let count = errors.len();
+    eprintln!("\n{count} error{}", if count == 1 { "" } else { "s" });
+    Err(1)
+}
+
+/// Ends the process with the status the program asked for. The operating
+/// system keeps the low 8 bits.
+fn exit_with(status: i64) -> ! {
+    std::process::exit((status & 0xff) as i32)
+}
+
+fn cmd_run(args: &[String]) -> ExitCode {
+    let Some(file) = args.first() else {
+        eprintln!("tarn run: no file given");
+        return ExitCode::from(2);
+    };
+    let mut map = SourceMap::new();
+    let checked = match load_program("run", Path::new(file), &mut map) {
+        Ok(c) => c,
+        Err(status) => return ExitCode::from(status),
+    };
+    if checked.program.entry.is_none() {
+        eprintln!("tarn run: {file} has no `main` function");
+        return ExitCode::from(1);
+    }
+    let mut machine = interp::Interp::new(&checked.program, &map, args[1..].to_vec());
+    let status = match machine.run_entry() {
+        Ok(status) => status,
+        Err(e) => {
+            machine.flush();
+            eprint!("{}", machine.report(&e));
+            101
+        }
+    };
+    exit_with(status)
+}
+
+fn cmd_test(args: &[String]) -> ExitCode {
+    if args.is_empty() {
+        eprintln!("tarn test: no files given");
+        return ExitCode::from(2);
+    }
+    let files = match collect_files(args) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("tarn test: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let (mut passed, mut failed, mut broken) = (0, 0, 0);
+    for path in files {
+        let mut map = SourceMap::new();
+        let checked = match load_program("test", &path, &mut map) {
+            Ok(c) => c,
+            Err(2) => return ExitCode::from(2),
+            Err(_) => {
+                broken += 1;
+                continue;
+            }
+        };
+        let mut machine = interp::Interp::new(&checked.program, &map, Vec::new());
+        // Only the tests of the file itself, not those of what it imports.
+        let tests = checked
+            .program
+            .tests
+            .iter()
+            .filter(|t| t.span.file == checked.root_file);
+        for test in tests {
+            let result = machine.run_fn(test.func, Vec::new());
+            machine.flush();
+            match result {
+                Ok(_) => {
+                    passed += 1;
+                    println!("ok    {}: {}", path.display(), test.name);
+                }
+                Err(e) => {
+                    failed += 1;
+                    println!("FAIL  {}: {}", path.display(), test.name);
+                    for line in e.message.lines() {
+                        println!("      {line}");
+                    }
+                    println!("      at {}", machine.position(e.span));
+                }
+            }
+        }
+    }
+    let total = passed + failed;
+    println!(
+        "\n{total} test{}: {passed} passed, {failed} failed",
+        if total == 1 { "" } else { "s" }
+    );
+    if broken > 0 {
+        println!(
+            "{broken} file{} could not be checked",
+            if broken == 1 { "" } else { "s" }
+        );
+    }
+    ExitCode::from(if failed > 0 || broken > 0 { 1 } else { 0 })
+}
+
 fn cmd_check(args: &[String]) -> ExitCode {
     if args.is_empty() {
         eprintln!("tarn check: no files given");

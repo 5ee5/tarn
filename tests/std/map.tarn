@@ -1,0 +1,150 @@
+// Map[K, V]: SPEC 14.4. Maps keep insertion order.
+
+test "literals and lookup" {
+  let ages = ["ann": 31, "bob": 27]
+  assert ages.len() == 2
+  assert ages["ann"] == 31
+  assert ages.get("bob") == Some(27)
+  assert ages.get("cy") == None
+  assert ages.get_or("cy", 0) == 0
+  assert ages.get_or("ann", 0) == 31
+  assert ages.has("ann")
+  assert not ages.has("cy")
+  let empty: Map[Str, Int] = [:]
+  assert empty.is_empty()
+  assert empty.len() == 0
+  assert not ages.is_empty()
+}
+
+test "set and assignment" {
+  let m: Map[Str, Int] = [:]
+  m["a"] = 1
+  m.set("b", 2)
+  m["a"] = 10
+  m["b"] += 5
+  assert m == ["a": 10, "b": 7]
+  assert m.len() == 2
+}
+
+test "insertion order is kept" {
+  let m: Map[Str, Int] = [:]
+  m["z"] = 1
+  m["a"] = 2
+  m["m"] = 3
+  assert m.keys() == ["z", "a", "m"]
+  assert m.values() == [1, 2, 3]
+  assert m.entries() == [("z", 1), ("a", 2), ("m", 3)]
+  // Setting an existing key keeps its position.
+  m["z"] = 9
+  assert m.keys() == ["z", "a", "m"]
+  // Removing a key and setting it again puts it at the end.
+  assert m.remove("z") == Some(9)
+  m["z"] = 1
+  assert m.keys() == ["a", "m", "z"]
+}
+
+test "remove and clear" {
+  let m = [1: "one", 2: "two", 3: "three"]
+  assert m.remove(2) == Some("two")
+  assert m.remove(2) == None
+  assert m.len() == 2
+  assert m.keys() == [1, 3]
+  assert not m.has(2)
+  m.clear()
+  assert m.is_empty()
+  assert m.get(1) == None
+  m[4] = "four"
+  assert m.keys() == [4]
+}
+
+test "many keys" {
+  let m: Map[Int, Int] = [:]
+  for i in 0..5000 {
+    m[i * 7919 % 10007] = i
+  }
+  assert m.len() == 5000
+  for i in 0..5000 {
+    assert m[i * 7919 % 10007] == i
+  }
+  for i in 0..5000 {
+    if i % 2 == 0 {
+      assert m.remove(i * 7919 % 10007) == Some(i)
+    }
+  }
+  assert m.len() == 2500
+  for i in 0..5000 {
+    assert m.has(i * 7919 % 10007) == (i % 2 == 1)
+  }
+  let keys = m.keys()
+  assert keys.len() == 2500
+  assert keys[0] == 7919
+}
+
+test "for over a map" {
+  let m = ["a": 1, "b": 2, "c": 3]
+  var seen = ""
+  var total = 0
+  for (k, v) in m {
+    seen += k
+    total += v
+  }
+  assert seen == "abc"
+  assert total == 6
+}
+
+test "keys of every kind" {
+  let by_pair = [(1, "a"): "x", (1, "b"): "y"]
+  assert by_pair[(1, "b")] == "y"
+  let by_list = [[1, 2]: "a", [2, 1]: "b"]
+  assert by_list[[2, 1]] == "b"
+  assert by_list.get([1]) == None
+  let by_option = [Some(1): "one", None: "none"]
+  assert by_option[None] == "none"
+  let by_bool = [true: 1, false: 0]
+  assert by_bool[false] == 0
+  let by_float = [0.0: "zero", 1.5: "x"]
+  assert by_float[-0.0] == "zero"
+  let by_map = [["a": 1]: "first"]
+  assert by_map[["a": 1]] == "first"
+}
+
+test "equality ignores order" {
+  let a = ["x": 1, "y": 2]
+  let b = ["y": 2, "x": 1]
+  assert a == b
+  assert a != ["x": 1]
+  assert a != ["x": 1, "y": 3]
+  assert a != ["x": 1, "z": 2]
+  let empty: Map[Str, Int] = [:]
+  assert empty == [:]
+  // Equal maps are the same key, whatever their order.
+  let by_map = [a: "found"]
+  assert by_map[b] == "found"
+}
+
+test "text" {
+  assert str(["a": 1, "b": 2]) == "[\"a\": 1, \"b\": 2]"
+  let empty: Map[Str, Int] = [:]
+  assert str(empty) == "[:]"
+  assert str([1: [true]]) == "[1: [true]]"
+}
+
+test "maps are shared, not copied" {
+  let a = ["k": 1]
+  let b = a
+  b["k"] = 2
+  assert a["k"] == 2
+  assert same(a, b)
+  assert not same(a, ["k": 2])
+}
+
+test "map of lists" {
+  let groups: Map[Int, List[Str]] = [:]
+  for word in ["a", "bb", "cc", "d", "eee"] {
+    if not groups.has(word.len()) {
+      groups[word.len()] = []
+    }
+    groups[word.len()].push(word)
+  }
+  assert groups == [1: ["a", "d"], 2: ["bb", "cc"], 3: ["eee"]]
+}

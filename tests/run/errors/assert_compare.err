@@ -1,0 +1,4 @@
+runtime error: assertion failed: got == ["a", "c"]
+  left:  ["a", "b"]
+  right: ["a", "c"]
+  at tests/run/errors/assert_compare.tarn:3:3

@@ -1,0 +1,2 @@
+runtime error: float NaN does not fit in an Int
+  at tests/run/errors/float_to_int_nan.tarn:3:17

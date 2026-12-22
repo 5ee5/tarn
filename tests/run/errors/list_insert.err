@@ -1,0 +1,2 @@
+runtime error: insert position 5 is out of bounds for a list of length 4
+  at tests/run/errors/list_insert.tarn:4:3

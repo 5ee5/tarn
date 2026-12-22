@@ -1,0 +1,7 @@
+fn main(w: World) {
+  let first = w.input.read_line()
+  let rest = w.input.read_all()
+  w.out.print("first: {first}")
+  w.out.print("rest has {rest.len()} bytes and {rest.lines().len()} lines")
+  w.out.write(rest)
+}

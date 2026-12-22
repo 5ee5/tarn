@@ -1,0 +1,2 @@
+runtime error: slice 3..9 is out of bounds for a string of length 5
+  at tests/run/errors/str_slice.tarn:4:15

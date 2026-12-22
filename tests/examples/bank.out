@@ -1,0 +1,7 @@
+moved 30 from alice to bob
+refused: bob has only 50
+refused: no account for carol
+refused: amount must be positive
+alice 70, bob 50, transfers 1
+  alice: opened with 100
+  alice: sent 30 to bob

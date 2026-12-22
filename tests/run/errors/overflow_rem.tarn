@@ -1,0 +1,5 @@
+fn main(w: World) {
+  let small = Int.min()
+  let minus = -1
+  w.out.print("{small % minus}")
+}

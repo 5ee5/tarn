@@ -1,0 +1,2 @@
+runtime error: unwrap on None
+  at tests/run/errors/unwrap_none.tarn:3:17

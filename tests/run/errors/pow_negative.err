@@ -1,0 +1,2 @@
+runtime error: `pow` needs an exponent that is not negative, got -1
+  at tests/run/errors/pow_negative.tarn:2:17

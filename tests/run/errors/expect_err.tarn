@@ -1,0 +1,4 @@
+fn main(w: World) {
+  let r: Result[Int, List[Int]] = Err([1, 2])
+  w.out.print("{r.expect("reading the count")}")
+}

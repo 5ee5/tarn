@@ -1,0 +1,4 @@
+fn main(w: World) {
+  w.out.print("{1e18.to_int()}")
+  w.out.print("{1e19.to_int()}")
+}

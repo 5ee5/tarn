@@ -15,3 +15,13 @@ path = "src/main.rs"
 [profile.release]
 opt-level = 3
 debug = false
+
+[dependencies]
+libm = "0.2.16"
+
+# The interpreter recurses once per nested expression. Without optimisation
+# its stack frames are about ten times larger and the tests ten times slower,
+# so development builds are lightly optimised. Overflow checks and debug
+# assertions stay on.
+[profile.dev]
+opt-level = 1

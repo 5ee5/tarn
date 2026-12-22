@@ -1,0 +1,2 @@
+runtime error: the list has a first element
+  at tests/run/errors/expect_none.tarn:3:17

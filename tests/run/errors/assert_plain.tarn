@@ -1,0 +1,6 @@
+fn main(w: World) {
+  let ready = false
+  w.out.print("start")
+  assert ready
+  w.out.print("never")
+}

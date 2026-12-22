@@ -1,0 +1,9 @@
+fn one() -> Int => 1
+
+fn two() -> Int => 2
+
+fn main(w: World) {
+  let fs = [two, one]
+  fs.sort()
+  w.out.print("{fs.len()}")
+}
