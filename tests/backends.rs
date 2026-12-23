@@ -12,8 +12,10 @@
 
 mod support;
 
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use support::{fuzz, rounds, typed};
 use tarn::check;
@@ -26,17 +28,72 @@ struct Outcome {
     code: i32,
 }
 
+/// How long one run of a generated program may take. They take
+/// milliseconds: every loop the generator writes is bounded. A program that
+/// the shrinker has cut a piece out of may have lost the `k += 1` of its
+/// loop, and must not hold the test up for ever.
+const TIME_LIMIT: Duration = Duration::from_secs(10);
+
 fn run(dir: &PathBuf, native: bool) -> Outcome {
+    let which = if native { "compiled" } else { "interpreted" };
+    // Into files: nobody reads a pipe while the program is waited for.
+    let file = |end: &str| {
+        let path = dir.join(format!("{which}.{end}"));
+        (std::fs::File::create(&path).expect("create a file"), path)
+    };
+    let ((out, out_path), (err, err_path)) = (file("out"), file("err"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
     command.current_dir(dir).arg("run");
     if native {
         command.arg("--native").env("TARN_LEAKS", "1");
     }
-    let output = command.arg("program.tarn").output().expect("run tarn");
+    // A group of its own: `tarn run --native` starts the compiled program
+    // as a child, and that is the one to stop.
+    let mut child = command
+        .arg("program.tarn")
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .spawn()
+        .expect("run tarn");
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait for tarn") {
+            break status;
+        }
+        if started.elapsed() > TIME_LIMIT {
+            unsafe extern "C" {
+                fn kill(pid: i32, signal: i32) -> i32;
+            }
+            const SIGKILL: i32 = 9;
+            let group = -(child.id() as i32);
+            // SAFETY: a system call with two numbers; the negative one
+            // names the group that was made for this child above.
+            unsafe {
+                kill(group, SIGKILL);
+            }
+            let _ = child.wait();
+            // Signal 0 asks whether anything of the group is left.
+            let gone = (0..1000).any(|_| {
+                std::thread::sleep(Duration::from_millis(2));
+                unsafe { kill(group, 0) != 0 }
+            });
+            panic!(
+                "the {which} program did not end within {} seconds{}",
+                TIME_LIMIT.as_secs(),
+                if gone { "" } else { ", and is still running" }
+            );
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let read = |path: &PathBuf| {
+        String::from_utf8_lossy(&std::fs::read(path).expect("read the output")).into_owned()
+    };
     Outcome {
-        out: String::from_utf8_lossy(&output.stdout).into_owned(),
-        err: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code().unwrap_or(-1),
+        out: read(&out_path),
+        err: read(&err_path),
+        code: status.code().unwrap_or(-1),
     }
 }
 
@@ -108,6 +165,37 @@ fn compare(name: &str, text: &str) {
         clipped(&interpreted.err),
         clipped(&compiled.err)
     );
+}
+
+/// A program that never ends is stopped, on either backend, and nothing of
+/// it is left running.
+#[test]
+fn a_program_that_never_ends_is_stopped() {
+    let text =
+        "fn main(w: World) {\n  var k = 0\n  while k < 1 {\n  }\n  w.out.print(\"{k}\")\n}\n";
+    for native in [false, true] {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("backends-endless-{native}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create a directory");
+        std::fs::write(dir.join("program.tarn"), text).expect("write the program");
+        let started = Instant::now();
+        let stopped = std::panic::catch_unwind(|| run(&dir, native));
+        let message = match stopped {
+            Ok(_) => panic!("an endless program ended"),
+            Err(payload) => payload
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        assert!(message.contains("did not end within"), "{message}");
+        assert!(
+            started.elapsed() < TIME_LIMIT * 3,
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(!message.contains("still running"), "{message}");
+        std::fs::remove_dir_all(&dir).expect("remove the directory");
+    }
 }
 
 #[test]

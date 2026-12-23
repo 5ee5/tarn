@@ -546,3 +546,11 @@ faults did, and all are mended (D80, SPEC 5.7 and 16).
 Known gaps: a type that is large without generics (thirty bindings that each pair the
 one before) still makes the checker itself build 2^30 type nodes; the limit of 10,000
 parts is only looked at for the arguments of instances.
+
+**A time limit for generated programs (2026-12-23).** `tests/backends.rs` gave a run no
+limit, and the shrinker keeps the watchdog quiet: when the backends really differed, a
+shrunk program that had lost the `k += 1` of its loop ran for ever and the suite with
+it. A run now has 10 seconds, after which the whole process group is stopped (the
+compiled program is a child of `tarn run --native`) and the run counts as a failure of
+another kind, which the shrinker does not follow.
+`a_program_that_never_ends_is_stopped` tries it on both backends.
