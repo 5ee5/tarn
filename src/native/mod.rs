@@ -99,7 +99,7 @@ struct Policy {
 
 const POLICY: Policy = Policy {
     tuples: true,
-    lang: false,
+    lang: true,
     enums: false,
 };
 
