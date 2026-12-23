@@ -10,8 +10,8 @@
 | 6 | Standard library | done (088ca56) |
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | done (66b59c2) |
 | 8 | Language server, tree-sitter grammar | done (f9b8be7) |
-| 9 | AetherOS target, boot in QEMU | done |
-| – | Fuzzing, leak checks, benchmarks | fuzzing of parser, formatter, type checker and session done; backends compared on generated programs; leak and double-free checks in the test suite; benchmarks not started |
+| 9 | AetherOS target, boot in QEMU | done (949e343) |
+| – | Fuzzing, leak checks, benchmarks | done: parser, formatter, type checker, session and language server fuzzed; backends compared on generated programs; leak and double-free checks in the test suite; five programs timed against C and Python (docs/BENCHMARKS.md) |
 
 ## Log
 
@@ -393,4 +393,33 @@ reference-count check there; the clock is right to a few percent. The test passe
 without testing anything where QEMU, UEFI firmware or the AetherOS sources are missing,
 and says which. Only QEMU with KVM was tried, not real hardware and not QEMU without
 KVM.
+
+**Benchmarks (2026-12-23).** `bench/` has five programs in Tarn, C and Python and a
+script that builds them, checks that all versions print the same, and times them;
+`docs/BENCHMARKS.md` has the numbers and what explains them. In short: compiled Tarn
+takes 2.9 to 5.8 times as long as C (`gcc -O2`) on calls, a sieve, floating point and
+word counting, and 0.8 times as long on allocation; it is 1.6 to 32 times faster than
+Python; the interpreter is 2 to 13 times slower than Python.
+
+Known and not done, in the order I would do them:
+
+- `List.filled` pushes element by element and the list grows by doubling: half the time
+  of the sieve and 50 MiB more than needed. It wants an intrinsic that allocates once.
+- `Option`, `Result` and tuples are heap objects. The Lox interpreter of phase 7 pays
+  for an `Ok` on every evaluated expression (about 1 s per million loop iterations).
+- A list of structs is a list of pointers, with a reference count touched on every
+  `xs[i]`; borrowing the element for the length of a statement would avoid that.
+- A large object gets fresh pages from the system each time and gives them back when
+  freed; a small cache of freed pages would avoid the page faults (2 s of system time
+  in the memory test of phase 9).
+- The interpreter is a plain tree walker with the standard library interpreted too.
+
+Also added: a README.
+
+**State at the end.** All nine phases are done and committed; nothing is pushed. Every
+check passes: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (and
+clippy on the runtime for both systems), `cargo test`, `tarn fmt --check` and `tarn
+test tests/std` on both backends. Things given up after three attempts: one, the
+sampling profiler built on gdb in phase 7 (logged there). `../aetheros` was never
+written to.
 

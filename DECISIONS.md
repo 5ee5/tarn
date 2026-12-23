@@ -525,3 +525,13 @@ the list: 17 ms for a megabyte. It now joins the pieces of length 1, 2, 4 ... th
 bits of the count select: 1.4 ms, most of it the system handing out fresh pages. Found
 when the memory test above took 35 s on Linux; it takes 3 s now.
 
+**D74. The benchmarks compare straightforward programs, and nothing was tuned
+afterwards.** Each of the five programs is written the way its language makes natural
+and does the same work in the same order; outputs must match byte for byte or the script
+stops. The C is `gcc -O2`. The numbers reported are the first full run's. Where Tarn is
+slow the report says why, with a measurement where one could be taken (the same C file
+under `gcc -O1` and `clang`, a C sieve with 8-byte flags, the list fill on its own) and
+says so where it is a guess, since no profiler is installed (D15). I did not then go and
+make the slow things fast before publishing the numbers: the list of what would help is
+in PROGRESS.md.
+

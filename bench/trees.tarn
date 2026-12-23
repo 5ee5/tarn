@@ -1,0 +1,39 @@
+// Allocation: complete binary trees are built, counted and dropped, about
+// 22 million nodes in all, while one large tree stays alive.
+
+enum Tree {
+  Leaf
+  Node(Tree, Tree)
+}
+
+fn build(depth: Int) -> Tree {
+  if depth == 0 {
+    Node(Leaf, Leaf)
+  } else {
+    Node(build(depth - 1), build(depth - 1))
+  }
+}
+
+fn count(tree: Tree) -> Int {
+  match tree {
+    Leaf => 0
+    Node(left, right) => 1 + count(left) + count(right)
+  }
+}
+
+fn main(w: World) {
+  let deepest = 16
+  w.out.print("one tree of depth {deepest + 1}: {count(build(deepest + 1))} nodes")
+  let kept = build(deepest)
+  var depth = 4
+  while depth <= deepest {
+    let trees = 1 << (deepest - depth + 4)
+    var nodes = 0
+    for _ in 0..trees {
+      nodes += count(build(depth))
+    }
+    w.out.print("{trees} trees of depth {depth}: {nodes} nodes")
+    depth += 2
+  }
+  w.out.print("the tree that was kept, depth {deepest}: {count(kept)} nodes")
+}

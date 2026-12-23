@@ -1,0 +1,28 @@
+// Strings and a map: how often each word occurs in a file of two million
+// words, the ten most frequent first.
+
+fn main(w: World) -> Result[(), Str] {
+  let path = w.args.get(0).ok_or("usage: words FILE")?
+  let text = w.fs.read(path)?
+  let counts: Map[Str, Int] = [:]
+  var total = 0
+  for line in text.lines() {
+    for word in line.split(" ") {
+      if not word.is_empty() {
+        counts[word] = counts.get_or(word, 0) + 1
+        total += 1
+      }
+    }
+  }
+  let entries = counts.entries()
+  entries.sort_by(fn(a, b) {
+    let (word_a, count_a) = a
+    let (word_b, count_b) = b
+    count_a > count_b or (count_a == count_b and word_a < word_b)
+  })
+  w.out.print("{total} words, {entries.len()} different")
+  for (word, count) in entries.slice(0, min(10, entries.len())) {
+    w.out.print("{count} {word}")
+  }
+  Ok(())
+}

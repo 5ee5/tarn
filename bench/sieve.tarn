@@ -1,0 +1,21 @@
+// Loops over a list: the primes below ten million, by the sieve of
+// Eratosthenes.
+
+fn main(w: World) {
+  let limit = 10000000
+  let composite = List.filled(limit, false)
+  var count = 0
+  var last = 0
+  for n in 2..limit {
+    if not composite[n] {
+      count += 1
+      last = n
+      var multiple = n * n
+      while multiple < limit {
+        composite[multiple] = true
+        multiple += n
+      }
+    }
+  }
+  w.out.print("{count} primes, the largest is {last}")
+}
