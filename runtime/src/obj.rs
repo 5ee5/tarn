@@ -51,12 +51,34 @@ pub struct Desc {
     pub extra: *const usize,
     /// For `Map`: its equality, text and hash functions, written in Tarn.
     pub hooks: *const Hooks,
+    /// How many words a value of the type is, wherever it lies. One for a
+    /// number or an address. More for a tuple or an enum that is laid flat
+    /// (`docs/VALUES.md`): its parts, or the variant's index and then the
+    /// fields of that variant, lie where the address would.
+    pub words: usize,
+    /// Not 0 if a value holds references that are counted.
+    pub refs: u64,
+    /// Which words are counted references: bit `i` for word `i` of the
+    /// fields of a tuple, struct or closure object, or of a flat value
+    /// itself. A word that is a reference in one variant and unused in the
+    /// others has its bit, since an unused word is 0. [`SLOW`] if the bits
+    /// cannot say it: a word is a number in one variant and a reference in
+    /// another, or there are too many words. Then the descriptors of the
+    /// fields are gone through.
+    pub mask: u64,
 }
+
+pub const SLOW: u64 = u64::MAX;
+
+/// The most words a value can be.
+pub const MAX_WORDS: usize = 4;
 
 #[repr(C)]
 pub struct Variant {
     pub name: *const Str,
     pub n: u64,
+    /// As [`Desc::mask`], for the fields of this variant.
+    pub mask: u64,
     // Followed by `n` descriptor pointers.
 }
 
@@ -68,9 +90,10 @@ pub struct Hooks {
 }
 
 impl Desc {
-    /// True if values of this type are references that are counted.
+    /// True if values of this type are, or hold, references that are
+    /// counted.
     pub fn counted(&self) -> bool {
-        !matches!(self.kind, INT | FLOAT | BOOL | UNIT | NEVER)
+        self.refs != 0
     }
 
     pub unsafe fn elem(&self) -> &Desc {
@@ -103,6 +126,42 @@ impl Variant {
     }
 }
 
+/// Calls `f` with every counted reference of the value at `at`: the word
+/// itself, or the parts of a flat value that are references.
+pub unsafe fn each_ref(desc: &Desc, at: *const u64, f: &mut dyn FnMut(u64)) {
+    unsafe {
+        if desc.refs == 0 {
+            return;
+        }
+        if desc.words == 1 {
+            f(*at);
+            return;
+        }
+        if desc.mask != SLOW {
+            let mut mask = desc.mask;
+            while mask != 0 {
+                f(*at.add(mask.trailing_zeros() as usize));
+                mask &= mask - 1;
+            }
+            return;
+        }
+        let (n, mut part) = if desc.kind == ENUM {
+            (desc.variant(*at as usize).n as usize, at.add(1))
+        } else {
+            (desc.n as usize, at)
+        };
+        for i in 0..n {
+            let field = if desc.kind == ENUM {
+                desc.variant(*at as usize).field(i)
+            } else {
+                desc.field(i)
+            };
+            each_ref(field, part, f);
+            part = part.add(field.words);
+        }
+    }
+}
+
 /// A string: the header, the length, then the bytes.
 #[repr(C)]
 pub struct Str {
@@ -117,6 +176,7 @@ impl Str {
 }
 
 /// A list: the elements are in a separate block, so that the list can grow.
+/// Each element is as many words as its type says.
 #[repr(C)]
 pub struct List {
     pub head: Header,
@@ -186,6 +246,83 @@ pub extern "C" fn tarn_decref(v: u64) {
     }
 }
 
+/// Takes one reference away from `v`. If it was the last, the object
+/// joins the list of the dying, which is threaded through the count fields
+/// and begins at `head`; the new beginning is returned. (By value: the
+/// loop that frees keeps it in a register.)
+#[inline(always)]
+unsafe fn child(v: u64, head: *mut Header) -> *mut Header {
+    unsafe {
+        if v < FIRST_POINTER {
+            return head;
+        }
+        let c = v as *mut Header;
+        if CHECKING.get() && (*c).rc <= 0 {
+            misuse(b"internal error: an object was freed twice");
+        }
+        (*c).rc -= 1;
+        if (*c).rc == 0 {
+            (*c).rc = head as i64;
+            return c;
+        }
+        head
+    }
+}
+
+/// The same for the words that `mask` has a bit for.
+#[inline(always)]
+unsafe fn masked(mut mask: u64, at: *const u64, mut head: *mut Header) -> *mut Header {
+    unsafe {
+        while mask != 0 {
+            head = child(*at.add(mask.trailing_zeros() as usize), head);
+            mask &= mask - 1;
+        }
+        head
+    }
+}
+
+/// The same for a value of several words.
+#[inline(never)]
+unsafe fn flat_child(desc: &Desc, at: *const u64, head: *mut Header) -> *mut Header {
+    let mut head = head;
+    unsafe {
+        each_ref(desc, at, &mut |v| head = child(v, head));
+    }
+    head
+}
+
+/// Lets go of `n` fields that lie one after the other from `at`: those
+/// `mask` has a bit for, or, where it cannot say, by their descriptors,
+/// which are every `step`-th word from `descs`.
+#[inline(always)]
+unsafe fn children(
+    mask: u64,
+    n: usize,
+    descs: *const usize,
+    step: usize,
+    mut at: *const u64,
+    mut head: *mut Header,
+) -> *mut Header {
+    unsafe {
+        if mask != SLOW {
+            return masked(mask, at, head);
+        }
+        for i in 0..n {
+            let desc = &*(*descs.add(i * step) as *const Desc);
+            if desc.words == 1 {
+                if desc.refs != 0 {
+                    head = child(*at, head);
+                }
+                at = at.add(1);
+            } else {
+                head = flat_child(desc, at, head);
+                at = at.add(desc.words);
+            }
+        }
+        head
+    }
+}
+
 /// Frees an object whose count has reached zero, and everything that dies
 /// with it. A chain of a million objects must not recurse a million deep:
 /// the dying objects wait in a list threaded through their count fields.
@@ -193,21 +330,6 @@ unsafe fn release(first: *mut Header) {
     unsafe {
         let mut head = first;
         (*head).rc = 0;
-        // Queues `v` if this was its last reference.
-        let child = |v: u64, head: &mut *mut Header| {
-            if v < FIRST_POINTER {
-                return;
-            }
-            let c = v as *mut Header;
-            if CHECKING.get() && (*c).rc <= 0 {
-                misuse(b"internal error: an object was freed twice");
-            }
-            (*c).rc -= 1;
-            if (*c).rc == 0 {
-                (*c).rc = *head as i64;
-                *head = c;
-            }
-        };
         while !head.is_null() {
             let o = head;
             head = (*o).rc as *mut Header;
@@ -218,31 +340,45 @@ unsafe fn release(first: *mut Header) {
                 match desc.kind {
                     LIST => {
                         let list = &*(o as *const List);
-                        if desc.elem().counted() {
-                            for i in 0..list.len {
-                                child(*list.items.add(i) as u64, &mut head);
+                        let elem = desc.elem();
+                        if elem.refs != 0 {
+                            let items = list.items as *const u64;
+                            if elem.words == 1 {
+                                for i in 0..list.len {
+                                    head = child(*items.add(i), head);
+                                }
+                            } else if elem.mask != SLOW {
+                                for i in 0..list.len {
+                                    head = masked(elem.mask, items.add(i * elem.words), head);
+                                }
+                            } else {
+                                for i in 0..list.len {
+                                    head = flat_child(elem, items.add(i * elem.words), head);
+                                }
                             }
                         }
                         if !list.items.is_null() {
                             alloc::free(list.items as *mut u8);
                         }
                     }
-                    TUPLE | STRUCT | CLOSURE => {
-                        // A closure keeps its code pointer in the first slot.
-                        let skip = if desc.kind == CLOSURE { 1 } else { 0 };
-                        for i in 0..desc.n as usize {
-                            if desc.field(i).counted() {
-                                child(*slots.add(i + skip), &mut head);
-                            }
-                        }
+                    TUPLE => {
+                        head = children(desc.mask, desc.n as usize, desc.extra, 1, slots, head);
+                    }
+                    // Pairs of name and descriptor.
+                    STRUCT => {
+                        let descs = desc.extra.add(1);
+                        head = children(desc.mask, desc.n as usize, descs, 2, slots, head);
+                    }
+                    // A closure keeps its code pointer in the first slot.
+                    CLOSURE => {
+                        let at = slots.add(1);
+                        head = children(desc.mask, desc.n as usize, desc.extra, 1, at, head);
                     }
                     ENUM => {
                         let variant = desc.variant(*slots as usize);
-                        for i in 0..variant.n as usize {
-                            if variant.field(i).counted() {
-                                child(*slots.add(i + 1), &mut head);
-                            }
-                        }
+                        let descs = (variant as *const Variant).add(1) as *const usize;
+                        let (mask, n) = (variant.mask, variant.n as usize);
+                        head = children(mask, n, descs, 1, slots.add(1), head);
                     }
                     _ => {}
                 }

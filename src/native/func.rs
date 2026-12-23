@@ -1,12 +1,19 @@
 //! Code for one function.
 //!
+//! A value is its words: one for a number or the address of an object,
+//! several for a tuple or enum that is laid flat (`docs/VALUES.md`). The
+//! words of a parameter, a local, a field or an element of a list lie one
+//! after the other.
+//!
 //! Reference counting follows three rules. A function borrows its arguments
 //! and returns a reference the caller owns. A local holds a reference of its
 //! own, released when the local is bound again or the function ends (the
 //! parameters and the captured values of a lambda are borrowed instead: they
 //! never change). And an expression yields either a reference of its own or
 //! a borrowed one, which is only valid until the local it was read from
-//! changes; whoever keeps it longer takes a reference first.
+//! changes; whoever keeps it longer takes a reference first. For a flat
+//! value "a reference" is one to each of its parts that is counted: both
+//! strings of a `(Str, Str)`, the payload of a `Some`.
 //!
 //! Owned values that are waiting for something else to be evaluated (the
 //! first argument of a call while the second is computed) are remembered in
@@ -20,7 +27,7 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataId, FuncId, Module};
 
-use super::{Gen, counted};
+use super::{Class, Gen, Shape};
 use crate::hir::{
     AdtKind, BinOp, Expr, ExprKind, FnId, Function, Intrinsic, LocalId, Pat, Place, Stmt, UnOp,
 };
@@ -41,13 +48,23 @@ const CLOSURE_CODE: i32 = 16;
 const CLOSURE_FIELDS: i32 = 24;
 const FIRST_POINTER: i64 = 4096;
 
+/// The words of a value.
+type Words = Vec<ir::Value>;
+
 /// The value of an expression.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Val {
-    v: ir::Value,
+    w: Words,
     /// True if the code that asked for the value now holds a reference
     /// that it must pass on or release.
     owned: bool,
+}
+
+impl Val {
+    /// The word of a value that is one word.
+    fn v(&self) -> ir::Value {
+        self.w[0]
+    }
 }
 
 struct Loop {
@@ -62,11 +79,11 @@ struct Cx<'a, 'p> {
     b: FunctionBuilder<'a>,
     f: &'p Function,
     targs: &'a [Ty],
-    vars: Vec<Variable>,
+    /// The variables of each local, one for each of its words.
+    vars: Vec<Vec<Variable>>,
     local_tys: Vec<Ty>,
-    /// Owned values that are waiting, and whether each may be a variant
-    /// without fields rather than a pointer.
-    temps: Vec<(ir::Value, bool)>,
+    /// Owned values that are waiting, with their types.
+    temps: Vec<(Words, Ty)>,
     loops: Vec<Loop>,
     exit: Block,
 }
@@ -76,7 +93,7 @@ pub(super) fn compile_instance(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId
     let f = &program.fns[func.0 as usize];
     let is_lambda = f.name == "<lambda>";
     let mut ctx = g.module.make_context();
-    ctx.func.signature = g.signature(f.params as usize + usize::from(is_lambda));
+    ctx.func.signature = g.signature_of_instance(func, targs, is_lambda);
     let mut fbc = FunctionBuilderContext::new();
     {
         let b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
@@ -95,7 +112,7 @@ pub(super) fn compile_wrapper(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId)
     let program = g.program;
     let f = &program.fns[func.0 as usize];
     let mut ctx = g.module.make_context();
-    ctx.func.signature = g.signature(f.params as usize + 1);
+    ctx.func.signature = g.signature_of_instance(func, targs, true);
     let mut fbc = FunctionBuilderContext::new();
     {
         let b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
@@ -103,25 +120,28 @@ pub(super) fn compile_wrapper(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId)
         let entry = cx.b.create_block();
         cx.b.append_block_params_for_function_params(entry);
         cx.b.switch_to_block(entry);
-        let params: Vec<ir::Value> = cx.b.block_params(entry)[1..].to_vec();
+        let params: Words = cx.b.block_params(entry)[1..].to_vec();
         let saved = if f.is_std {
             Some(cx.enter_from_value())
         } else {
             None
         };
         let result = match f.intrinsic {
-            Some(which) => cx.intrinsic(which, targs, &params, None),
+            Some(which) => {
+                let args = cx.parameters(&params);
+                cx.intrinsic(which, targs, &args, None)
+            }
             None => {
                 let callee = cx.g.instance(func, targs.to_vec());
                 let callee = cx.g.module.declare_func_in_func(callee, cx.b.func);
                 let call = cx.b.ins().call(callee, &params);
-                cx.b.inst_results(call)[0]
+                cx.b.inst_results(call).to_vec()
             }
         };
         if let Some(saved) = saved {
             cx.set_global("tarn_entry", saved);
         }
-        cx.b.ins().return_(&[result]);
+        cx.b.ins().return_(&result);
         cx.finish();
     }
     if let Err(e) = g.module.define_function(id, &mut ctx) {
@@ -208,7 +228,7 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     fn plain(&mut self, n: i64) -> Val {
         Val {
-            v: self.iconst(n),
+            w: vec![self.iconst(n)],
             owned: false,
         }
     }
@@ -318,33 +338,114 @@ impl<'a, 'p> Cx<'a, 'p> {
         self.b.switch_to_block(ok);
     }
 
+    // ---- Words ----
+
+    fn size(&mut self, ty: &Ty) -> usize {
+        self.g.size(ty)
+    }
+
+    /// True if a value of the type holds references that are counted.
+    fn refs(&mut self, ty: &Ty) -> bool {
+        self.g.layout(ty).refs
+    }
+
+    /// True if a value of the type lies flat in several words.
+    fn flat(&mut self, ty: &Ty) -> bool {
+        self.g.layout(ty).words > 1
+    }
+
+    fn one(&self, v: ir::Value, owned: bool) -> Val {
+        Val { w: vec![v], owned }
+    }
+
+    fn zeros(&mut self, n: usize) -> Words {
+        (0..n).map(|_| self.iconst(0)).collect()
+    }
+
+    /// The words as a value of `n` words. They are that many, except where
+    /// an expression that never finishes stands for a value of any type:
+    /// what comes after it is never run, but it is compiled.
+    fn fit(&mut self, w: Words, n: usize) -> Words {
+        if w.len() == n { w } else { self.zeros(n) }
+    }
+
+    fn load_words(&mut self, base: ir::Value, offset: i32, n: usize) -> Words {
+        (0..n)
+            .map(|i| self.load(base, offset + 8 * i as i32))
+            .collect()
+    }
+
+    fn store_words(&mut self, w: &[ir::Value], base: ir::Value, offset: i32) {
+        for (i, v) in w.iter().enumerate() {
+            self.store(*v, base, offset + 8 * i as i32);
+        }
+    }
+
+    /// The address of a piece of the stack that holds the words: how the
+    /// runtime is given a value of several words.
+    fn spill(&mut self, w: &[ir::Value]) -> ir::Value {
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            8 * w.len() as u32,
+            3,
+        ));
+        for (i, v) in w.iter().enumerate() {
+            self.b.ins().stack_store(I64, *v, slot, 8 * i as i32);
+        }
+        self.b.ins().stack_addr(I64, slot, 0)
+    }
+
+    /// Where each of some fields begins when they lie one after the other,
+    /// in words, and how many words they are together.
+    fn offsets(&mut self, fields: &[Ty]) -> (Vec<usize>, usize) {
+        let mut at = 0;
+        let offsets = fields
+            .iter()
+            .map(|t| {
+                let offset = at;
+                at += self.size(t);
+                offset
+            })
+            .collect();
+        (offsets, at)
+    }
+
+    /// The words of a local.
+    fn local(&mut self, id: LocalId) -> Words {
+        let vars = self.vars[id.0 as usize].clone();
+        vars.iter().map(|var| self.b.use_var(*var)).collect()
+    }
+
+    /// The flat list of a function's parameter words, parameter by
+    /// parameter.
+    fn parameters(&mut self, words: &[ir::Value]) -> Vec<Words> {
+        let mut at = 0;
+        let f = self.f;
+        f.param_types
+            .iter()
+            .map(|t| {
+                let ty = self.ty(t);
+                let n = self.size(&ty);
+                at += n;
+                words[at - n..at].to_vec()
+            })
+            .collect()
+    }
+
+    /// The address of element `i` of a list whose elements are `n` words.
+    fn element(&mut self, list: ir::Value, i: ir::Value, n: usize) -> ir::Value {
+        let buffer = self.load(list, LIST_ITEMS);
+        let offset = match n {
+            1 => self.b.ins().ishl_imm_s(i, 3),
+            2 => self.b.ins().ishl_imm_s(i, 4),
+            4 => self.b.ins().ishl_imm_s(i, 5),
+            _ => self.b.ins().imul_imm_s(i, 8 * n as i64),
+        };
+        self.b.ins().iadd(buffer, offset)
+    }
+
     // ---- Reference counting ----
 
-    /// True if a value of this type may be a variant without fields, which
-    /// is a small number and not a pointer.
-    fn small(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Adt(id, ..) => match &self.g.program.adts[id.0 as usize].kind {
-                AdtKind::Enum(variants) => variants.iter().any(|v| v.fields.is_empty()),
-                AdtKind::Struct(_) => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// True if no value of this type is a pointer, though it is an enum.
-    fn all_small(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Adt(id, ..) => match &self.g.program.adts[id.0 as usize].kind {
-                AdtKind::Enum(variants) => variants.iter().all(|v| v.fields.is_empty()),
-                AdtKind::Struct(_) => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// Adds or removes one reference. The common case is done in place;
-    /// the last reference, and anything unexpected, goes to the runtime.
     fn count(&mut self, v: ir::Value, may_be_small: bool, up: bool) {
         let done = self.b.create_block();
         if may_be_small {
@@ -380,32 +481,83 @@ impl<'a, 'p> Cx<'a, 'p> {
         self.b.switch_to_block(done);
     }
 
-    fn incref(&mut self, v: ir::Value, ty: &Ty) {
-        if counted(ty) && !self.all_small(ty) {
-            let small = self.small(ty);
-            self.count(v, small, true);
+    /// Adds or removes one reference to a value: to each of its parts that
+    /// is counted. `loose`: the value may be a local that was never bound,
+    /// whose words are all 0.
+    fn count_val(&mut self, w: &[ir::Value], ty: &Ty, up: bool, loose: bool) {
+        let layout = self.g.layout(ty);
+        if !layout.refs {
+            return;
+        }
+        match &layout.shape {
+            Shape::One => {
+                let small = loose || self.g.small(ty);
+                self.count(w[0], small, up);
+            }
+            Shape::Tuple(fields) => {
+                let mut at = 0;
+                for field in fields {
+                    let n = self.size(field);
+                    self.count_val(&w[at..at + n], field, up, loose);
+                    at += n;
+                }
+            }
+            Shape::Enum(variants) => {
+                // Where every variant has a reference or nothing in a
+                // word, the word says by itself whether it is counted: a
+                // word that is not used is 0.
+                if !layout.classes.contains(&Class::Mixed) {
+                    for (i, class) in layout.classes.iter().enumerate() {
+                        if *class == Class::Pointer {
+                            self.count(w[i], true, up);
+                        }
+                    }
+                    return;
+                }
+                let done = self.b.create_block();
+                for (index, fields) in variants.iter().enumerate() {
+                    if !fields.iter().any(|t| self.refs(t)) {
+                        continue;
+                    }
+                    let (this, next) = (self.b.create_block(), self.b.create_block());
+                    let is = self.b.ins().icmp_imm_s(IntCC::Equal, w[0], index as i64);
+                    self.branch(is, this, next);
+                    self.b.switch_to_block(this);
+                    let mut at = 1;
+                    for field in fields {
+                        let n = self.size(field);
+                        self.count_val(&w[at..at + n], field, up, loose);
+                        at += n;
+                    }
+                    self.jump(done, &[]);
+                    self.b.switch_to_block(next);
+                }
+                self.jump(done, &[]);
+                self.b.switch_to_block(done);
+            }
         }
     }
 
-    fn decref(&mut self, v: ir::Value, ty: &Ty) {
-        if counted(ty) && !self.all_small(ty) {
-            let small = self.small(ty);
-            self.count(v, small, false);
-        }
+    fn incref(&mut self, w: &[ir::Value], ty: &Ty) {
+        self.count_val(w, ty, true, false);
+    }
+
+    fn decref(&mut self, w: &[ir::Value], ty: &Ty) {
+        self.count_val(w, ty, false, false);
     }
 
     /// A reference of the caller's own.
-    fn own(&mut self, val: Val, ty: &Ty) -> ir::Value {
+    fn own(&mut self, val: Val, ty: &Ty) -> Words {
         if !val.owned {
-            self.incref(val.v, ty);
+            self.incref(&val.w, ty);
         }
-        val.v
+        val.w
     }
 
     /// Releases a value nobody wants.
-    fn discard(&mut self, val: Val, ty: &Ty) {
+    fn discard(&mut self, val: &Val, ty: &Ty) {
         if val.owned {
-            self.decref(val.v, ty);
+            self.decref(&val.w, ty);
         }
     }
 
@@ -419,15 +571,14 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// stay alive on the path that goes on.
     fn unwind(&mut self, mark: usize) {
         for i in (mark..self.temps.len()).rev() {
-            let (v, small) = self.temps[i];
-            self.count(v, small, false);
+            let (w, ty) = self.temps[i].clone();
+            self.decref(&w, &ty);
         }
     }
 
-    fn hold(&mut self, v: ir::Value, ty: &Ty) {
-        if counted(ty) && !self.all_small(ty) {
-            let small = self.small(ty);
-            self.temps.push((v, small));
+    fn hold(&mut self, w: &[ir::Value], ty: &Ty) {
+        if self.refs(ty) {
+            self.temps.push((w.to_vec(), ty.clone()));
         }
     }
 
@@ -435,8 +586,11 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// until `release` of the mark taken before: the owned ones wait as
     /// temporaries, and a borrowed one becomes owned if a later expression
     /// may change the local it was read from.
-    fn operands(&mut self, exprs: &[&'p Expr]) -> Vec<ir::Value> {
-        self.operand_vals(exprs).iter().map(|val| val.v).collect()
+    fn operands(&mut self, exprs: &[&'p Expr]) -> Vec<Words> {
+        self.operand_vals(exprs)
+            .into_iter()
+            .map(|val| val.w)
+            .collect()
     }
 
     /// As `operands`; `owned` says that the value waits as a temporary.
@@ -445,54 +599,72 @@ impl<'a, 'p> Cx<'a, 'p> {
         for (i, e) in exprs.iter().enumerate() {
             let mut val = self.expr(e);
             let ty = self.ty(&e.ty);
-            let kept = counted(&ty) && !self.all_small(&ty);
+            let kept = self.refs(&ty);
             if !val.owned
                 && kept
                 && let ExprKind::Local(id) = &e.kind
                 && exprs[i + 1..].iter().any(|later| writes(later, *id))
             {
-                self.incref(val.v, &ty);
+                self.incref(&val.w, &ty);
                 val.owned = true;
             }
             val.owned &= kept;
             if val.owned {
-                self.hold(val.v, &ty);
+                self.hold(&val.w, &ty);
             }
             values.push(val);
         }
         values
     }
 
-    /// The same, with every value owned: for values that will be stored.
-    /// Storing them is `forget`ting the temporaries.
-    fn owned_operands(&mut self, exprs: &[&'p Expr]) -> Vec<ir::Value> {
+    /// As `operands`, for values that are wanted as values of the given
+    /// types: the arguments of a call.
+    fn operands_as(&mut self, exprs: &[&'p Expr], types: &[Ty]) -> Vec<Words> {
+        let values = self.operands(exprs);
+        values
+            .into_iter()
+            .zip(types)
+            .map(|(w, ty)| {
+                let n = self.size(ty);
+                self.fit(w, n)
+            })
+            .collect()
+    }
+
+    /// Evaluates expressions from left to right as values of the given
+    /// types, every one owned: for values that will be stored. Storing
+    /// them is `forget`ting the temporaries.
+    fn owned_operands(&mut self, exprs: &[&'p Expr], types: &[Ty]) -> Vec<Words> {
         let mut values = Vec::with_capacity(exprs.len());
-        for e in exprs {
-            let val = self.expr(e);
-            let ty = self.ty(&e.ty);
-            let v = self.own(val, &ty);
-            self.hold(v, &ty);
-            values.push(v);
+        for (e, want) in exprs.iter().zip(types) {
+            let w = self.value_as(e, want);
+            self.hold(&w, want);
+            values.push(w);
         }
         values
     }
 
     /// The value of `e` as a value of type `want`, owned. The types differ
     /// when a branch never finishes, or when its value is not used.
-    fn value_as(&mut self, e: &'p Expr, want: &Ty) -> ir::Value {
+    fn value_as(&mut self, e: &'p Expr, want: &Ty) -> Words {
         let val = self.expr(e);
         let have = self.ty(&e.ty);
-        if counted(want) {
-            if counted(&have) {
+        let n = self.size(want);
+        if val.w.len() != n {
+            self.discard(&val, &have);
+            return self.zeros(n);
+        }
+        if self.refs(want) {
+            if self.refs(&have) {
                 self.own(val, &have)
             } else {
-                val.v
+                val.w
             }
-        } else if counted(&have) {
-            self.discard(val, &have);
-            self.iconst(0)
+        } else if self.refs(&have) {
+            self.discard(&val, &have);
+            self.zeros(n)
         } else {
-            val.v
+            val.w
         }
     }
 
@@ -503,21 +675,44 @@ impl<'a, 'p> Cx<'a, 'p> {
         let entry = self.b.create_block();
         self.b.append_block_params_for_function_params(entry);
         self.b.switch_to_block(entry);
-        let params: Vec<ir::Value> = self.b.block_params(entry).to_vec();
+        let params: Words = self.b.block_params(entry).to_vec();
         let zero = self.iconst(0);
-        for _ in 0..f.locals.len() {
-            let var = self.b.declare_var(I64);
-            self.b.def_var(var, zero);
-            self.vars.push(var);
+        for i in 0..f.locals.len() {
+            let ty = self.local_tys[i].clone();
+            let vars: Vec<Variable> = (0..self.size(&ty))
+                .map(|_| {
+                    let var = self.b.declare_var(I64);
+                    self.b.def_var(var, zero);
+                    var
+                })
+                .collect();
+            self.vars.push(vars);
         }
         let skip = usize::from(is_lambda);
-        for i in 0..f.params as usize {
-            self.b.def_var(self.vars[i], params[i + skip]);
+        let args = self.parameters(&params[skip..]);
+        // A function without a body has no locals for its parameters.
+        for (i, words) in args.iter().enumerate().take(f.locals.len()) {
+            for (var, v) in self.vars[i].clone().iter().zip(words) {
+                self.b.def_var(*var, *v);
+            }
         }
         if is_lambda {
+            let captured: Vec<Ty> = f
+                .captures
+                .iter()
+                .map(|c| self.local_tys[c.0 as usize].clone())
+                .collect();
+            let (offsets, _) = self.offsets(&captured);
             for (i, local) in f.captures.iter().enumerate() {
-                let v = self.load(params[0], CLOSURE_FIELDS + 8 * i as i32);
-                self.b.def_var(self.vars[local.0 as usize], v);
+                let vars = self.vars[local.0 as usize].clone();
+                let w = self.load_words(
+                    params[0],
+                    CLOSURE_FIELDS + 8 * offsets[i] as i32,
+                    vars.len(),
+                );
+                for (var, v) in vars.iter().zip(w) {
+                    self.b.def_var(*var, v);
+                }
             }
         }
         // A lambda of the library may be called by the program.
@@ -527,39 +722,42 @@ impl<'a, 'p> Cx<'a, 'p> {
             None
         };
 
-        self.exit = self.b.create_block();
-        self.b.append_block_param(self.exit, I64);
         let ret = self.ty(&f.ret);
+        let results = self.size(&ret);
+        self.exit = self.b.create_block();
+        for _ in 0..results {
+            self.b.append_block_param(self.exit, I64);
+        }
         let result = match (&f.body, f.intrinsic) {
             (_, Some(which)) => {
                 let targs = self.targs;
-                self.intrinsic(which, targs, &params, None)
+                self.intrinsic(which, targs, &args, None)
             }
             (Some(body), None) => self.value_as(body, &ret),
             (None, None) => {
                 self.g.error(format!("`{}` has no code", f.name));
-                zero
+                self.zeros(results)
             }
         };
-        self.jump(self.exit, &[result]);
+        self.jump(self.exit, &result);
 
         self.b.switch_to_block(self.exit);
-        let result = self.b.block_params(self.exit)[0];
+        let result = self.b.block_params(self.exit).to_vec();
         for i in f.params as usize..f.locals.len() {
             if f.captures.contains(&LocalId(i as u32)) {
                 continue;
             }
             let ty = self.local_tys[i].clone();
-            if counted(&ty) && !self.all_small(&ty) {
-                let v = self.b.use_var(self.vars[i]);
+            if self.refs(&ty) {
                 // A local that was never bound holds 0.
-                self.count(v, true, false);
+                let w = self.local(LocalId(i as u32));
+                self.count_val(&w, &ty, false, true);
             }
         }
         if let Some(saved) = saved {
             self.set_global("tarn_entry", saved);
         }
-        self.b.ins().return_(&[result]);
+        self.b.ins().return_(&result);
     }
 
     /// For a library function called through a function value: if the
@@ -591,30 +789,27 @@ impl<'a, 'p> Cx<'a, 'p> {
             ExprKind::Unit => self.plain(0),
             ExprKind::Str(s) => {
                 let id = self.g.string(s);
-                Val {
-                    v: self.data(id),
-                    owned: false,
-                }
+                let v = self.data(id);
+                self.one(v, false)
             }
             ExprKind::Local(id) => Val {
-                v: self.b.use_var(self.vars[id.0 as usize]),
+                w: self.local(*id),
                 owned: false,
             },
             ExprKind::FnRef { func, targs } => {
                 let targs = targs.iter().map(|t| self.ty(t)).collect();
                 let id = self.g.fn_value(*func, targs);
-                Val {
-                    v: self.data(id),
-                    owned: false,
-                }
+                let v = self.data(id);
+                self.one(v, false)
             }
             ExprKind::Call { func, targs, args } => {
                 let program = self.g.program;
                 let callee = &program.fns[func.0 as usize];
                 let targs: Vec<Ty> = targs.iter().map(|t| self.ty(t)).collect();
+                let params: Vec<Ty> = callee.param_types.iter().map(|t| t.subst(&targs)).collect();
                 let mark = self.temps.len();
                 let args: Vec<&Expr> = args.iter().collect();
-                let values = self.operands(&args);
+                let values = self.operands_as(&args, &params);
                 let result = match callee.intrinsic {
                     Some(which) => self.intrinsic(which, &targs, &values, Some(e.span)),
                     None => {
@@ -631,8 +826,8 @@ impl<'a, 'p> Cx<'a, 'p> {
                         } else {
                             None
                         };
-                        let call = self.b.ins().call(target, &values);
-                        let result = self.b.inst_results(call)[0];
+                        let call = self.b.ins().call(target, &values.concat());
+                        let result = self.b.inst_results(call).to_vec();
                         if let Some(saved) = saved {
                             self.set_global("tarn_entry", saved);
                         }
@@ -643,33 +838,56 @@ impl<'a, 'p> Cx<'a, 'p> {
                 if callee.ret == Ty::Never {
                     self.trap();
                 }
+                let ty = self.ty(&e.ty);
                 Val {
-                    v: result,
-                    owned: counted(&self.ty(&e.ty)),
+                    w: result,
+                    owned: self.refs(&ty),
                 }
             }
             ExprKind::CallValue { callee, args } => {
+                let callee_ty = self.ty(&callee.ty);
+                let (params, ret) = match &callee_ty {
+                    Ty::Fn(params, ret) => (params.clone(), (**ret).clone()),
+                    _ => (
+                        args.iter().map(|a| self.ty(&a.ty)).collect(),
+                        self.ty(&e.ty),
+                    ),
+                };
                 let mark = self.temps.len();
                 let mut all: Vec<&Expr> = vec![callee];
                 all.extend(args.iter());
-                let values = self.operands(&all);
+                let mut types = vec![callee_ty];
+                types.extend(params.iter().cloned());
+                let values = self.operands_as(&all, &types);
                 self.check_stack(e.span);
                 let here = self.pos(e.span);
                 self.set_global("tarn_call_pos", here);
-                let code = self.load(values[0], CLOSURE_CODE);
-                let sig = self.g.signature(values.len());
+                let code = self.load(values[0][0], CLOSURE_CODE);
+                let sig = self.g.signature_for(&params, &ret, true);
                 let sig = self.b.import_signature(sig);
-                let call = self.b.ins().call_indirect(sig, code, &values);
-                let result = self.b.inst_results(call)[0];
+                let call = self.b.ins().call_indirect(sig, code, &values.concat());
+                let result = self.b.inst_results(call).to_vec();
                 self.release(mark);
+                let ty = self.ty(&e.ty);
                 Val {
-                    v: result,
-                    owned: counted(&self.ty(&e.ty)),
+                    w: result,
+                    owned: self.refs(&ty),
                 }
             }
             ExprKind::Tuple(items) => {
                 let ty = self.ty(&e.ty);
                 let items: Vec<&Expr> = items.iter().collect();
+                if self.flat(&ty) {
+                    let types = self.g.struct_fields(&ty);
+                    let mark = self.temps.len();
+                    let values = self.owned_operands(&items, &types);
+                    // The tuple has the references now.
+                    self.temps.truncate(mark);
+                    return Val {
+                        w: values.concat(),
+                        owned: self.refs(&ty),
+                    };
+                }
                 self.object(&ty, None, &items, None)
             }
             ExprKind::Struct { fields, .. } => {
@@ -679,45 +897,94 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.object(&ty, None, &exprs, Some(&order))
             }
             ExprKind::Variant { variant, args, .. } => {
+                let ty = self.ty(&e.ty);
+                let args: Vec<&Expr> = args.iter().collect();
+                let words = self.size(&ty);
+                if words > 1 {
+                    let types = self.g.variant_fields(&ty, *variant);
+                    let mark = self.temps.len();
+                    let values = self.owned_operands(&args, &types);
+                    self.temps.truncate(mark);
+                    let mut w = vec![self.iconst(i64::from(*variant))];
+                    w.extend(values.concat());
+                    // The words this variant does not use.
+                    let unused = self.zeros(words.saturating_sub(w.len()));
+                    w.extend(unused);
+                    w.truncate(words);
+                    return Val {
+                        w,
+                        owned: self.refs(&ty),
+                    };
+                }
                 if args.is_empty() {
                     return self.plain(i64::from(*variant));
                 }
-                let ty = self.ty(&e.ty);
-                let args: Vec<&Expr> = args.iter().collect();
                 self.object(&ty, Some(*variant), &args, None)
             }
             ExprKind::List(items) => {
                 let ty = self.ty(&e.ty);
+                let item_ty = match &ty {
+                    Ty::List(item) => (**item).clone(),
+                    _ => Ty::Error,
+                };
+                let words = self.size(&item_ty);
                 let mark = self.temps.len();
                 let exprs: Vec<&Expr> = items.iter().collect();
-                let values = self.owned_operands(&exprs);
+                let types = vec![item_ty; exprs.len()];
+                let values = self.owned_operands(&exprs, &types);
                 let desc = self.desc(&ty);
                 let n = self.iconst(values.len() as i64);
                 let list = self.rt("tarn_list_new", &[desc, n]);
                 if !values.is_empty() {
                     let buffer = self.load(list, LIST_ITEMS);
-                    for (i, v) in values.iter().enumerate() {
-                        self.store(*v, buffer, 8 * i as i32);
+                    for (i, w) in values.iter().enumerate() {
+                        self.store_words(w, buffer, 8 * (i * words) as i32);
                     }
                     self.store(n, list, LIST_LEN);
                 }
                 self.temps.truncate(mark);
-                Val {
-                    v: list,
-                    owned: true,
-                }
+                self.one(list, true)
             }
             ExprKind::TupleField(base, index) | ExprKind::Field(base, index) => {
                 let base_ty = self.ty(&base.ty);
                 let ty = self.ty(&e.ty);
+                let index = *index as usize;
+                let fields = self.g.struct_fields(&base_ty);
+                let (offsets, _) = self.offsets(&fields);
+                let n = self.size(&ty);
                 let object = self.expr(base);
-                let v = self.load(object.v, FIELDS + 8 * *index as i32);
+                if index >= fields.len() {
+                    // The base never finishes.
+                    self.discard(&object, &base_ty);
+                    let w = self.zeros(n);
+                    return Val { w, owned: false };
+                }
+                let at = offsets[index];
+                if self.flat(&base_ty) {
+                    let part = object.w[at..at + n].to_vec();
+                    if object.owned {
+                        // The other parts are let go; this one is kept.
+                        for (i, field) in fields.iter().enumerate() {
+                            if i != index {
+                                let m = self.size(field);
+                                self.decref(&object.w[offsets[i]..offsets[i] + m], field);
+                            }
+                        }
+                    } else {
+                        self.incref(&part, &ty);
+                    }
+                    return Val {
+                        w: part,
+                        owned: self.refs(&ty),
+                    };
+                }
+                let w = self.load_words(object.v(), FIELDS + 8 * at as i32, n);
                 // The object may let go of the value at any time.
-                self.incref(v, &ty);
-                self.discard(object, &base_ty);
+                self.incref(&w, &ty);
+                self.discard(&object, &base_ty);
                 Val {
-                    v,
-                    owned: counted(&ty),
+                    w,
+                    owned: self.refs(&ty),
                 }
             }
             ExprKind::Index(base, index) => {
@@ -725,7 +992,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let ty = self.ty(&e.ty);
                 let mark = self.temps.len();
                 let values = self.operands(&[base, index]);
-                let (object, i) = (values[0], values[1]);
+                let (object, i) = (values[0][0], values[1][0]);
                 let len = self.load(object, LIST_LEN);
                 debug_assert_eq!(LIST_LEN, STR_LEN);
                 let outside = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
@@ -734,27 +1001,28 @@ impl<'a, 'p> Cx<'a, 'p> {
                     let what = cx.iconst(i64::from(is_str));
                     vec![cx.pos(e.span), i, len, what]
                 });
-                let v = if is_str {
+                let w = if is_str {
                     let at = self.b.ins().iadd(object, i);
-                    self.b
-                        .ins()
-                        .uload8(I64, MemFlagsData::trusted(), at, STR_BYTES as i32)
+                    vec![
+                        self.b
+                            .ins()
+                            .uload8(I64, MemFlagsData::trusted(), at, STR_BYTES as i32),
+                    ]
                 } else {
-                    let buffer = self.load(object, LIST_ITEMS);
-                    let offset = self.b.ins().ishl_imm_s(i, 3);
-                    let at = self.b.ins().iadd(buffer, offset);
-                    let v = self.load(at, 0);
-                    self.incref(v, &ty);
-                    v
+                    let n = self.size(&ty);
+                    let at = self.element(object, i, n);
+                    let w = self.load_words(at, 0, n);
+                    self.incref(&w, &ty);
+                    w
                 };
                 self.release(mark);
                 Val {
-                    v,
-                    owned: counted(&ty),
+                    w,
+                    owned: self.refs(&ty),
                 }
             }
             ExprKind::Unary(op, operand) => {
-                let x = self.expr(operand).v;
+                let x = self.expr(operand).v();
                 let v = match (op, self.ty(&operand.ty)) {
                     (UnOp::Neg, Ty::Float) => {
                         let x = self.float(x);
@@ -771,13 +1039,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                     (UnOp::Not, _) => self.b.ins().bxor_imm_s(x, 1),
                     (UnOp::BitNot, _) => self.b.ins().bnot(x),
                 };
-                Val { v, owned: false }
+                self.one(v, false)
             }
             ExprKind::Binary(op @ (BinOp::And | BinOp::Or), l, r) => {
                 let more = self.b.create_block();
                 let done = self.b.create_block();
                 self.b.append_block_param(done, I64);
-                let left = self.expr(l).v;
+                let left = self.expr(l).v();
                 let short = BlockArg::Value(left);
                 if *op == BinOp::And {
                     self.b.ins().brif(left, more, &[], done, &[short]);
@@ -785,29 +1053,33 @@ impl<'a, 'p> Cx<'a, 'p> {
                     self.b.ins().brif(left, done, &[short], more, &[]);
                 }
                 self.b.switch_to_block(more);
-                let right = self.expr(r).v;
+                let right = self.expr(r).v();
                 self.jump(done, &[right]);
                 self.b.switch_to_block(done);
-                Val {
-                    v: self.b.block_params(done)[0],
-                    owned: false,
-                }
+                let v = self.b.block_params(done)[0];
+                self.one(v, false)
             }
             ExprKind::Binary(op, l, r) => {
-                let operand_ty = self.ty(&l.ty);
+                // One side may be an expression that never finishes.
+                let operand_ty = match self.ty(&l.ty) {
+                    Ty::Never => self.ty(&r.ty),
+                    ty => ty,
+                };
                 let mark = self.temps.len();
-                let values = self.operands(&[l, r]);
-                let v = self.binary(*op, &operand_ty, values[0], values[1], e.span);
+                let types = [operand_ty.clone(), operand_ty.clone()];
+                let values = self.operands_as(&[l, r], &types);
+                let v = self.binary(*op, &operand_ty, &values[0], &values[1], e.span);
                 self.release(mark);
+                let ty = self.ty(&e.ty);
                 Val {
-                    v,
-                    owned: counted(&self.ty(&e.ty)),
+                    w: vec![v],
+                    owned: self.refs(&ty),
                 }
             }
             ExprKind::Concat(parts) => {
                 let mark = self.temps.len();
                 let exprs: Vec<&Expr> = parts.iter().collect();
-                let values = self.operands(&exprs);
+                let values: Words = self.operands(&exprs).iter().map(|w| w[0]).collect();
                 let v = match values.as_slice() {
                     [] => {
                         let id = self.g.string(b"");
@@ -815,25 +1087,14 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                     [a, b] => self.rt("tarn_str_concat", &[*a, *b]),
                     _ => {
-                        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
-                            StackSlotKind::ExplicitSlot,
-                            8 * values.len() as u32,
-                            3,
-                        ));
-                        for (i, v) in values.iter().enumerate() {
-                            self.b.ins().stack_store(I64, *v, slot, 8 * i as i32);
-                        }
-                        let parts = self.b.ins().stack_addr(I64, slot, 0);
+                        let parts = self.spill(&values);
                         let n = self.iconst(values.len() as i64);
                         self.rt("tarn_str_concat_n", &[parts, n])
                     }
                 };
                 self.release(mark);
                 // The text of no pieces is a constant, not a new string.
-                Val {
-                    v,
-                    owned: !values.is_empty(),
-                }
+                self.one(v, !values.is_empty())
             }
             ExprKind::If(cond, then, otherwise) => {
                 let ty = self.ty(&e.ty);
@@ -842,18 +1103,20 @@ impl<'a, 'p> Cx<'a, 'p> {
                     self.b.create_block(),
                     self.b.create_block(),
                 );
-                self.b.append_block_param(done, I64);
-                let c = self.expr(cond).v;
+                for _ in 0..self.size(&ty) {
+                    self.b.append_block_param(done, I64);
+                }
+                let c = self.expr(cond).v();
                 self.branch(c, yes, no);
                 for (block, branch) in [(yes, then), (no, otherwise)] {
                     self.b.switch_to_block(block);
-                    let v = self.value_as(branch, &ty);
-                    self.jump(done, &[v]);
+                    let w = self.value_as(branch, &ty);
+                    self.jump(done, &w);
                 }
                 self.b.switch_to_block(done);
                 Val {
-                    v: self.b.block_params(done)[0],
-                    owned: counted(&ty),
+                    w: self.b.block_params(done).to_vec(),
+                    owned: self.refs(&ty),
                 }
             }
             ExprKind::Match { scrutinee, arms } => {
@@ -863,27 +1126,29 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let mut subject = self.expr(scrutinee);
                 // A guard may change the local the value was read from.
                 if !subject.owned && arms.iter().any(|a| a.guard.is_some()) {
-                    self.incref(subject.v, &subject_ty);
+                    self.incref(&subject.w, &subject_ty);
                     subject.owned = true;
                 }
                 let done = self.b.create_block();
-                self.b.append_block_param(done, I64);
+                for _ in 0..self.size(&ty) {
+                    self.b.append_block_param(done, I64);
+                }
                 for arm in arms {
                     if subject.owned {
-                        self.hold(subject.v, &subject_ty);
+                        self.hold(&subject.w, &subject_ty);
                     }
                     let next = self.b.create_block();
-                    self.pattern(&arm.pat, subject.v, &subject_ty, next);
+                    self.pattern(&arm.pat, &subject.w, &subject_ty, next);
                     if let Some(guard) = &arm.guard {
-                        let holds = self.expr(guard).v;
+                        let holds = self.expr(guard).v();
                         let body = self.b.create_block();
                         self.branch(holds, body, next);
                         self.b.switch_to_block(body);
                     }
                     // What the arm uses of the value, it has bound.
                     self.release(mark);
-                    let v = self.value_as(&arm.body, &ty);
-                    self.jump(done, &[v]);
+                    let w = self.value_as(&arm.body, &ty);
+                    self.jump(done, &w);
                     self.b.switch_to_block(next);
                 }
                 let here = self.pos(e.span);
@@ -891,8 +1156,8 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.b.ins().trap(TrapCode::unwrap_user(1));
                 self.b.switch_to_block(done);
                 Val {
-                    v: self.b.block_params(done)[0],
-                    owned: counted(&ty),
+                    w: self.b.block_params(done).to_vec(),
+                    owned: self.refs(&ty),
                 }
             }
             ExprKind::Block(stmts, tail) => {
@@ -902,10 +1167,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 match tail {
                     Some(tail) => {
                         let ty = self.ty(&e.ty);
-                        let v = self.value_as(tail, &ty);
+                        let w = self.value_as(tail, &ty);
                         Val {
-                            v,
-                            owned: counted(&ty),
+                            w,
+                            owned: self.refs(&ty),
                         }
                     }
                     None => self.plain(0),
@@ -919,7 +1184,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 );
                 self.jump(head, &[]);
                 self.b.switch_to_block(head);
-                let c = self.expr(cond).v;
+                let c = self.expr(cond).v();
                 self.branch(c, inside, done);
                 self.b.switch_to_block(inside);
                 self.loop_body(body, head, done);
@@ -934,8 +1199,8 @@ impl<'a, 'p> Cx<'a, 'p> {
                 inclusive,
                 body,
             } => {
-                let first = self.expr(start).v;
-                let end = self.expr(end).v;
+                let first = self.expr(start).v();
+                let end = self.expr(end).v();
                 let counter = self.b.declare_var(I64);
                 self.b.def_var(counter, first);
                 let (head, inside, step, done) = (
@@ -955,7 +1220,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let more = self.b.ins().icmp(cc, i, end);
                 self.branch(more, inside, done);
                 self.b.switch_to_block(inside);
-                self.b.def_var(self.vars[local.0 as usize], i);
+                self.b.def_var(self.vars[local.0 as usize][0], i);
                 self.loop_body(body, step, done);
                 self.jump(step, &[]);
                 self.b.switch_to_block(step);
@@ -979,12 +1244,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                     Ty::List(item) => (**item).clone(),
                     _ => Ty::Error,
                 };
+                let words = self.size(&item_ty);
                 // The loop keeps the list it began with, whatever happens
                 // to the variable it was read from.
                 let mark = self.temps.len();
                 let val = self.expr(list);
-                let object = self.own(val, &list_ty);
-                self.hold(object, &list_ty);
+                let object = self.own(val, &list_ty)[0];
+                self.hold(&[object], &list_ty);
                 let counter = self.b.declare_var(I64);
                 let zero = self.iconst(0);
                 self.b.def_var(counter, zero);
@@ -1003,12 +1269,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let more = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
                 self.branch(more, inside, done);
                 self.b.switch_to_block(inside);
-                let buffer = self.load(object, LIST_ITEMS);
-                let offset = self.b.ins().ishl_imm_s(i, 3);
-                let at = self.b.ins().iadd(buffer, offset);
-                let item = self.load(at, 0);
+                let at = self.element(object, i, words);
+                let item = self.load_words(at, 0, words);
                 let never = self.b.create_block();
-                self.pattern(pat, item, &item_ty, never);
+                self.pattern(pat, &item, &item_ty, never);
                 self.loop_body(body, step, done);
                 self.jump(step, &[]);
                 self.b.switch_to_block(never);
@@ -1038,12 +1302,15 @@ impl<'a, 'p> Cx<'a, 'p> {
             }
             ExprKind::Return(value) => {
                 let ret = self.ty(&self.f.ret);
-                let v = match value {
+                let w = match value {
                     Some(value) => self.value_as(value, &ret),
-                    None => self.iconst(0),
+                    None => {
+                        let n = self.size(&ret);
+                        self.zeros(n)
+                    }
                 };
                 self.unwind(0);
-                self.jump(self.exit, &[v]);
+                self.jump(self.exit, &w);
                 self.dead();
                 self.plain(0)
             }
@@ -1052,28 +1319,27 @@ impl<'a, 'p> Cx<'a, 'p> {
                     .iter()
                     .map(|c| self.local_tys[c.0 as usize].clone())
                     .collect();
+                let (offsets, words) = self.offsets(&captured);
                 let layout = self.g.closure_layout(&captured);
                 let layout = self.data(layout);
-                let size = self.iconst(i64::from(CLOSURE_FIELDS) + 8 * captures.len() as i64);
+                let size = self.iconst(i64::from(CLOSURE_FIELDS) + 8 * words as i64);
                 let object = self.rt("tarn_alloc", &[layout, size]);
                 let code = self.g.instance(*func, self.targs.to_vec());
                 let code = self.g.module.declare_func_in_func(code, self.b.func);
                 let code = self.b.ins().func_addr(I64, code);
                 self.store(code, object, CLOSURE_CODE);
                 for (i, (local, ty)) in captures.iter().zip(&captured).enumerate() {
-                    let v = self.b.use_var(self.vars[local.0 as usize]);
-                    self.incref(v, ty);
-                    self.store(v, object, CLOSURE_FIELDS + 8 * i as i32);
+                    let w = self.local(*local);
+                    self.incref(&w, ty);
+                    self.store_words(&w, object, CLOSURE_FIELDS + 8 * offsets[i] as i32);
                 }
-                Val {
-                    v: object,
-                    owned: true,
-                }
+                self.one(object, true)
             }
         }
     }
 
-    /// A new tuple, struct, or variant with fields. `order`: where each
+    /// A new object: a tuple that is too large to lie flat, a struct, or a
+    /// variant with fields of an enum that is not flat. `order`: where each
     /// value goes, if not in the order written.
     fn object(
         &mut self,
@@ -1082,30 +1348,41 @@ impl<'a, 'p> Cx<'a, 'p> {
         fields: &[&'p Expr],
         order: Option<&[usize]>,
     ) -> Val {
+        let types = match variant {
+            Some(variant) => self.g.variant_fields(ty, variant),
+            None => self.g.struct_fields(ty),
+        };
+        let (offsets, words) = self.offsets(&types);
+        // The type of each value, in the order they are written.
+        let written: Vec<Ty> = (0..fields.len())
+            .map(|i| {
+                let slot = order.map_or(i, |o| o[i]);
+                types.get(slot).cloned().unwrap_or(Ty::Error)
+            })
+            .collect();
         let mark = self.temps.len();
-        let values = self.owned_operands(fields);
+        let values = self.owned_operands(fields, &written);
         let desc = self.desc(ty);
         let first = if variant.is_some() {
             ENUM_FIELDS
         } else {
             FIELDS
         };
-        let size = self.iconst(i64::from(first) + 8 * values.len() as i64);
+        let size = self.iconst(i64::from(first) + 8 * words as i64);
         let object = self.rt("tarn_alloc", &[desc, size]);
         if let Some(variant) = variant {
             let tag = self.iconst(i64::from(variant));
             self.store(tag, object, ENUM_TAG);
         }
-        for (i, v) in values.iter().enumerate() {
+        for (i, w) in values.iter().enumerate() {
             let slot = order.map_or(i, |o| o[i]);
-            self.store(*v, object, first + 8 * slot as i32);
+            if let Some(offset) = offsets.get(slot) {
+                self.store_words(w, object, first + 8 * *offset as i32);
+            }
         }
         // The object owns the values now.
         self.temps.truncate(mark);
-        Val {
-            v: object,
-            owned: true,
-        }
+        self.one(object, true)
     }
 
     fn loop_body(&mut self, body: &'p Expr, continue_to: Block, break_to: Block) {
@@ -1116,22 +1393,27 @@ impl<'a, 'p> Cx<'a, 'p> {
         });
         let val = self.expr(body);
         let ty = self.ty(&body.ty);
-        self.discard(val, &ty);
+        self.discard(&val, &ty);
         self.loops.pop();
     }
 
     // ---- Statements ----
 
     /// Gives a local a new value, which must be owned.
-    fn bind(&mut self, local: LocalId, v: ir::Value) {
-        let var = self.vars[local.0 as usize];
+    fn bind(&mut self, local: LocalId, w: &[ir::Value]) {
+        let vars = self.vars[local.0 as usize].clone();
         let ty = self.local_tys[local.0 as usize].clone();
-        if counted(&ty) && !self.all_small(&ty) {
-            let old = self.b.use_var(var);
-            self.b.def_var(var, v);
-            self.count(old, true, false);
+        let w = self.fit(w.to_vec(), vars.len());
+        if self.refs(&ty) {
+            let old = self.local(local);
+            for (var, v) in vars.iter().zip(&w) {
+                self.b.def_var(*var, *v);
+            }
+            self.count_val(&old, &ty, false, true);
         } else {
-            self.b.def_var(var, v);
+            for (var, v) in vars.iter().zip(&w) {
+                self.b.def_var(*var, *v);
+            }
         }
     }
 
@@ -1140,7 +1422,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             Stmt::Expr(e) => {
                 let val = self.expr(e);
                 let ty = self.ty(&e.ty);
-                self.discard(val, &ty);
+                self.discard(&val, &ty);
             }
             Stmt::Let {
                 pat: Pat::Bind(local),
@@ -1148,29 +1430,29 @@ impl<'a, 'p> Cx<'a, 'p> {
                 ..
             } => {
                 let ty = self.local_tys[local.0 as usize].clone();
-                let v = self.value_as(value, &ty);
-                self.bind(*local, v);
+                let w = self.value_as(value, &ty);
+                self.bind(*local, &w);
             }
             Stmt::Let { pat, value, else_ } => {
                 let ty = self.ty(&value.ty);
                 let mark = self.temps.len();
                 let val = self.expr(value);
                 if val.owned {
-                    self.hold(val.v, &ty);
+                    self.hold(&val.w, &ty);
                 }
                 let (differs, done) = (self.b.create_block(), self.b.create_block());
-                self.pattern(pat, val.v, &ty, differs);
+                self.pattern(pat, &val.w, &ty, differs);
                 self.release(mark);
                 self.jump(done, &[]);
                 self.b.switch_to_block(differs);
                 match else_ {
                     Some(otherwise) => {
-                        self.discard(val, &ty);
+                        self.discard(&val, &ty);
                         // The block cannot finish: it returns, breaks or
                         // stops the program.
                         let val = self.expr(otherwise);
                         let ty = self.ty(&otherwise.ty);
-                        self.discard(val, &ty);
+                        self.discard(&val, &ty);
                         self.jump(done, &[]);
                     }
                     None => {
@@ -1182,39 +1464,51 @@ impl<'a, 'p> Cx<'a, 'p> {
             Stmt::Assign { place, value } => match place {
                 Place::Local(local) => {
                     let ty = self.local_tys[local.0 as usize].clone();
-                    let v = self.value_as(value, &ty);
-                    self.bind(*local, v);
+                    let w = self.value_as(value, &ty);
+                    self.bind(*local, &w);
                 }
                 Place::Field(object, index) => {
-                    let ty = self.ty(&value.ty);
+                    let object_ty = self.ty(&object.ty);
+                    let fields = self.g.struct_fields(&object_ty);
+                    let (offsets, _) = self.offsets(&fields);
+                    let index = *index as usize;
+                    let ty = match fields.get(index) {
+                        Some(ty) => ty.clone(),
+                        None => self.ty(&value.ty),
+                    };
+                    let n = self.size(&ty);
                     let mark = self.temps.len();
                     let values = self.operand_vals(&[object, value]);
-                    let target = values[0].v;
-                    let new = self.stored(values[1], &ty);
-                    let offset = FIELDS + 8 * *index as i32;
-                    let old = self.load(target, offset);
-                    self.store(new, target, offset);
-                    self.decref(old, &ty);
+                    let target = values[0].v();
+                    let new = self.stored(&values[1], &ty);
+                    let new = self.fit(new, n);
+                    let offset = FIELDS + 8 * offsets.get(index).copied().unwrap_or(0) as i32;
+                    let old = self.load_words(target, offset, n);
+                    self.store_words(&new, target, offset);
+                    self.decref(&old, &ty);
                     self.release(mark);
                 }
                 Place::Index(list, index) => {
-                    let ty = self.ty(&value.ty);
+                    let ty = match self.ty(&list.ty) {
+                        Ty::List(item) => *item,
+                        _ => self.ty(&value.ty),
+                    };
+                    let n = self.size(&ty);
                     let mark = self.temps.len();
                     let values = self.operand_vals(&[list, index, value]);
-                    let (target, i) = (values[0].v, values[1].v);
+                    let (target, i) = (values[0].v(), values[1].v());
                     let len = self.load(target, LIST_LEN);
                     let outside = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
                     self.fail_if(outside, "tarn_err_index", |cx| {
                         let what = cx.iconst(0);
                         vec![cx.pos(list.span), i, len, what]
                     });
-                    let new = self.stored(values[2], &ty);
-                    let buffer = self.load(target, LIST_ITEMS);
-                    let offset = self.b.ins().ishl_imm_s(i, 3);
-                    let at = self.b.ins().iadd(buffer, offset);
-                    let old = self.load(at, 0);
-                    self.store(new, at, 0);
-                    self.decref(old, &ty);
+                    let new = self.stored(&values[2], &ty);
+                    let new = self.fit(new, n);
+                    let at = self.element(target, i, n);
+                    let old = self.load_words(at, 0, n);
+                    self.store_words(&new, at, 0);
+                    self.decref(&old, &ty);
                     self.release(mark);
                 }
             },
@@ -1223,31 +1517,32 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// The last of some operands as a reference to store: taken from the
     /// temporaries if it waits there, a new reference if it is borrowed.
-    fn stored(&mut self, val: Val, ty: &Ty) -> ir::Value {
+    fn stored(&mut self, val: &Val, ty: &Ty) -> Words {
         if val.owned {
             self.temps.pop();
         } else {
-            self.incref(val.v, ty);
+            self.incref(&val.w, ty);
         }
-        val.v
+        val.w.clone()
     }
 
     // ---- Patterns ----
 
-    /// Goes on if `v` fits the pattern, binding its names; jumps to
-    /// `differs` otherwise. `v` is only looked at: what is bound gets a
-    /// reference of its own.
-    fn pattern(&mut self, pat: &'p Pat, v: ir::Value, ty: &Ty, differs: Block) {
+    /// Goes on if the value fits the pattern, binding its names; jumps to
+    /// `differs` otherwise. The value is only looked at: what is bound gets
+    /// a reference of its own.
+    fn pattern(&mut self, pat: &'p Pat, w: &[ir::Value], ty: &Ty, differs: Block) {
         let check = |cx: &mut Self, fits: ir::Value| {
             let next = cx.b.create_block();
             cx.branch(fits, next, differs);
             cx.b.switch_to_block(next);
         };
+        let v = w[0];
         match pat {
             Pat::Wild => {}
             Pat::Bind(local) => {
-                self.incref(v, ty);
-                self.bind(*local, v);
+                self.incref(w, ty);
+                self.bind(*local, w);
             }
             Pat::Int(n) => {
                 let fits = self.b.ins().icmp_imm_s(IntCC::Equal, v, *n);
@@ -1265,55 +1560,72 @@ impl<'a, 'p> Cx<'a, 'p> {
             }
             Pat::Variant { variant, args, .. } => {
                 let fields = self.g.variant_fields(ty, *variant);
-                if fields.is_empty() {
+                let (offsets, _) = self.offsets(&fields);
+                let flat = self.flat(ty);
+                if flat || fields.is_empty() {
                     let fits = self
                         .b
                         .ins()
                         .icmp_imm_s(IntCC::Equal, v, i64::from(*variant));
                     check(self, fits);
-                    return;
+                    if !flat {
+                        return;
+                    }
+                } else {
+                    if self.g.small(ty) {
+                        let pointer = self.b.ins().icmp_imm_s(
+                            IntCC::UnsignedGreaterThanOrEqual,
+                            v,
+                            FIRST_POINTER,
+                        );
+                        check(self, pointer);
+                    }
+                    let tag = self.load(v, ENUM_TAG);
+                    let fits = self
+                        .b
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, i64::from(*variant));
+                    check(self, fits);
                 }
-                if self.small(ty) {
-                    let pointer = self.b.ins().icmp_imm_s(
-                        IntCC::UnsignedGreaterThanOrEqual,
-                        v,
-                        FIRST_POINTER,
-                    );
-                    check(self, pointer);
-                }
-                let tag = self.load(v, ENUM_TAG);
-                let fits = self
-                    .b
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, i64::from(*variant));
-                check(self, fits);
                 for (i, (arg, field)) in args.iter().zip(&fields).enumerate() {
                     if matches!(arg, Pat::Wild) {
                         continue;
                     }
-                    let part = self.load(v, ENUM_FIELDS + 8 * i as i32);
-                    self.pattern(arg, part, field, differs);
+                    let n = self.size(field);
+                    let part = if flat {
+                        w[1 + offsets[i]..1 + offsets[i] + n].to_vec()
+                    } else {
+                        self.load_words(v, ENUM_FIELDS + 8 * offsets[i] as i32, n)
+                    };
+                    self.pattern(arg, &part, field, differs);
                 }
             }
             Pat::Tuple(items) => {
                 let fields = self.g.struct_fields(ty);
+                let (offsets, _) = self.offsets(&fields);
+                let flat = self.flat(ty);
                 for (i, (item, field)) in items.iter().zip(&fields).enumerate() {
                     if matches!(item, Pat::Wild) {
                         continue;
                     }
-                    let part = self.load(v, FIELDS + 8 * i as i32);
-                    self.pattern(item, part, field, differs);
+                    let n = self.size(field);
+                    let part = if flat {
+                        w[offsets[i]..offsets[i] + n].to_vec()
+                    } else {
+                        self.load_words(v, FIELDS + 8 * offsets[i] as i32, n)
+                    };
+                    self.pattern(item, &part, field, differs);
                 }
             }
             Pat::Or(alternatives) => {
                 let fits = self.b.create_block();
                 for (i, alternative) in alternatives.iter().enumerate() {
                     if i + 1 == alternatives.len() {
-                        self.pattern(alternative, v, ty, differs);
+                        self.pattern(alternative, w, ty, differs);
                         self.jump(fits, &[]);
                     } else {
                         let next = self.b.create_block();
-                        self.pattern(alternative, v, ty, next);
+                        self.pattern(alternative, w, ty, next);
                         self.jump(fits, &[]);
                         self.b.switch_to_block(next);
                     }
@@ -1328,13 +1640,21 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     // ---- Operators ----
 
-    fn binary(&mut self, op: BinOp, ty: &Ty, x: ir::Value, y: ir::Value, span: Span) -> ir::Value {
+    fn binary(
+        &mut self,
+        op: BinOp,
+        ty: &Ty,
+        x: &[ir::Value],
+        y: &[ir::Value],
+        span: Span,
+    ) -> ir::Value {
         if matches!(
             op,
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
         ) {
             return self.compare(op, ty, x, y, span);
         }
+        let (x, y) = (x[0], y[0]);
         match ty {
             Ty::Float => {
                 if op == BinOp::Rem {
@@ -1400,7 +1720,26 @@ impl<'a, 'p> Cx<'a, 'p> {
         }
     }
 
-    fn compare(&mut self, op: BinOp, ty: &Ty, x: ir::Value, y: ir::Value, span: Span) -> ir::Value {
+    /// True if two values of the type are equal exactly when their words
+    /// are: no word is a float, which has two zeros and a NaN, or the
+    /// address of something that is compared by what it holds.
+    fn bitwise(&mut self, ty: &Ty) -> bool {
+        let layout = self.g.layout(ty);
+        match &layout.shape {
+            Shape::One => matches!(ty, Ty::Int | Ty::Bool | Ty::Unit) || self.g.all_small(ty),
+            Shape::Tuple(fields) => fields.iter().all(|t| self.bitwise(t)),
+            Shape::Enum(variants) => variants.iter().flatten().all(|t| self.bitwise(t)),
+        }
+    }
+
+    fn compare(
+        &mut self,
+        op: BinOp,
+        ty: &Ty,
+        x: &[ir::Value],
+        y: &[ir::Value],
+        span: Span,
+    ) -> ir::Value {
         let cc = match op {
             BinOp::Eq => IntCC::Equal,
             BinOp::Ne => IntCC::NotEqual,
@@ -1410,9 +1749,39 @@ impl<'a, 'p> Cx<'a, 'p> {
             _ => IntCC::SignedGreaterThanOrEqual,
         };
         let equality = matches!(op, BinOp::Eq | BinOp::Ne);
+        if x.len() > 1 {
+            // A flat value. The words a variant does not use are 0 in
+            // both, so where words say everything they are compared here.
+            if equality && self.bitwise(ty) {
+                let mut same = self.b.ins().icmp(IntCC::Equal, x[0], y[0]);
+                for (a, b) in x.iter().zip(y).skip(1) {
+                    let part = self.b.ins().icmp(IntCC::Equal, *a, *b);
+                    same = self.b.ins().band(same, part);
+                }
+                let same = self.bool(same);
+                return if op == BinOp::Eq {
+                    same
+                } else {
+                    self.b.ins().bxor_imm_s(same, 1)
+                };
+            }
+            let desc = self.desc(ty);
+            let here = self.pos(span);
+            let (x, y) = (self.spill(x), self.spill(y));
+            let flag = if equality {
+                let same = self.rt("tarn_eq_at", &[desc, x, y, here]);
+                let want = i64::from(op == BinOp::Eq);
+                self.b.ins().icmp_imm_s(IntCC::Equal, same, want)
+            } else {
+                let order = self.rt("tarn_cmp_at", &[desc, x, y, here]);
+                self.b.ins().icmp_imm_s(cc, order, 0)
+            };
+            return self.bool(flag);
+        }
+        let (x, y) = (x[0], y[0]);
         let flag = match ty {
             Ty::Int | Ty::Bool | Ty::Unit | Ty::Never => self.b.ins().icmp(cc, x, y),
-            _ if self.all_small(ty) => self.b.ins().icmp(cc, x, y),
+            _ if self.g.all_small(ty) => self.b.ins().icmp(cc, x, y),
             // Floats compare by the IEEE rules: every comparison with NaN
             // is false, except `!=`.
             Ty::Float => {
@@ -1461,10 +1830,13 @@ impl<'a, 'p> Cx<'a, 'p> {
         &mut self,
         which: Intrinsic,
         targs: &[Ty],
-        a: &[ir::Value],
+        args: &[Words],
         span: Option<Span>,
-    ) -> ir::Value {
+    ) -> Words {
         use Intrinsic::*;
+        // The first word of each argument: all of it, for every argument
+        // that is not of a type parameter's type.
+        let a: Words = args.iter().map(|w| w[0]).collect();
         let pos = |cx: &mut Self| match span {
             Some(span) => cx.pos(span),
             None => cx.iconst(0),
@@ -1474,7 +1846,45 @@ impl<'a, 'p> Cx<'a, 'p> {
             cx.iconst(0)
         };
         let float1 = |cx: &mut Self, name: &'static str| cx.rt(name, &[a[0]]);
-        match which {
+        let flat = targs.first().is_some_and(|t| self.flat(t));
+        let v = match which {
+            // The operations on a value of any type, for one that lies in
+            // several words: the runtime is given its address.
+            Str | Repr if flat => {
+                let desc = self.desc(&targs[0]);
+                let at = self.spill(&args[0]);
+                let quoted = self.iconst(i64::from(which == Repr));
+                let here = pos(self);
+                self.rt("tarn_text_at", &[desc, at, quoted, here])
+            }
+            Same if flat => {
+                let desc = self.desc(&targs[0]);
+                let (x, y) = (self.spill(&args[0]), self.spill(&args[1]));
+                let here = pos(self);
+                self.rt("tarn_same_at", &[desc, x, y, here])
+            }
+            Hash if flat => {
+                let desc = self.desc(&targs[0]);
+                let at = self.spill(&args[0]);
+                let here = pos(self);
+                self.rt("tarn_hash_at", &[desc, at, here])
+            }
+            ListPush if flat => {
+                // The list takes references of its own to the parts.
+                let ty = targs[0].clone();
+                let at = self.rt("tarn_list_reserve", &[a[0]]);
+                self.incref(&args[1], &ty);
+                self.store_words(&args[1], at, 0);
+                let len = self.load(a[0], LIST_LEN);
+                let len = self.b.ins().iadd_imm_s(len, 1);
+                self.store(len, a[0], LIST_LEN);
+                self.iconst(0)
+            }
+            ListTakeLast if flat => {
+                let n = self.size(&targs[0]);
+                let at = self.rt("tarn_list_drop_last", &[a[0]]);
+                return self.load_words(at, 0, n);
+            }
             Panic => {
                 let here = pos(self);
                 self.rt("tarn_panic", &[here, a[0]]);
@@ -1485,8 +1895,8 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let ty = &targs[0];
                 // A string is its own text: no copy.
                 if which == Str && *ty == Ty::Str {
-                    self.incref(a[0], ty);
-                    return a[0];
+                    self.incref(&a[..1], ty);
+                    return vec![a[0]];
                 }
                 let desc = self.desc(ty);
                 let quoted = self.iconst(i64::from(which == Repr));
@@ -1593,6 +2003,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             EnvGet => self.rt("tarn_env_get", &[a[0]]),
             ArgCount => self.rt("tarn_arg_count", &[]),
             ArgAt => self.rt("tarn_arg_at", &[a[0]]),
-        }
+        };
+        vec![v]
     }
 }

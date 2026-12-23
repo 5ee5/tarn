@@ -9,14 +9,19 @@
 //! into code but into *descriptors*: small tables in the program's data that
 //! the runtime library reads.
 //!
-//! Every value is one 64-bit word (see `runtime/src/lib.rs` for the layout
-//! of objects), so a function with `n` parameters has `n` integer arguments
-//! and one integer result, whatever their types.
+//! A value is one 64-bit word, a number or the address of an object (see
+//! `runtime/src/lib.rs` for the layout of objects), or up to four words for
+//! a small tuple or enum that is laid *flat*: its parts, or the index of the
+//! variant and then that variant's fields, lie wherever the value is, in
+//! registers, in a field, in an element of a list (`docs/VALUES.md`). So a
+//! function has as many integer arguments as its parameters have words, and
+//! as many integer results as its result has.
 
 mod func;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::isa::CallConv;
@@ -80,6 +85,116 @@ const AETHEROS_LARGEST_IMAGE: u64 = 4 << 20;
 /// One function for one list of type arguments.
 type Instance = (FnId, Vec<Ty>);
 
+/// The most words a value can be; `MAX_WORDS` of the runtime.
+const MAX_WORDS: usize = 4;
+
+/// Which types are laid flat when they are small enough.
+struct Policy {
+    tuples: bool,
+    /// `Option` and `Result`.
+    lang: bool,
+    /// Every other enum that does not contain itself.
+    enums: bool,
+}
+
+const POLICY: Policy = Policy {
+    tuples: false,
+    lang: false,
+    enums: false,
+};
+
+/// How a value of a type lies in its words.
+enum Shape {
+    /// One word.
+    One,
+    /// The fields, one after the other.
+    Tuple(Vec<Ty>),
+    /// The index of the variant, then the fields of that variant; the
+    /// words it does not use are 0.
+    Enum(Vec<Vec<Ty>>),
+}
+
+/// What one word of a value can be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    /// A number.
+    Plain,
+    /// A counted reference, or a number below `FIRST_POINTER`: a variant
+    /// without fields, or the 0 of a word that the variant at hand does
+    /// not use.
+    Pointer,
+    /// A number in one variant and a reference in another.
+    Mixed,
+}
+
+struct Layout {
+    shape: Shape,
+    words: usize,
+    /// True if a value holds references that are counted.
+    refs: bool,
+    /// For each word, over all variants. Where no word is `Mixed`, the
+    /// references of a value can be counted without looking at which
+    /// variant it is.
+    classes: Vec<Class>,
+}
+
+/// The enums that are laid flat if they are small: those with a variant
+/// that has fields, which do not contain themselves. "Contain" follows the
+/// fields through tuples and the type arguments of enums; lists, structs
+/// and functions are addresses.
+fn flat_adts(program: &Program) -> Vec<bool> {
+    fn inline(ty: &Ty, program: &Program, out: &mut Vec<usize>) {
+        match ty {
+            Ty::Tuple(items) => items.iter().for_each(|t| inline(t, program, out)),
+            Ty::Adt(id, _, args)
+                if matches!(program.adts[id.0 as usize].kind, AdtKind::Enum(_)) =>
+            {
+                out.push(id.0 as usize);
+                args.iter().for_each(|t| inline(t, program, out));
+            }
+            _ => {}
+        }
+    }
+    let edges: Vec<Vec<usize>> = program
+        .adts
+        .iter()
+        .map(|adt| {
+            let mut out = Vec::new();
+            for v in adt.variants() {
+                v.fields.iter().for_each(|t| inline(t, program, &mut out));
+            }
+            out
+        })
+        .collect();
+    let contains_itself = |start: usize| {
+        let mut seen = vec![false; edges.len()];
+        let mut work = edges[start].clone();
+        while let Some(at) = work.pop() {
+            if at == start {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[at], true) {
+                work.extend(&edges[at]);
+            }
+        }
+        false
+    };
+    let lang = [program.lang.option, program.lang.result];
+    program
+        .adts
+        .iter()
+        .enumerate()
+        .map(|(i, adt)| {
+            let wanted = if lang.contains(&Some(crate::types::AdtId(i as u32))) {
+                POLICY.lang
+            } else {
+                POLICY.enums
+            };
+            wanted && adt.variants().iter().any(|v| !v.fields.is_empty()) && !contains_itself(i)
+        })
+        .collect()
+}
+
 /// True if values of this type are references that are counted.
 fn counted(ty: &Ty) -> bool {
     !matches!(
@@ -108,6 +223,11 @@ struct Gen<'p> {
     fn_values: HashMap<Instance, DataId>,
     wrappers: Vec<(Instance, FuncId)>,
     descs: HashMap<Ty, DataId>,
+    /// For each struct or enum: whether it is an enum that is laid flat.
+    flat_adts: Vec<bool>,
+    layouts: HashMap<Ty, Rc<Layout>>,
+    one_plain: Rc<Layout>,
+    one_pointer: Rc<Layout>,
     closure_layouts: HashMap<Vec<Ty>, DataId>,
     strings: HashMap<Vec<u8>, DataId>,
     runtime: HashMap<&'static str, FuncId>,
@@ -135,6 +255,9 @@ pub fn compile(
     set(&mut flags, "is_pic", "false")?;
     set(&mut flags, "enable_probestack", "false")?;
     set(&mut flags, "unwind_info", "false")?;
+    // A result of three or four words comes back through an address that
+    // Cranelift passes by itself.
+    set(&mut flags, "enable_multi_ret_implicit_sret", "true")?;
     set(
         &mut flags,
         "enable_verifier",
@@ -159,6 +282,20 @@ pub fn compile(
         fn_values: HashMap::new(),
         wrappers: Vec::new(),
         descs: HashMap::new(),
+        flat_adts: flat_adts(program),
+        layouts: HashMap::new(),
+        one_plain: Rc::new(Layout {
+            shape: Shape::One,
+            words: 1,
+            refs: false,
+            classes: vec![Class::Plain],
+        }),
+        one_pointer: Rc::new(Layout {
+            shape: Shape::One,
+            words: 1,
+            refs: true,
+            classes: vec![Class::Pointer],
+        }),
         closure_layouts: HashMap::new(),
         strings: HashMap::new(),
         runtime: HashMap::new(),
@@ -201,12 +338,151 @@ pub fn compile(
 }
 
 impl<'p> Gen<'p> {
-    /// A signature of `params` words in and one word out.
-    fn signature(&self, params: usize) -> ir::Signature {
+    /// A signature of `params` words in and `results` words out.
+    fn signature_of(&self, params: usize, results: usize) -> ir::Signature {
         let mut sig = ir::Signature::new(CallConv::SystemV);
         sig.params.resize(params, AbiParam::new(types::I64));
-        sig.returns.push(AbiParam::new(types::I64));
+        sig.returns.resize(results, AbiParam::new(types::I64));
         sig
+    }
+
+    /// A signature of `params` words in and one word out: every function
+    /// of the runtime, and everything the runtime calls.
+    fn signature(&self, params: usize) -> ir::Signature {
+        self.signature_of(params, 1)
+    }
+
+    /// The signature of a function with these parameters and this result.
+    /// `closure`: the object of a function value comes first.
+    fn signature_for(&mut self, params: &[Ty], ret: &Ty, closure: bool) -> ir::Signature {
+        let words: usize = params.iter().map(|t| self.size(t)).sum();
+        let results = self.size(ret);
+        self.signature_of(words + usize::from(closure), results)
+    }
+
+    /// The signature of an instance.
+    fn signature_of_instance(&mut self, func: FnId, targs: &[Ty], closure: bool) -> ir::Signature {
+        let f = &self.program.fns[func.0 as usize];
+        let params: Vec<Ty> = f.param_types.iter().map(|t| t.subst(targs)).collect();
+        let ret = f.ret.subst(targs);
+        self.signature_for(&params, &ret, closure)
+    }
+
+    /// True if a value of this type may be a variant without fields, which
+    /// is a small number and not a pointer.
+    fn small(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Adt(id, ..) => match &self.program.adts[id.0 as usize].kind {
+                AdtKind::Enum(variants) => variants.iter().any(|v| v.fields.is_empty()),
+                AdtKind::Struct(_) => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// True if no value of this type is a pointer, though it is an enum.
+    fn all_small(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Adt(id, ..) => match &self.program.adts[id.0 as usize].kind {
+                AdtKind::Enum(variants) => variants.iter().all(|v| v.fields.is_empty()),
+                AdtKind::Struct(_) => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// How a value of the type lies in its words.
+    fn layout(&mut self, ty: &Ty) -> Rc<Layout> {
+        let may_be_flat = match ty {
+            Ty::Tuple(_) => POLICY.tuples,
+            Ty::Adt(id, ..) => self.flat_adts[id.0 as usize],
+            _ => false,
+        };
+        let one = |g: &Self| {
+            if counted(ty) && !g.all_small(ty) {
+                g.one_pointer.clone()
+            } else {
+                g.one_plain.clone()
+            }
+        };
+        if !may_be_flat {
+            return one(self);
+        }
+        if let Some(layout) = self.layouts.get(ty) {
+            return layout.clone();
+        }
+        let variants: Vec<Vec<Ty>> = match ty {
+            Ty::Tuple(items) => vec![items.clone()],
+            Ty::Adt(id, _, args) => self.program.adts[id.0 as usize]
+                .variants()
+                .iter()
+                .map(|v| v.fields.iter().map(|t| t.subst(args)).collect())
+                .collect(),
+            _ => Vec::new(),
+        };
+        let is_enum = matches!(ty, Ty::Adt(..));
+        let mut classes: Vec<Class> = Vec::new();
+        for fields in &variants {
+            let mut at = 0;
+            for field in fields {
+                let part = self.layout(field);
+                for class in &part.classes {
+                    if at == classes.len() {
+                        // No variant before this one uses the word: in
+                        // them it is 0, which is counted as nothing.
+                        classes.push(*class);
+                    } else if classes[at] != *class {
+                        classes[at] = Class::Mixed;
+                    }
+                    at += 1;
+                }
+            }
+        }
+        if is_enum {
+            classes.insert(0, Class::Plain);
+        }
+        let layout = if classes.len() > MAX_WORDS {
+            one(self)
+        } else {
+            Rc::new(Layout {
+                shape: if is_enum {
+                    Shape::Enum(variants)
+                } else {
+                    Shape::Tuple(variants.into_iter().next().unwrap_or_default())
+                },
+                words: classes.len(),
+                refs: classes
+                    .iter()
+                    .any(|c| matches!(c, Class::Pointer | Class::Mixed)),
+                classes,
+            })
+        };
+        self.layouts.insert(ty.clone(), layout.clone());
+        layout
+    }
+
+    /// How many words a value of the type is.
+    fn size(&mut self, ty: &Ty) -> usize {
+        self.layout(ty).words
+    }
+
+    /// Which words of some fields that lie one after the other are counted
+    /// references, as the runtime reads it (`Desc::mask`): a bit for each,
+    /// or all bits where bits cannot say it.
+    fn mask(&mut self, fields: &[Ty]) -> u64 {
+        let mut mask = 0;
+        let mut at = 0;
+        for field in fields {
+            for class in &self.layout(field).classes {
+                match class {
+                    Class::Plain => {}
+                    Class::Pointer if at < 63 => mask |= 1 << at,
+                    Class::Pointer | Class::Mixed => return u64::MAX,
+                }
+                at += 1;
+            }
+        }
+        mask
     }
 
     fn error(&mut self, what: impl std::fmt::Display) {
@@ -223,9 +499,8 @@ impl<'p> Gen<'p> {
         }
         let f = &self.program.fns[func.0 as usize];
         // A lambda takes its closure object as a first argument.
-        let params = f.params as usize + usize::from(f.name == "<lambda>");
+        let sig = self.signature_of_instance(func, &key.1, f.name == "<lambda>");
         let name = format!("tarn${}${}", self.instances.len(), symbol(&f.name));
-        let sig = self.signature(params);
         let id = match self.module.declare_function(&name, Linkage::Local, &sig) {
             Ok(id) => id,
             Err(e) => {
@@ -392,7 +667,8 @@ impl<'p> Gen<'p> {
         let id = self.new_data(false);
         self.descs.insert(ty.clone(), id);
         let null = Word::Int(0);
-        let words = match ty {
+        let layout = self.layout(ty);
+        let mut words = match ty {
             Ty::Int => vec![Word::Int(INT), null, null, null, null],
             Ty::Float => vec![Word::Int(FLOAT), null, null, null, null],
             Ty::Bool => vec![Word::Int(BOOL), null, null, null, null],
@@ -460,12 +736,14 @@ impl<'p> Gen<'p> {
                     AdtKind::Enum(variants) => {
                         let mut table_words = Vec::new();
                         for v in variants {
+                            let fields: Vec<Ty> = v.fields.iter().map(|t| t.subst(args)).collect();
                             let mut record = vec![
                                 Word::Data(self.string(v.name.as_bytes())),
-                                Word::Int(v.fields.len() as u64),
+                                Word::Int(fields.len() as u64),
+                                Word::Int(self.mask(&fields)),
                             ];
-                            for t in &v.fields {
-                                record.push(Word::Data(self.desc(&t.subst(args))));
+                            for t in &fields {
+                                record.push(Word::Data(self.desc(t)));
                             }
                             let data = self.new_data(false);
                             self.words(data, &record);
@@ -484,6 +762,18 @@ impl<'p> Gen<'p> {
                 }
             }
         };
+        // The fields of the object, or the words of a flat value.
+        let mask = match (&layout.shape, ty) {
+            (Shape::Enum(_), _) => self.mask(std::slice::from_ref(ty)),
+            (_, Ty::Tuple(_) | Ty::Adt(..)) => {
+                let fields = self.struct_fields(ty);
+                self.mask(&fields)
+            }
+            _ => 0,
+        };
+        words.push(Word::Int(layout.words as u64));
+        words.push(Word::Int(u64::from(layout.refs)));
+        words.push(Word::Int(mask));
         self.words(id, &words);
         id
     }
@@ -494,6 +784,7 @@ impl<'p> Gen<'p> {
             return *id;
         }
         let fields: Vec<Word> = captured.iter().map(|t| Word::Data(self.desc(t))).collect();
+        let mask = self.mask(captured);
         let table = self.new_data(false);
         self.words(table, &fields);
         let id = self.new_data(false);
@@ -506,6 +797,9 @@ impl<'p> Gen<'p> {
                 null,
                 Word::Data(table),
                 null,
+                Word::Int(1),
+                Word::Int(1),
+                Word::Int(mask),
             ],
         );
         self.closure_layouts.insert(captured.to_vec(), id);
@@ -519,8 +813,7 @@ impl<'p> Gen<'p> {
         if let Some(id) = self.fn_values.get(&key) {
             return *id;
         }
-        let params = self.program.fns[func.0 as usize].params as usize;
-        let sig = self.signature(params + 1);
+        let sig = self.signature_of_instance(func, &key.1, true);
         let name = format!("tarn$value${}", self.fn_values.len());
         let wrapper = self
             .module

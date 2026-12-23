@@ -11,10 +11,19 @@
 //! Conventions shared with the code generator (`src/native/` in the
 //! compiler):
 //!
-//! - Every Tarn value is one 64-bit word. `Int` is itself, `Float` its bit
-//!   pattern, `Bool` 0 or 1, `()` 0. Everything else is a pointer to an
-//!   object that starts with a [`obj::Header`], except a variant without
-//!   fields, which is its index (always below [`obj::FIRST_POINTER`]).
+//! - A Tarn value is one 64-bit word, or a few. `Int` is itself, `Float`
+//!   its bit pattern, `Bool` 0 or 1, `()` 0. A small tuple or enum may be
+//!   laid *flat*: it is its parts one after the other, or the index of its
+//!   variant and then the fields of that variant, at most
+//!   [`obj::MAX_WORDS`] words wherever the value is (`docs/VALUES.md`).
+//!   Everything else is a pointer to an object that starts with a
+//!   [`obj::Header`], except a variant without fields of an enum that is
+//!   not flat, which is its index (always below [`obj::FIRST_POINTER`]).
+//!   The type's descriptor says how many words a value is
+//!   ([`obj::Desc::words`]); the fields of an object and the elements of a
+//!   list lie one after the other, each as many words as its type says.
+//! - Functions of this library take and return values of one word; a
+//!   value of several is given by its address (`tarn_eq_at`).
 //! - Functions borrow their arguments and return owned references.
 //! - A position is a packed file, line and column; 0 stands for "the call
 //!   that entered the standard library", which is kept in [`fail::ENTRY`].
