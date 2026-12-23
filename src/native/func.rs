@@ -514,6 +514,47 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                     return;
                 }
+                // Where each variant by itself has a reference or a number
+                // in a word, the index says which: one test for each word
+                // that is a reference in some variants and a number in
+                // others, whatever the number of variants.
+                let per: Vec<Vec<Class>> = variants
+                    .iter()
+                    .map(|fields| {
+                        let mut classes = Vec::new();
+                        for field in fields {
+                            classes.extend(self.g.layout(field).classes.iter().copied());
+                        }
+                        classes
+                    })
+                    .collect();
+                if variants.len() <= 64 && per.iter().all(|c| !c.contains(&Class::Mixed)) {
+                    for i in 0..layout.words - 1 {
+                        let mut pointers: u64 = 0;
+                        for (index, classes) in per.iter().enumerate() {
+                            if classes.get(i) == Some(&Class::Pointer) {
+                                pointers |= 1 << index;
+                            }
+                        }
+                        if pointers == 0 {
+                            continue;
+                        }
+                        if !per.iter().any(|c| c.get(i) == Some(&Class::Plain)) {
+                            self.count(w[1 + i], true, up);
+                            continue;
+                        }
+                        let (this, next) = (self.b.create_block(), self.b.create_block());
+                        let set = self.iconst(pointers as i64);
+                        let bit = self.b.ins().ushr(set, w[0]);
+                        let is = self.b.ins().band_imm_s(bit, 1);
+                        self.branch(is, this, next);
+                        self.b.switch_to_block(this);
+                        self.count(w[1 + i], true, up);
+                        self.jump(next, &[]);
+                        self.b.switch_to_block(next);
+                    }
+                    return;
+                }
                 let done = self.b.create_block();
                 for (index, fields) in variants.iter().enumerate() {
                     if !fields.iter().any(|t| self.refs(t)) {

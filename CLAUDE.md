@@ -85,9 +85,9 @@ Keeping the backends in agreement means changing things in pairs:
 program. `build.rs` builds it for Linux and with `--features aetheros`, and
 `native/mod.rs` embeds both archives. System-specific code lives only in
 `runtime/src/os.rs` (Linux, raw system calls, no C library) and `os_aetheros.rs`. The
-conventions shared with `native/` (one 64-bit word per value, borrowed arguments, owned
-results, type descriptors) are stated at the top of `runtime/src/lib.rs` and
-`src/native/func.rs`. `TARN_LEAKS=1` makes a native program check its reference counting
+conventions shared with `native/` (a value is one 64-bit word, or up to four for a small
+tuple or enum laid flat, `docs/VALUES.md`; borrowed arguments, owned results, type
+descriptors) are stated at the top of `runtime/src/lib.rs` and `src/native/func.rs`. `TARN_LEAKS=1` makes a native program check its reference counting
 at exit; every program test runs once that way.
 
 `std/*.tarn` is embedded in `check/mod.rs` and checked with every program. A function

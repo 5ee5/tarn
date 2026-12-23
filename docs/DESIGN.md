@@ -187,9 +187,11 @@ source ──lexer──> tokens ──parser──> AST ──checker──> HI
   string interpolation) is expanded.
 - **Interpreter** walks HIR with dynamically tagged values. It is the reference: when the
   backends disagree, the interpreter is presumed right until SPEC.md says otherwise.
-- **Native backend** monomorphises generic functions, then emits Cranelift IR. Every value
-  is one 64-bit word (an `Int`, a `Float`, or a pointer to a heap object). Type descriptors
-  emitted as data tell the runtime how to free, compare, hash and print each type.
+- **Native backend** monomorphises generic functions, then emits Cranelift IR. A value is
+  one 64-bit word (an `Int`, a `Float`, or a pointer to a heap object), or up to four
+  words for a small tuple or enum, whose parts lie wherever the value is instead of in an
+  object of their own (`docs/VALUES.md`). Type descriptors emitted as data tell the
+  runtime how to free, compare, hash and print each type.
 - **Runtime** is a small `no_std` Rust library (allocator, reference counting, strings,
   lists, maps, formatting, system calls) linked statically into every program. On Linux it
   uses raw system calls, not libc, so the output is a static executable. The same runtime
