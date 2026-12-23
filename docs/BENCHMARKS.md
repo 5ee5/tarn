@@ -19,7 +19,10 @@ tree. It runs `bench/lox.lox`, a script with about 320,000 calls, 440,000 turns 
 loops and 100,000 objects. `bench/lox.c` (1,900 lines) and `bench/lox.py`
 (1,300 lines) are the same program part for part, with the same data structures; each
 prints what the Tarn program prints, with the same errors and exit status, for the 44
-scripts of `apps/lox/tests` too (D90).
+scripts of `apps/lox/tests` too (D90). `cargo test` holds them to that
+(`tests/ports.rs`): it builds the C version with `-Wall -Wextra -Werror`, runs the
+three on those scripts and on `bench/lox.lox`, and fails if a byte of output, of the
+errors or the exit status differs.
 
 ## Results
 

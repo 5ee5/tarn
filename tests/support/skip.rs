@@ -1,9 +1,10 @@
 //! A test that cannot run says so where it is seen.
 //!
 //! A few tests need programs that do not come with Rust: Neovim, QEMU, the
-//! sources of AetherOS. Where one is missing such a test can test nothing.
-//! It does not fail, since nothing is known to be wrong, but passing in
-//! silence would read as success. So a test that gives up calls [`skip`]:
+//! sources of AetherOS, a C compiler, Python. Where one is missing such a
+//! test can test nothing. It does not fail, since nothing is known to be
+//! wrong, but passing in silence would read as success. So a test that gives
+//! up calls [`skip`]:
 //!
 //! - A line `SKIPPED suite::test: it needs ...` goes straight to standard
 //!   error. `cargo test` captures what a test prints, but not this, so the

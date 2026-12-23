@@ -660,3 +660,21 @@ Known gaps: `tarn test --native` still leaves its executable behind when it is k
 no `World` to wait with, and one that loops would be left spinning by the very fault
 the test looks for. A `tarn` that is stopped (`STOP`) and not killed leaves its program
 running, as a shell does.
+
+**The ports of Lox are tested (2026-12-23).** D93. `tests/ports.rs`: `bench/lox.c` and
+`bench/lox.py` are run against the Tarn program (built once as machine code) on the 44
+scripts of `apps/lox/tests`, on `bench/lox.lox`, without an argument and on a missing
+file; output, errors and exit status must be the same bytes. No difference was found:
+neither port changed. 11 s in a debug build. Without a C compiler or `python3` 3.10
+the test in question prints its `SKIPPED` line, and fails under `TARN_MUST_RUN`. CI
+installs `gcc` and `python3` by name and names `actions/checkout` by the commit of
+v5.1.0. This closes the gap of the benchmark entry ("They are not run by `cargo test`
+or in CI"). The suite was written with gcc 16.2 and Python 3.14; the compiler and the
+Python that CI has (gcc 13.3 and Python 3.12.3 of Ubuntu 24.04) were tried in a
+container: no warning, and the three agree on all 45 scripts.
+
+Known gaps: a `cc` that is not gcc (clang) was not tried, and with `-Werror` a warning
+of its own fails the test. A port that never ends hangs the test: there is no time
+limit, as in `tests/apps.rs`. For `bench/lox.lox` the machine code of the Tarn program
+is the reference; the interpreter is not run on it by any test (18 s in a release
+build).

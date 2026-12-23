@@ -79,19 +79,22 @@ messages, formatter round trips, fuzzing of the parser, checker, formatter and l
 server, generated programs compared between the backends, and the standard library's
 own tests (`tarn test tests/std`).
 
-Four tests use other programs: two run Neovim, and two need the sources of AetherOS,
-one of which builds that system from a copy of them and boots 129 Tarn programs on it
-in QEMU. Where a program they need is missing they do not fail, and they do not pass in
-silence either: `cargo test` shows a line for each,
+Six tests use other programs: two run Neovim, two need the sources of AetherOS, one
+of which builds that system from a copy of them and boots 129 Tarn programs on it in
+QEMU, and two run the Lox interpreter of `apps/lox` against the same program in C and
+in Python (`bench/lox.c`, `bench/lox.py`; a C compiler, and Python 3.10 or later), which
+must print the same for every script. Where a program they need is missing they do not
+fail, and they do not pass in silence either: `cargo test` shows a line for each,
 
 ```
 SKIPPED editors::neovim_colours_checks_and_formats_a_file: it needs `nvim` (0.11 or later) and `cc`
 ```
 
-and with `TARN_MUST_RUN=all` (or a list of suites, `editors,aetheros,cli`) such a test
-fails instead. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) installs
-Neovim, QEMU and the AetherOS sources and sets it, so there every test really runs: on
-stable Rust, and on the oldest Rust that works (`rust-version` in `Cargo.toml`).
+and with `TARN_MUST_RUN=all` (or a list of suites, `editors,aetheros,cli,ports`) such a
+test fails instead. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) installs
+Neovim, QEMU, the AetherOS sources, `gcc` and Python and sets it, so there every test
+really runs: on stable Rust, and on the oldest Rust that works (`rust-version` in
+`Cargo.toml`).
 
 ## License
 

@@ -41,12 +41,13 @@ jobs:
         working-directory: tarn
     steps:
       # The two checkouts lie side by side, as on a developer's machine: the
-      # tests look for AetherOS in ../aetheros.
-      - uses: actions/checkout@v5
+      # tests look for AetherOS in ../aetheros. The action is named by the
+      # commit of its release, which a tag is not: a tag can be moved.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: tarn
       - name: AetherOS sources
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: 5ee5/aetheros
           ref: ${{ env.AETHEROS_COMMIT }}
@@ -80,6 +81,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf e2fsprogs nasm gcc binutils
+      - name: The C compiler and the Python of the Lox ports
+        # tests/ports.rs builds bench/lox.c with gcc and runs bench/lox.py,
+        # which needs Python 3.10 or later. Ubuntu 24.04 has gcc 13 and
+        # Python 3.12, and the image of the runner comes with both: this
+        # step says that they are needed and puts their versions in the log.
+        run: |
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev python3
+          gcc --version | head -n 1
+          python3 --version
       - name: Let QEMU use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules

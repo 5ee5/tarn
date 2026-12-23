@@ -998,3 +998,25 @@ The signal is `KILL` and not `TERM`: Tarn programs have no handlers, an interpre
 program killed with its `tarn` does not flush what it had not written yet either, and
 a program that ignored the signal would bring the fault back. `run --native` removes
 the executable right after starting it, which Linux allows for a running program.
+
+**D93. The ports of Lox are run by `cargo test`; the action of CI is named by its
+commit.** D90 says that `bench/lox.c` and `bench/lox.py` print what `apps/lox` prints,
+and only `bench/run.py` checked it, by hand. Now the suite `ports` (`tests/ports.rs`)
+builds the C version (`gcc`, else `cc`, with `-O2 -Wall -Wextra -Werror`) and runs each
+port on the 44 scripts of `apps/lox/tests`, on `bench/lox.lox`, without an argument and
+on a file that is not there: standard output, standard error and exit status must be
+those of the Tarn program, byte for byte. The Tarn program is built once as machine
+code and run that way. Considered for the Tarn side: the interpreter (the reference,
+but 18 s for the benchmark script in a release build and minutes in a debug build); the
+expectations in the comments of the scripts (nothing for `bench/lox.lox`, and a second
+reader of those comments); that the machine code does what the interpreter and the
+comments say is already the work of `tests/apps.rs`. One test for each port, so that a
+machine with a C compiler and no Python 3.10 still tests the C version; each skips by
+the convention of D78 under the suite name `ports`. The whole suite takes 11 s.
+Warnings are errors because the file has none today; a compiler that finds one fails
+the test, which is meant. In `.github/workflows/ci.yml` `actions/checkout` is named by
+the commit of v5.1.0 (`fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09`, where the tags `v5`
+and `v5.1.0` both pointed on 2026-12-23) instead of `v5`: a tag can be moved to other
+code, a commit cannot. Considered: leaving the major version (updates arrive by
+themselves, and so would anything else); the price is that a new release is taken by
+hand.

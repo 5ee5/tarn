@@ -51,12 +51,16 @@ target/debug/tarn check tests/errors/types/NAME.tarn                    # one er
 
 - `TARN_FUZZ=N` multiplies the rounds of the randomised tests (`fuzz`, `backends`);
   `TARN_SEED=n` replays a failing seed.
-- The `editors` suite (Neovim, a C compiler) and the `aetheros` suite (AetherOS sources
-  in `../aetheros` or `TARN_AETHEROS`, QEMU, OVMF, `nasm`, `gcc`, `debugfs`) pass when
-  their tools are missing, with a `SKIPPED suite::test: it needs ...` line in the
-  output of `cargo test` (`tests/support/skip.rs`). `TARN_MUST_RUN=all` makes that a
-  failure; CI sets it.
+- The `editors` suite (Neovim, a C compiler), the `aetheros` suite (AetherOS sources
+  in `../aetheros` or `TARN_AETHEROS`, QEMU, OVMF, `nasm`, `gcc`, `debugfs`) and the
+  `ports` suite (`gcc` or `cc`; `python3`, 3.10 or later) pass when their tools are
+  missing, with a `SKIPPED suite::test: it needs ...` line in the output of
+  `cargo test` (`tests/support/skip.rs`). `TARN_MUST_RUN=all` makes that a failure; CI
+  sets it.
 - `python3 bench/run.py` times `bench/` against C and Python (`docs/BENCHMARKS.md`).
+  `bench/lox.c` and `bench/lox.py` are `apps/lox` written again, and the `ports` suite
+  requires all three to print the same: a change to what `apps/lox` prints is made in
+  the three of them.
 
 ## Architecture
 
