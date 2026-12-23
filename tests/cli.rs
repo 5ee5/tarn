@@ -1000,3 +1000,87 @@ fn a_program_ends_with_the_tarn_that_runs_it() {
         );
     }
 }
+
+/// The arguments of a program are bytes, as its strings are: one that is
+/// not UTF-8 reaches it unchanged on both backends. An argument that `tarn`
+/// reads itself has to be text.
+#[test]
+fn arguments_that_are_not_text_reach_the_program() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = scratch("bytes");
+    let file = dir.join("args.tarn");
+    std::fs::write(
+        &file,
+        "fn main(w: World) {\n  for a in w.args {\n    w.out.print(\"{a.len()} {a}\")\n  }\n}\n",
+    )
+    .unwrap();
+    let odd = OsStr::from_bytes(b"bad\xffname");
+    for native in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        command.arg("run");
+        if native {
+            command.arg("--native");
+        }
+        let output = command.arg(&file).arg(odd).arg("two").output().unwrap();
+        assert_eq!(output.stdout, b"8 bad\xffname\n3 two\n", "native: {native}");
+        assert_eq!(text(&output.stderr), "", "native: {native}");
+        assert_eq!(output.status.code(), Some(0), "native: {native}");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_tarn"))
+        .arg("check")
+        .arg(odd)
+        .output()
+        .unwrap();
+    assert_eq!(
+        text(&output.stderr),
+        "tarn: `bad\u{fffd}name` is not UTF-8\n"
+    );
+    assert_eq!(output.status.code(), Some(2));
+}
+
+/// A program whose output goes to a pipe that is closed ends there, on both
+/// backends: `prog | head -1` does not run on.
+#[test]
+fn a_closed_pipe_ends_the_program() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+
+    let dir = scratch("pipe");
+    let file = dir.join("many.tarn");
+    std::fs::write(
+        &file,
+        "fn main(w: World) {\n  for i in 0..200000 {\n    w.out.print(\"line {i}\")\n  }\n  \
+         w.err.print(\"went on to the end\")\n}\n",
+    )
+    .unwrap();
+    for native in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        command.arg("run");
+        if native {
+            command.arg("--native");
+        }
+        let mut tarn = command
+            .arg(&file)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(tarn.stdout.take().unwrap());
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        assert_eq!(line, "line 0\n", "native: {native}");
+        drop(output);
+        let ended = tarn.wait_with_output().unwrap();
+        assert_eq!(text(&ended.stderr), "", "native: {native}");
+        // What a shell shows for either: 128 and the signal. The
+        // interpreter is ended by the signal itself; for a compiled
+        // program `tarn` passes on what ended it.
+        let status = ended
+            .status
+            .code()
+            .or(ended.status.signal().map(|signal| 128 + signal));
+        assert_eq!(status, Some(141), "native: {native}");
+    }
+}

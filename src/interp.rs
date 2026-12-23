@@ -334,11 +334,11 @@ pub struct State {
 impl<'p> Interp<'p> {
     /// The program runs on the thread that calls this, and may use its
     /// stack down to a margin (see `stack::with_stack`).
-    pub fn new(program: &'p Program, map: &'p SourceMap, args: Vec<String>) -> Interp<'p> {
+    pub fn new(program: &'p Program, map: &'p SourceMap, args: Vec<Vec<u8>>) -> Interp<'p> {
         Interp {
             program,
             map,
-            args: args.into_iter().map(String::into_bytes).collect(),
+            args,
             fn_values: vec![None; program.fns.len()],
             entry: Span::new(crate::source::FileId(0), 0, 0),
             stack_floor: crate::stack::floor(STACK_MARGIN),
@@ -358,6 +358,7 @@ impl<'p> Interp<'p> {
         args: Vec<String>,
         state: State,
     ) -> Interp<'p> {
+        let args = args.into_iter().map(String::into_bytes).collect();
         let mut machine = Interp::new(program, map, args);
         machine.line_input = true;
         machine.fn_values = state.fn_values;

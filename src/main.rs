@@ -1,5 +1,6 @@
 //! The `tarn` command-line tool.
 
+use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -36,8 +37,9 @@ usage:
 
 fn main() -> ExitCode {
     // Commands that run a program need a stack as deep as its recursion.
+    let command = std::env::args_os().nth(1);
     let runs = matches!(
-        std::env::args().nth(1).as_deref(),
+        command.as_deref().and_then(|c| c.to_str()),
         Some("run" | "test" | "repl")
     );
     if runs {
@@ -48,7 +50,30 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let all: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // What a program is given when it is run is bytes, as every string of
+    // Tarn is, and reaches it as it is. Everything else is read here.
+    let own = if all.first().is_some_and(|c| c == "run") {
+        let file = if all.get(1).is_some_and(|a| a == "--native") {
+            2
+        } else {
+            1
+        };
+        all.len().min(file + 1)
+    } else {
+        all.len()
+    };
+    let (own, passed) = all.split_at(own);
+    let mut args: Vec<String> = Vec::new();
+    for arg in own {
+        match arg.to_str() {
+            Some(arg) => args.push(arg.to_string()),
+            None => {
+                eprintln!("tarn: `{}` is not UTF-8", arg.to_string_lossy());
+                return ExitCode::from(2);
+            }
+        }
+    }
     let Some(command) = args.first() else {
         eprint!("{USAGE}");
         return ExitCode::from(2);
@@ -65,7 +90,7 @@ fn run() -> ExitCode {
             println!("tarn {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        "run" => cmd_run(rest),
+        "run" => cmd_run(rest, passed),
         "test" => cmd_test(rest),
         "repl" => cmd_repl(rest),
         "build" => cmd_build(rest),
@@ -398,23 +423,8 @@ fn program(exe: &Path) -> std::process::Command {
     const SIGKILL: usize = 9;
     const ESRCH: i32 = 3;
 
-    fn system_call(nr: usize, a: usize, b: usize) -> isize {
-        let ret: isize;
-        // SAFETY: neither call takes a pointer or changes memory.
-        unsafe {
-            std::arch::asm!(
-                "syscall",
-                inlateout("rax") nr as isize => ret,
-                in("rdi") a,
-                in("rsi") b,
-                lateout("rcx") _,
-                lateout("r11") _,
-                options(nostack),
-            );
-        }
-        ret
-    }
-
+    // SAFETY: neither call takes a pointer or changes memory.
+    let system_call = |nr, a, b| unsafe { system_call(nr, a, b, 0, 0) };
     let parent = std::process::id();
     let mut command = std::process::Command::new(exe);
     // SAFETY: what runs between `fork` and `exec` is two system calls; it
@@ -434,7 +444,45 @@ fn program(exe: &Path) -> std::process::Command {
     command
 }
 
-fn run_native(file: &str, args: &[String]) -> ExitCode {
+/// A system call of Linux on x86-64.
+///
+/// # Safety
+/// The arguments must be valid for the call.
+unsafe fn system_call(nr: usize, a: usize, b: usize, c: usize, d: usize) -> isize {
+    let ret: isize;
+    unsafe {
+        std::arch::asm!(
+            "syscall",
+            inlateout("rax") nr as isize => ret,
+            in("rdi") a,
+            in("rsi") b,
+            in("rdx") c,
+            in("r10") d,
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
+        );
+    }
+    ret
+}
+
+/// Lets a write to a pipe that nobody reads end this process, as it ends a
+/// compiled program (`prog | head -1`). Rust starts every program with that
+/// signal ignored, and an interpreted program would run on to its end,
+/// writing to nobody.
+fn end_with_a_closed_pipe() {
+    const RT_SIGACTION: usize = 13;
+    const SIGPIPE: usize = 13;
+    // The kernel's `sigaction`: handler (0 is the default), flags,
+    // restorer, and a mask of 64 signals.
+    let default = [0usize; 4];
+    // SAFETY: the kernel reads the four words and writes nothing.
+    unsafe {
+        system_call(RT_SIGACTION, SIGPIPE, default.as_ptr() as usize, 0, 8);
+    }
+}
+
+fn run_native(file: &str, args: &[OsString]) -> ExitCode {
     let exe = scratch_file();
     if let Err(status) = build_program(
         "run",
@@ -459,7 +507,9 @@ fn run_native(file: &str, args: &[String]) -> ExitCode {
     }
 }
 
-fn cmd_run(args: &[String]) -> ExitCode {
+/// `args` end with the file; `passed` are the arguments of the program.
+fn cmd_run(args: &[String], passed: &[OsString]) -> ExitCode {
+    use std::os::unix::ffi::OsStrExt;
     let native = args.first().is_some_and(|a| a == "--native");
     let args = if native { &args[1..] } else { args };
     let Some(file) = args.first() else {
@@ -467,7 +517,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     if native {
-        return run_native(file, &args[1..]);
+        return run_native(file, passed);
     }
     let mut map = SourceMap::new();
     let checked = match load_program("run", Path::new(file), &mut map) {
@@ -478,7 +528,9 @@ fn cmd_run(args: &[String]) -> ExitCode {
         eprintln!("tarn run: {file} has no `main` function");
         return ExitCode::from(1);
     }
-    let mut machine = interp::Interp::new(&checked.program, &map, args[1..].to_vec());
+    let passed = passed.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let mut machine = interp::Interp::new(&checked.program, &map, passed);
+    end_with_a_closed_pipe();
     let status = match machine.run_entry() {
         Ok(status) => status,
         Err(e) => {

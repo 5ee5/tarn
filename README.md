@@ -98,4 +98,6 @@ really runs: on stable Rust, and on the oldest Rust that works (`rust-version` i
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+MIT: see [LICENSE](LICENSE). The three headers in
+`editors/tree-sitter-tarn/src/tree_sitter/` are tree-sitter's own, written there by
+`tree-sitter generate`; they are MIT as well, and their notice lies beside them.

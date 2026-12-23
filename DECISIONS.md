@@ -1049,3 +1049,51 @@ compiles to the same bytes as before (`fib` is the same file, 0.078 s), and the 
 does not depend on what lies below the stack. On the way: `operand_vals` asked every
 operand about every later one, 21 s for that string; it is one pass now.
 `tests/frames.rs`, 5 s.
+
+**D95. What a second reader found in the licence and CI commit and in `tarn run`, and
+what was done about each.** D78's commit had no second reader until now (the one of
+the benchmark commit read it too; what it found in the Lox programs is D96).
+
+- *The cases the `aetheros` suite leaves out were printed where nobody sees them*: with
+  `println!` inside a passing test, which `cargo test` keeps to itself, in CI too. D78
+  had said they are "listed as before". They are 7 named cases and every case with a
+  `.in` file, so giving a case a `.in` file took it out of the suite without a trace.
+  Now each is a line `NOT RUN on AetherOS: ...` written the way a `SKIPPED` line is
+  (`skip::say`), and so is the count of what ran and what was left out. They are not
+  added to `TARN_SKIPPED` and fail nothing: they are not missing tools, and a warning
+  that is there at every run is one nobody reads.
+- *Under `TARN_MUST_RUN` a test that could not run failed before its line was written*,
+  so the step of CI that shows the skipped tests said "No test was skipped." in a run
+  that failed because of one. The line is written first.
+- *A name in `TARN_MUST_RUN` that is no suite was accepted* (`editor`, `ALL`) and
+  demanded nothing. It is an error now, at the first test that would skip. Considered:
+  checking it in every test of every suite (a test that runs has no reason to read
+  it).
+- *CI*: `cargo test --locked`, since both `Cargo.lock` files are committed and a run
+  that quietly took newer versions would test something else; `rustup toolchain
+  install` without the `rustup show` in front of it, which installed the toolchain of
+  AetherOS only by a behaviour its own warning calls deprecated; a new push no longer
+  cancels a run on `main`. The apt packages and `stable` stay unpinned: the first is
+  what the image is, the second is the point of that job.
+- *The licence*: `editors/tree-sitter-tarn/src/tree_sitter/*.h` are tree-sitter's
+  files, MIT, by another holder, and carried no notice. Its notice now lies beside
+  them (the text of tree-sitter's `LICENSE` as release 0.23.2 has it), and the README
+  says so. `LICENSE` itself stays the plain MIT text, which is what GitHub recognises.
+- *`tarn run` panicked on an argument that is not UTF-8* (a file name, say), and the
+  compiled program took it. Tarn's strings are bytes (D9), so the arguments of the
+  program are now bytes on the way through `tarn` too; what `tarn` reads itself (the
+  command, the file) must be text, and says so with status 2.
+- *The backends disagreed about a closed pipe.* `prog | head -1`: the compiled
+  program is ended by `SIGPIPE`; the interpreted one ran to its end, because Rust
+  starts every program with that signal ignored and the interpreter does not look at
+  what a write returns. Considered: making compiled programs ignore the signal too
+  and go on (a program that writes a gigabyte to nobody), giving `write` an error
+  that programs must handle (a change of the library for what every Unix tool leaves
+  to the system). Chosen: `tarn run` sets the signal back to its default before the
+  program starts, so both end the same way, status 141 in a shell. SPEC 15.
+
+Not done: the corpus of `editors/tree-sitter-tarn/test/corpus` and whether `parser.c`
+matches `grammar.js` are not checked by CI (they need the tree-sitter tool, D67);
+with standard output and standard error in one file, where the error line lands among
+200,000 lines of output differs between the backends (their buffers differ; each
+stream by itself is the same).

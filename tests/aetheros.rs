@@ -795,12 +795,18 @@ fn programs_run_on_aetheros_in_qemu() {
         }
     }
 
+    // Said where it is seen, not printed into what the harness keeps: a
+    // case that was left out is not a case that passed.
     for (name, why) in &skipped {
-        println!("not run on AetherOS: {name}: {why}");
+        skip::say(&format!("NOT RUN on AetherOS: {name}: {why}"));
     }
-    println!(
-        "{passed} of {} programs did on AetherOS what is recorded, in {} boots and {:.1} s",
+    skip::say(&format!(
+        "aetheros: {passed} of {} programs did on AetherOS what is recorded, {} were left out",
         cases.len(),
+        skipped.len()
+    ));
+    println!(
+        "{} boots and {:.1} s",
         batches.len(),
         started.elapsed().as_secs_f32()
     );

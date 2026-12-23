@@ -1181,7 +1181,10 @@ Diagnostics go to standard error. `check`, `run` and `build` exit with status 1 
 program has errors, and every command exits with status 2 if it is used wrongly or a file
 cannot be read. `run` otherwise exits with the status of the program (13.1), which is 101
 after a runtime error (12). A program that `tarn` runs ends when that `tarn` does, compiled
-or not.
+or not. Its arguments reach it as the bytes they are, text or not; every other argument of
+`tarn` has to be UTF-8. A program that writes to a pipe which nobody reads any more is
+ended by the system as any program is (on Linux by the signal `SIGPIPE`, which a shell
+shows as status 141), on both backends.
 
 `tarn check` takes files and directories; a directory stands for every `.tarn` file below
 it. Each file is checked as the root of a program (3.1), together with the modules it

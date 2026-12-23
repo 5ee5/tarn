@@ -701,3 +701,19 @@ has) was measured by hand and nothing checks it again, and there is still no gua
 page below the stack; no case in `tests/aetheros` has a large frame; a function that
 calls one with a large frame by name is compiled twice; a string of thousands of
 pieces that are numbers still compiles slowly (20 s for 9,000).
+
+**The licence and CI commit, read by a second reader (2026-12-23).** D95. Found and
+mended: the cases the `aetheros` suite leaves out and its count are now lines in the
+output of `cargo test`, not text the harness keeps; a test that may not skip writes
+its `SKIPPED` line before it fails, so the summary of CI names it; a wrong name in
+`TARN_MUST_RUN` is an error; CI tests with `--locked`, installs the toolchain of
+AetherOS without the deprecated detour and does not cancel runs on `main`;
+tree-sitter's headers have their notice. Found on the way and mended: `tarn run` took
+no argument that is not UTF-8, and an interpreted program ran on after its output
+pipe was closed where a compiled one ends (two tests in `tests/cli.rs`). What held:
+the licence text, the `rust-version`, every call into `skip.rs`, and no test that
+gives up without saying so.
+
+Known gaps: the changes to the workflow have not run on GitHub; the tree-sitter corpus
+is not run by CI; with both streams in one file the place of an error line differs
+between the backends.

@@ -4,10 +4,11 @@ on:
   push:
   pull_request:
 
-# A newer push to the same branch makes the older run pointless.
+# A newer push to the same branch makes the older run pointless. Not on
+# main: there every commit that arrives keeps its own result.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -67,7 +68,9 @@ jobs:
       - name: Rust for AetherOS
         # Its own version and targets, from its rust-toolchain.toml.
         working-directory: aetheros
-        run: rustup show active-toolchain || rustup toolchain install
+        # Without a name it installs what the file asks for. (`rustup show`
+        # did that too, on the way and with a warning that it will stop.)
+        run: rustup toolchain install --no-self-update
 
       - name: Neovim
         run: |
@@ -107,7 +110,8 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           (cd runtime && cargo clippy -- -D warnings && cargo clippy --features aetheros -- -D warnings)
       - name: cargo test
-        run: cargo test
+        # `--locked`: with the versions in Cargo.lock, or not at all.
+        run: cargo test --locked
       - name: tarn fmt --check
         run: target/debug/tarn fmt --check examples std tests/std tests/run tests/aetheros apps bench
       - name: tarn test
