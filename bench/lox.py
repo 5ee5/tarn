@@ -13,6 +13,7 @@ with a runtime error, 64 for wrong usage and 66 if the file cannot be read.
 import errno
 import math
 import os
+import signal
 import sys
 import threading
 import time
@@ -678,6 +679,14 @@ class Resolver:
         if self.scopes:
             self.scopes[-1].declaring = ""
 
+    def not_declaring(self, name):
+        """A local variable has no place before its initializer has run, so
+        there it can be neither read nor assigned. (An initializer is an
+        expression and opens no scope: the variable being declared is in the
+        innermost one.)"""
+        if self.scopes and self.scopes[-1].declaring == name.text:
+            self.error(name, "Can't read local variable in its own initializer.")
+
     def place(self, name, id):
         """Records where the variable of use `id` lives."""
         places = self.places
@@ -764,10 +773,10 @@ class Resolver:
             case Literal():
                 pass
             case Variable(name, id):
-                if self.scopes and self.scopes[-1].declaring == name.text:
-                    self.error(name, "Can't read local variable in its own initializer.")
+                self.not_declaring(name)
                 self.place(name, id)
             case Assign(name, value, id):
+                self.not_declaring(name)
                 self.expr(value)
                 self.place(name, id)
             case Unary(_, right):
@@ -1041,7 +1050,7 @@ class Lox:
         return NEXT
 
     def exec_print(self, stmt, env):
-        print(show(self.eval(stmt.expr, env)), file=self.out)
+        self.out.print(show(self.eval(stmt.expr, env)))
         return NEXT
 
     def exec_var(self, stmt, env):
@@ -1240,14 +1249,66 @@ class Lox:
 
 # ---- The program ----
 
-# Why a file could not be read, in the words of Tarn.
+
+class Stream:
+    """Standard output or standard error as a Tarn program has them
+    (runtime/src/io.rs): up to `room` bytes wait to be written together, and
+    what the system does not take is dropped without a word. (Python's own
+    streams raise an exception then, and again when the program ends; and
+    where a descriptor is closed there is no stream at all.)"""
+
+    def __init__(self, fd, room):
+        self.fd = fd
+        self.room = room
+        self.waiting = []
+        self.size = 0
+
+    def print(self, text):
+        # The text of a script is bytes, as a string of Tarn is: in Latin-1
+        # every byte is one character, on the way in and on the way out.
+        data = (text + "\n").encode("latin-1")
+        if self.size + len(data) > self.room:
+            self.flush()
+        if len(data) >= self.room:
+            self.send(data)
+        else:
+            self.waiting.append(data)
+            self.size += len(data)
+
+    def flush(self):
+        if self.waiting:
+            data = b"".join(self.waiting)
+            self.waiting = []
+            self.size = 0
+            self.send(data)
+
+    def send(self, data):
+        rest = memoryview(data)
+        try:
+            while rest:
+                rest = rest[os.write(self.fd, rest) :]
+        except OSError:
+            pass
+
+
+# Why a file could not be read, in the words of Tarn (`reason` in
+# std/world.tarn, which has them by number).
 REASONS = {
     errno.EPERM: "operation not permitted",
     errno.ENOENT: "no such file or directory",
+    errno.E2BIG: "argument list too long",
+    errno.ENOEXEC: "not a program",
+    errno.EAGAIN: "try again",
     errno.EACCES: "permission denied",
+    errno.EEXIST: "already exists",
+    errno.EXDEV: "symbolic link leaves the sandbox",
     errno.ENOTDIR: "not a directory",
     errno.EISDIR: "is a directory",
+    errno.ENOSPC: "no space left",
+    errno.EROFS: "read-only file system",
     errno.ENAMETOOLONG: "name too long",
+    errno.ENOSYS: "not supported by this system",
+    errno.ENOTEMPTY: "directory not empty",
     errno.ELOOP: "too many symbolic links",
 }
 
@@ -1261,23 +1322,21 @@ def run(source, out, err):
         places = resolve(program, errors)
     if errors:
         for e in errors:
-            print(e, file=err)
+            err.print(e)
         return 65
     try:
         Lox(out, places).run(program)
     except Failure as failure:
-        print(f"{failure.message}\n[line {failure.line}]", file=err)
+        err.print(f"{failure.message}\n[line {failure.line}]")
         return 70
     return 0
 
 
 def main():
-    # The text of a script is bytes, as a string of Tarn is: in Latin-1 every
-    # byte is one character, on the way in and on the way out.
-    sys.stdout.reconfigure(encoding="latin-1")
-    sys.stderr.reconfigure(encoding="latin-1")
+    out = Stream(1, 1 << 16)
+    err = Stream(2, 0)
     if len(sys.argv) != 2:
-        print("usage: lox SCRIPT", file=sys.stderr)
+        err.print("usage: lox SCRIPT")
         return 64
     path = sys.argv[1]
     try:
@@ -1285,10 +1344,20 @@ def main():
             source = f.read()
     except OSError as e:
         reason = REASONS.get(e.errno, f"error {e.errno}")
-        print(f"{os.fsencode(path).decode('latin-1')}: {reason}", file=sys.stderr)
+        err.print(f"{os.fsencode(path).decode('latin-1')}: {reason}")
         return 66
-    return run(source, sys.stdout, sys.stderr)
+    status = run(source, out, err)
+    out.flush()
+    return status
 
+
+# A signal ends this program as it ends the other two. Left alone, Python
+# ignores the one for a pipe that nobody reads any more, and turns an
+# interrupt into an exception in the thread below that only waits, so that
+# the script would run on to its end.
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 # Lox has its own limit on how deep calls nest, and a Lox call is several
 # Python calls: Python's limit is taken out of the way, and the work is done

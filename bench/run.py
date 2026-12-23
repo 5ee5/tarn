@@ -13,7 +13,8 @@ needed at its peak (which needs /usr/bin/time). Run it from the project
 root, on a quiet machine.
 
 `--tarn TARN` times another build of the compiler, an older one for
-instance, on the same sources: nothing is built with cargo then.
+instance, on the same sources: nothing is built with cargo then. TARN is a
+path, or a name without a slash that is looked for on PATH as a shell does.
 
 What is timed is the whole process, from start to exit, so the start of the
 Python interpreter (about 20 ms) is part of its numbers.
@@ -22,6 +23,7 @@ Python interpreter (about 20 ms) is part of its numbers.
 import argparse
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -130,7 +132,12 @@ def main():
     os.makedirs(BUILD, exist_ok=True)
     tarn = TARN
     if options.tarn:
-        tarn = os.path.abspath(options.tarn)
+        # A name without a slash is looked up on PATH, anything else is a path.
+        found = shutil.which(options.tarn)
+        if found is None:
+            print(f"run.py: --tarn {options.tarn}: no such program", file=sys.stderr)
+            sys.exit(2)
+        tarn = os.path.abspath(found)
     else:
         check(["cargo", "build", "--release", "--quiet", "--manifest-path", os.path.join(ROOT, "Cargo.toml")])
     if not os.path.exists(WORDS_FILE):

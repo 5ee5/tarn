@@ -9,7 +9,12 @@
      lox SCRIPT
 
    Exit status: 0, 65 if the script has syntax errors, 70 if it stopped with
-   a runtime error, 64 for wrong usage and 66 if the file cannot be read. */
+   a runtime error, 64 for wrong usage and 66 if the file cannot be read.
+
+   Built with `gcc -O2 -o lox lox.c -lm` (bench/run.py; tests/ports.rs adds
+   -Wall -Wextra -Werror), for Linux with the GNU C library: like a Tarn
+   program it runs on a stack of 1 GiB that it maps for itself, see the end
+   of this file. */
 #include <errno.h>
 #include <math.h>
 #include <stdarg.h>
@@ -18,7 +23,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
 
 static void *grow(void *old, size_t size)
 {
@@ -40,10 +48,12 @@ static void *zeroed(size_t size)
     return memset(alloc(size), 0, size);
 }
 
-/* Pointers, in the order they were added. */
+/* Pointers, in the order they were added. A count, a length, a position or
+   a line is a `long` everywhere, which is as wide as an address: an `int`
+   stops at 2 GiB, and a string or a script can be longer. */
 struct list {
     void **items;
-    int count, room;
+    long count, room;
 };
 
 static void push(struct list *list, void *item)
@@ -69,8 +79,8 @@ enum kind {
 struct token {
     enum kind kind;
     const char *text; /* as written, in the source; a string keeps its quotes */
-    int len;
-    int line;
+    long len;
+    long line;
 };
 
 static const struct {
@@ -84,16 +94,16 @@ static const struct {
 };
 
 static const char *source;
-static int length;    /* of the source */
-static int start, at; /* where the token being read starts; the next byte */
-static int line = 1;
+static long length;    /* of the source */
+static long start, at; /* where the token being read starts; the next byte */
+static long line = 1;
 static struct token *tokens; /* ends with T_END */
-static int ntokens, tokens_room;
-static int errors; /* syntax errors reported so far */
+static long ntokens, tokens_room;
+static long errors; /* syntax errors reported so far */
 
 static bool is(const struct token *token, const char *word)
 {
-    return (int)strlen(word) == token->len && memcmp(token->text, word, token->len) == 0;
+    return (long)strlen(word) == token->len && memcmp(token->text, word, token->len) == 0;
 }
 
 static bool same_text(const struct token *a, const struct token *b)
@@ -111,7 +121,7 @@ static void add(enum kind kind)
 }
 
 /* The byte at a position, or 0 at the end. */
-static int byte(int i)
+static int byte(long i)
 {
     return i < length ? (unsigned char)source[i] : 0;
 }
@@ -136,7 +146,7 @@ static bool is_alpha(int c)
 
 static void scan_error(const char *message)
 {
-    fprintf(stderr, "[line %d] Error: %s\n", line, message);
+    fprintf(stderr, "[line %ld] Error: %s\n", line, message);
     errors++;
 }
 
@@ -242,7 +252,7 @@ static void scan(void)
 /* Text on the heap, counted like every heap object (see the values). */
 struct string {
     long refs;
-    int len;
+    long len;
     char text[];
 };
 
@@ -255,7 +265,7 @@ struct expr {
     enum expr_kind kind;
     /* Names a use of a variable, of `this` or of `super`: the resolver
        records under it where the variable lives. */
-    int id;
+    long id;
     /* The name, the operator, the keyword, or the closing parenthesis of a
        call (for error messages). */
     struct token *token;
@@ -297,8 +307,8 @@ struct stmt {
    A function that cannot parse what it was asked for reports the error and
    returns NULL (false for a block). */
 
-static int current; /* the next token */
-static int ids;     /* uses of variables numbered so far */
+static long current; /* the next token */
+static long ids;     /* uses of variables numbered so far */
 
 static struct expr *expression(void);
 static struct stmt *declaration(void);
@@ -341,7 +351,7 @@ static bool take(enum kind kind)
 
 static void report(const struct token *token, const char *format, va_list args)
 {
-    fprintf(stderr, "[line %d] Error at ", token->line);
+    fprintf(stderr, "[line %ld] Error at ", token->line);
     if (token->kind == T_END) {
         fputs("end", stderr);
     } else {
@@ -638,7 +648,7 @@ static double number_of(const struct token *token)
     return x;
 }
 
-static struct string *new_string(int len)
+static struct string *new_string(long len)
 {
     struct string *s = alloc(sizeof *s + len);
     s->refs = 1;
@@ -849,13 +859,13 @@ struct value {
    source or a constant. */
 struct entry {
     const char *key; /* NULL in an empty slot */
-    int len;
+    long len;
     struct value value;
 };
 
 struct table {
     struct entry *entries;
-    int count, room; /* room is a power of two */
+    long count, room; /* room is a power of two */
 };
 
 /* The variables of one scope, in order of declaration. The outermost
@@ -864,7 +874,7 @@ struct env {
     long refs;
     struct env *parent;
     struct value *values;
-    int count, room;
+    long count, room;
 };
 
 struct function {
@@ -920,7 +930,7 @@ static void release_env(struct env *env)
 {
     while (env && --env->refs == 0) {
         struct env *parent = env->parent;
-        for (int i = 0; i < env->count; i++)
+        for (long i = 0; i < env->count; i++)
             release(env->values[i]);
         free(env->values);
         free(env);
@@ -930,7 +940,7 @@ static void release_env(struct env *env)
 
 static void free_table(struct table *t)
 {
-    for (int i = 0; i < t->room; i++)
+    for (long i = 0; i < t->room; i++)
         if (t->entries[i].key)
             release(t->entries[i].value);
     free(t->entries);
@@ -942,7 +952,7 @@ static void free_table(struct table *t)
    chain of a million objects must not recurse a million deep, so what dies
    while another object is being freed waits here. */
 static struct value *dying;
-static int ndying, dying_room;
+static long ndying, dying_room;
 static bool freeing;
 
 static void release(struct value v)
@@ -978,25 +988,25 @@ static void release(struct value v)
     freeing = false;
 }
 
-static uint32_t hash(const char *key, int len)
+static uint32_t hash(const char *key, long len)
 {
     uint32_t h = 2166136261u;
-    for (int i = 0; i < len; i++)
+    for (long i = 0; i < len; i++)
         h = (h ^ (unsigned char)key[i]) * 16777619u;
     return h;
 }
 
 /* The slot of a key, or the empty slot where it belongs. */
-static struct entry *find(struct entry *entries, int room, const char *key, int len)
+static struct entry *find(struct entry *entries, long room, const char *key, long len)
 {
-    uint32_t i = hash(key, len) & (room - 1);
+    size_t i = hash(key, len) & (room - 1);
     while (entries[i].key && (entries[i].len != len || memcmp(entries[i].key, key, len) != 0))
         i = (i + 1) & (room - 1);
     return &entries[i];
 }
 
 /* The value of a key, or NULL. */
-static struct value *table_get(const struct table *t, const char *key, int len)
+static struct value *table_get(const struct table *t, const char *key, long len)
 {
     if (t->count == 0)
         return NULL;
@@ -1006,12 +1016,12 @@ static struct value *table_get(const struct table *t, const char *key, int len)
 
 /* Gives a key a value, its first or a new one. The table takes over the
    caller's reference to the value. */
-static void table_set(struct table *t, const char *key, int len, struct value value)
+static void table_set(struct table *t, const char *key, long len, struct value value)
 {
     if ((t->count + 1) * 4 > t->room * 3) {
-        int room = t->room ? t->room * 2 : 8;
+        long room = t->room ? t->room * 2 : 8;
         struct entry *bigger = zeroed(room * sizeof *bigger);
-        for (int i = 0; i < t->room; i++)
+        for (long i = 0; i < t->room; i++)
             if (t->entries[i].key)
                 *find(bigger, room, t->entries[i].key, t->entries[i].len) = t->entries[i];
         free(t->entries);
@@ -1041,7 +1051,7 @@ static void table_set(struct table *t, const char *key, int len, struct value va
    variable lives, -1 for a global, which is looked up by name when the
    program runs; and which variable of that scope it is, counted in order of
    declaration. */
-static int *place_depth, *place_slot;
+static long *place_depth, *place_slot;
 
 struct scope {
     struct table names;            /* name to slot, as a number */
@@ -1049,7 +1059,7 @@ struct scope {
 };
 
 static struct scope *scopes; /* the innermost last */
-static int nscopes, scopes_room;
+static long nscopes, scopes_room;
 static enum { NOT_IN_FUN, IN_FUN, IN_METHOD, IN_INIT } in_fun;
 static enum { NOT_IN_CLASS, IN_CLASS, IN_SUBCLASS } in_class;
 
@@ -1070,7 +1080,7 @@ static void begin_scope(void)
 static void begin_scope_with(const char *name)
 {
     begin_scope();
-    table_set(&scopes[nscopes - 1].names, name, (int)strlen(name), num(0));
+    table_set(&scopes[nscopes - 1].names, name, (long)strlen(name), num(0));
 }
 
 static void end_scope(void)
@@ -1097,15 +1107,25 @@ static void define(void)
         scopes[nscopes - 1].declaring = NULL;
 }
 
-/* Records where the variable of use `id` lives. */
-static void place(const struct token *name, int id)
+/* A local variable has no place before its initializer has run, so there it
+   can be neither read nor assigned. (An initializer is an expression and
+   opens no scope: the variable being declared is in the innermost one.) */
+static void not_declaring(const struct token *name)
 {
-    int depth = 0;
-    for (int i = nscopes - 1; i >= 0; i--, depth++) {
+    const struct token *declaring = nscopes > 0 ? scopes[nscopes - 1].declaring : NULL;
+    if (declaring && same_text(declaring, name))
+        error_at(name, "Can't read local variable in its own initializer.");
+}
+
+/* Records where the variable of use `id` lives. */
+static void place(const struct token *name, long id)
+{
+    long depth = 0;
+    for (long i = nscopes - 1; i >= 0; i--, depth++) {
         struct value *slot = table_get(&scopes[i].names, name->text, name->len);
         if (slot) {
             place_depth[id] = depth;
-            place_slot[id] = (int)slot->as.number;
+            place_slot[id] = (long)slot->as.number;
             return;
         }
     }
@@ -1117,7 +1137,7 @@ static void resolve_function(struct fun_decl *f, int kind)
     int enclosing = in_fun;
     in_fun = kind;
     begin_scope();
-    for (int i = 0; i < f->params.count; i++) {
+    for (long i = 0; i < f->params.count; i++) {
         declare(f->params.items[i]);
         define();
     }
@@ -1182,7 +1202,7 @@ static void resolve_stmt(struct stmt *s)
             begin_scope_with("super");
         }
         begin_scope_with("this");
-        for (int i = 0; i < s->list.count; i++) {
+        for (long i = 0; i < s->list.count; i++) {
             struct fun_decl *method = s->list.items[i];
             resolve_function(method, is(method->name, "init") ? IN_INIT : IN_METHOD);
         }
@@ -1197,7 +1217,7 @@ static void resolve_stmt(struct stmt *s)
 
 static void resolve_stmts(struct list *list)
 {
-    for (int i = 0; i < list->count; i++)
+    for (long i = 0; i < list->count; i++)
         resolve_stmt(list->items[i]);
 }
 
@@ -1209,14 +1229,12 @@ static void resolve_expr(struct expr *e)
     case E_NUM:
     case E_STR:
         break;
-    case E_VARIABLE: {
-        const struct token *declaring = nscopes > 0 ? scopes[nscopes - 1].declaring : NULL;
-        if (declaring && same_text(declaring, e->token))
-            error_at(e->token, "Can't read local variable in its own initializer.");
+    case E_VARIABLE:
+        not_declaring(e->token);
         place(e->token, e->id);
         break;
-    }
     case E_ASSIGN:
+        not_declaring(e->token);
         resolve_expr(e->right);
         place(e->token, e->id);
         break;
@@ -1234,7 +1252,7 @@ static void resolve_expr(struct expr *e)
         break;
     case E_CALL:
         resolve_expr(e->left);
-        for (int i = 0; i < e->arguments.count; i++)
+        for (long i = 0; i < e->arguments.count; i++)
             resolve_expr(e->arguments.items[i]);
         break;
     case E_SET:
@@ -1262,7 +1280,7 @@ static void resolve(struct list *program)
 {
     place_depth = alloc((ids + 1) * sizeof *place_depth);
     place_slot = alloc((ids + 1) * sizeof *place_slot);
-    for (int i = 0; i <= ids; i++) {
+    for (long i = 0; i <= ids; i++) {
         place_depth[i] = -1;
         place_slot[i] = 0;
     }
@@ -1293,12 +1311,22 @@ static _Noreturn void fail(const struct token *token, const char *format, ...)
     va_start(args, format);
     vfprintf(stderr, format, args);
     va_end(args);
-    fprintf(stderr, "\n[line %d]\n", token->line);
+    fprintf(stderr, "\n[line %ld]\n", token->line);
+    exit(70);
+}
+
+/* A runtime error about a name: the message is the name between two texts.
+   (A name can be longer than the `int` that `%.*s` takes.) */
+static _Noreturn void fail_name(const struct token *name, const char *before, const char *after)
+{
+    fputs(before, stderr);
+    fwrite(name->text, 1, name->len, stderr);
+    fprintf(stderr, "%s\n[line %ld]\n", after, name->line);
     exit(70);
 }
 
 /* A new environment with the given values, which it takes over. */
-static struct env *new_env(struct value *values, int count, struct env *parent)
+static struct env *new_env(struct value *values, long count, struct env *parent)
 {
     struct env *env = alloc(sizeof *env);
     env->refs = 1;
@@ -1311,7 +1339,7 @@ static struct env *new_env(struct value *values, int count, struct env *parent)
 }
 
 /* The environment so many scopes out. */
-static struct env *outward(struct env *env, int depth)
+static struct env *outward(struct env *env, long depth)
 {
     while (depth-- > 0)
         env = env->parent;
@@ -1463,7 +1491,9 @@ static void show(struct value v, FILE *out)
         break;
     case V_FUN:
         name = v.as.function->decl->name;
-        fprintf(out, "<fn %.*s>", name->len, name->text);
+        fputs("<fn ", out);
+        fwrite(name->text, 1, name->len, out);
+        fputc('>', out);
         break;
     case V_CLASS:
         name = v.as.class->name;
@@ -1471,13 +1501,14 @@ static void show(struct value v, FILE *out)
         break;
     case V_INSTANCE:
         name = v.as.instance->of->name;
-        fprintf(out, "%.*s instance", name->len, name->text);
+        fwrite(name->text, 1, name->len, out);
+        fputs(" instance", out);
         break;
     }
 }
 
 /* The method of a class or of the nearest class above it that has one. */
-static struct function *find_method(struct class *class, const char *name, int len)
+static struct function *find_method(struct class *class, const char *name, long len)
 {
     for (; class; class = class->parent) {
         struct value *method = table_get(&class->methods, name, len);
@@ -1505,7 +1536,7 @@ static struct value property(struct instance *instance, const struct token *name
         return retain(*field);
     struct function *method = find_method(instance->of, name->text, name->len);
     if (!method)
-        fail(name, "Undefined property '%.*s'.", name->len, name->text);
+        fail_name(name, "Undefined property '", "'.");
     return bind(method, instance);
 }
 
@@ -1545,7 +1576,7 @@ static bool test(struct expr *condition, struct env *env)
 /* Runs statements up to the first that returns; see `exec`. */
 static bool exec_block(struct list *statements, struct env *env, struct value *result)
 {
-    for (int i = 0; i < statements->count; i++)
+    for (long i = 0; i < statements->count; i++)
         if (exec(statements->items[i], env, result))
             return true;
     return false;
@@ -1567,7 +1598,7 @@ static void declare_class(struct stmt *s, struct env *env)
         *super = retain(parent);
         scope = new_env(super, 1, env);
     }
-    for (int i = 0; i < s->list.count; i++) {
+    for (long i = 0; i < s->list.count; i++) {
         struct fun_decl *method = s->list.items[i];
         struct value f = new_function(method, scope, is(method->name, "init"));
         table_set(&class->methods, method->name->text, method->name->len, f);
@@ -1627,14 +1658,14 @@ static bool exec(struct stmt *s, struct env *env, struct value *result)
 
 /* ---- Expressions ---- */
 
-static struct value variable(const struct token *name, int id, struct env *env)
+static struct value variable(const struct token *name, long id, struct env *env)
 {
-    int depth = place_depth[id];
+    long depth = place_depth[id];
     if (depth >= 0)
         return retain(outward(env, depth)->values[place_slot[id]]);
     struct value *global = table_get(&globals, name->text, name->len);
     if (!global)
-        fail(name, "Undefined variable '%.*s'.", name->len, name->text);
+        fail_name(name, "Undefined variable '", "'.");
     return retain(*global);
 }
 
@@ -1680,15 +1711,15 @@ static struct value binary(struct value a, const struct token *op, struct value 
     return result;
 }
 
-static void arity(int want, int got, const struct token *paren)
+static void arity(long want, long got, const struct token *paren)
 {
     if (want != got)
-        fail(paren, "Expected %d arguments but got %d.", want, got);
+        fail(paren, "Expected %ld arguments but got %ld.", want, got);
 }
 
 /* Runs the body of a function. The arguments, which it takes over, are the
    first variables of the function's scope. */
-static struct value invoke(struct function *f, struct value *args, int count,
+static struct value invoke(struct function *f, struct value *args, long count,
                            const struct token *paren)
 {
     if (calls >= MAX_DEPTH)
@@ -1708,7 +1739,7 @@ static struct value invoke(struct function *f, struct value *args, int count,
 }
 
 /* Calls a value with arguments, which it takes over. */
-static struct value call(struct value target, struct value *args, int count,
+static struct value call(struct value target, struct value *args, long count,
                          const struct token *paren)
 {
     switch (target.kind) {
@@ -1760,12 +1791,12 @@ static struct value eval(struct expr *e, struct env *env)
         return variable(e->token, e->id, env);
     case E_ASSIGN: {
         struct value v = eval(e->right, env);
-        int depth = place_depth[e->id];
+        long depth = place_depth[e->id];
         struct value *variable;
         if (depth >= 0)
             variable = &outward(env, depth)->values[place_slot[e->id]];
         else if (!(variable = table_get(&globals, e->token->text, e->token->len)))
-            fail(e->token, "Undefined variable '%.*s'.", e->token->len, e->token->text);
+            fail_name(e->token, "Undefined variable '", "'.");
         struct value old = *variable;
         *variable = retain(v);
         release(old);
@@ -1797,9 +1828,9 @@ static struct value eval(struct expr *e, struct env *env)
     }
     case E_CALL: {
         struct value target = eval(e->left, env);
-        int count = e->arguments.count;
+        long count = e->arguments.count;
         struct value *args = count > 0 ? alloc(count * sizeof *args) : NULL;
-        for (int i = 0; i < count; i++)
+        for (long i = 0; i < count; i++)
             args[i] = eval(e->arguments.items[i], env);
         struct value result = call(target, args, count, e->token);
         release(target);
@@ -1824,13 +1855,13 @@ static struct value eval(struct expr *e, struct env *env)
     }
     case E_SUPER: {
         /* `super` lives one scope outside `this`. */
-        int depth = place_depth[e->id];
+        long depth = place_depth[e->id];
         struct class *class = outward(env, depth)->values[0].as.class;
         struct instance *instance = outward(env, depth - 1)->values[0].as.instance;
         const struct token *name = e->as.method;
         struct function *method = find_method(class, name->text, name->len);
         if (!method)
-            fail(name, "Undefined property '%.*s'.", name->len, name->text);
+            fail_name(name, "Undefined property '", "'.");
         return bind(method, instance);
     }
     }
@@ -1842,15 +1873,15 @@ static void run(struct list *program)
     struct env *root = new_env(NULL, 0, NULL);
     struct value ignored = nil;
     table_set(&globals, "clock", 5, (struct value){V_NATIVE, {.native = "clock"}});
-    for (int i = 0; i < program->count; i++)
+    for (long i = 0; i < program->count; i++)
         exec(program->items[i], root, &ignored);
 
-    for (int i = 0; i < rings.count; i++) {
+    for (long i = 0; i < rings.count; i++) {
         struct env *env = rings.items[i];
         while (env->count > 0)
             release(env->values[--env->count]);
     }
-    for (int i = 0; i < rings.count; i++)
+    for (long i = 0; i < rings.count; i++)
         release_env(rings.items[i]);
     rings.count = 0;
     free_table(&globals);
@@ -1859,16 +1890,27 @@ static void run(struct list *program)
 
 /* ---- The program ---- */
 
-/* Why a file could not be read, in the words of Tarn. */
+/* Why a file could not be read, in the words of Tarn (`reason` in
+   std/world.tarn, which has them by number). */
 static const char *reason(int code)
 {
     static char other[32];
     switch (code) {
+    case EPERM: return "operation not permitted";
     case ENOENT: return "no such file or directory";
+    case E2BIG: return "argument list too long";
+    case ENOEXEC: return "not a program";
+    case EAGAIN: return "try again";
     case EACCES: return "permission denied";
+    case EEXIST: return "already exists";
+    case EXDEV: return "symbolic link leaves the sandbox";
     case ENOTDIR: return "not a directory";
     case EISDIR: return "is a directory";
+    case ENOSPC: return "no space left";
+    case EROFS: return "read-only file system";
     case ENAMETOOLONG: return "name too long";
+    case ENOSYS: return "not supported by this system";
+    case ENOTEMPTY: return "directory not empty";
     case ELOOP: return "too many symbolic links";
     default:
         snprintf(other, sizeof other, "error %d", code);
@@ -1897,11 +1939,11 @@ static bool read_source(const char *path)
     }
     fclose(f);
     source = text;
-    length = (int)used;
+    length = (long)used;
     return true;
 }
 
-int main(int argc, char **argv)
+static int lox(int argc, char **argv)
 {
     static struct list program;
     if (argc != 2) {
@@ -1921,4 +1963,72 @@ int main(int argc, char **argv)
         return 65;
     run(&program);
     return 0;
+}
+
+/* ---- The stack ----
+
+   A Lox call is several calls here, and the parser calls itself for every
+   parenthesis: the 8 MiB of stack that a process starts with are used up by
+   scripts that the Tarn program runs. That one has 1 GiB, mapped and not
+   reserved, so that only the pages it touches are memory in use
+   (runtime/src/os.rs), and this one gets the same. It stays one thread, as
+   a Tarn program is. */
+
+#define STACK ((size_t)1 << 30)
+#define SMALLEST_STACK ((size_t)8 << 20)
+
+/* What `main` hands to `on_stack` and gets back from it. */
+static int argument_count;
+static char **arguments;
+static int status;
+/* Where `main` goes on when `on_stack` is done, and where that one runs. */
+static ucontext_t here, there;
+
+static void on_stack(void)
+{
+    status = lox(argument_count, arguments);
+}
+
+static void *map_stack(size_t size)
+{
+    return mmap(NULL, size, PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+}
+
+int main(int argc, char **argv)
+{
+#ifdef __SANITIZE_ADDRESS__
+    /* AddressSanitizer does not follow a program to a stack of its own
+       (it says so in every run): built with it, this one stays where it is. */
+    return lox(argc, argv);
+#endif
+    argument_count = argc;
+    arguments = argv;
+    if (getcontext(&there) != 0) {
+        perror("getcontext");
+        return 1;
+    }
+    /* As much as there is, down to what the process has anyway. */
+    size_t size = STACK;
+    char *stack = map_stack(size);
+    while (stack == MAP_FAILED && size > SMALLEST_STACK) {
+        size /= 2;
+        stack = map_stack(size);
+    }
+    if (stack == MAP_FAILED) {
+        fputs("out of memory\n", stderr);
+        return 1;
+    }
+    /* Running off its end is a fault, as on the first stack, and not a
+       write into what happens to lie below. */
+    mprotect(stack, (size_t)sysconf(_SC_PAGESIZE), PROT_NONE);
+    there.uc_stack.ss_sp = stack;
+    there.uc_stack.ss_size = size;
+    there.uc_link = &here;
+    makecontext(&there, on_stack, 0);
+    if (swapcontext(&here, &there) != 0) {
+        perror("swapcontext");
+        return 1;
+    }
+    return status;
 }

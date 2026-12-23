@@ -16,13 +16,21 @@ a program print exactly the same, and prints the tables below.
 The first five are 13 to 137 lines of Tarn. The sixth is the application in `apps/lox`,
 1,500 lines: a scanner, a parser, a resolver and an evaluator that walks the syntax
 tree. It runs `bench/lox.lox`, a script with about 320,000 calls, 440,000 turns of
-loops and 100,000 objects. `bench/lox.c` (1,900 lines) and `bench/lox.py`
-(1,300 lines) are the same program part for part, with the same data structures; each
-prints what the Tarn program prints, with the same errors and exit status, for the 44
+loops and 100,000 objects. `bench/lox.c` (2,000 lines) and `bench/lox.py`
+(1,400 lines) are the same program part for part, with the same data structures; each
+prints what the Tarn program prints, with the same errors and exit status, for the 46
 scripts of `apps/lox/tests` too (D90). `cargo test` holds them to that
 (`tests/ports.rs`): it builds the C version with `-Wall -Wextra -Werror`, runs the
-three on those scripts and on `bench/lox.lox`, and fails if a byte of output, of the
-errors or the exit status differs.
+three on those scripts, on `bench/lox.lox`, on four scripts that nest too deep for
+the 8 MiB of stack a process starts with, on files that cannot be read and with
+output that cannot be written, and fails if a byte of output, of the errors or the
+exit status differs.
+
+The three agree on the scripts that were tested, and on any script as long as none of
+them runs out of its own stack. Each runs on a stack of 1 GiB, and the Tarn program
+needs the most of it for the same script: with 300 additions nested around a call
+that is 2,999 calls deep, or a million nested parentheses, it stops with Tarn's own
+`runtime error: stack overflow` and exit status 101 where the other two still answer.
 
 ## Results
 
@@ -194,10 +202,22 @@ on the same machine; they are not in the script.
   every call and tests it, where the C version leaves with `exit` at a runtime error;
   the keys of the C version's tables point into the text of the script, where Tarn's
   `Map` holds strings of its own; assigning to a global is one lookup in C and two in
-  Tarn (`has`, then the store); and the Tarn version allocates 3.4 million objects for
-  this script, which was not counted for the C version. How the 0.78 s divide among
-  these was not measured. Python is 4 times slower than Tarn and 31 times slower than
-  C.
+  Tarn (`has`, then the store). The Tarn version allocates 3.4 million objects for
+  this script and the C version 1,654,730 blocks (counted by linking it with
+  `--wrap=malloc` and `--wrap=realloc`): in C the list of an environment's values and
+  the tables of an instance and of a class are fields of their owner, and only their
+  slots are a block of their own, where Tarn's `Env`, `Instance` and `Class` point to
+  a `List` or a `Map` that is one more object; and a call without arguments allocates
+  no array in C. GCC turns three calls of the evaluator into jumps, which Tarn's
+  backend never does: the `return eval(...)` for what stands in parentheses and for
+  the right side of `and` and `or`, and the branch of an `if`. The C version never
+  frees the syntax tree, the tokens or the text of the script, which the Tarn version
+  gives back before it ends; the Python version has no code for memory at all (CPython
+  counts the references and collects the rings). In the parser only, the C version
+  has one function for the six levels of binary operators and finds a keyword by
+  comparing with all sixteen, where Tarn has a function for each level and a `Map`.
+  How the 0.78 s divide among these was not measured. Python is 4 times slower than
+  Tarn and 31 times slower than C.
 
 **The interpreter** walks the typed syntax tree, values are boxed, and the standard
 library is Tarn source that is interpreted like the program itself, so in `words` even

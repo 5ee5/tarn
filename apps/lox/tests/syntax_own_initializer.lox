@@ -1,0 +1,36 @@
+// A local variable is not there before its initializer has run: in it the
+// variable can be neither read nor assigned.
+{
+  var a = a;              // Error at 'a': Can't read local variable in its own initializer.
+}
+{
+  var a = (a = 1);        // Error at 'a': Can't read local variable in its own initializer.
+}
+{
+  var first = 0;
+  var b = (b = 1);        // Error at 'b': Can't read local variable in its own initializer.
+}
+fun f(x) {
+  var c = (c = x);        // Error at 'c': Can't read local variable in its own initializer.
+  return c;
+}
+// However deep in the initializer it stands.
+{
+  var d = f(1 + (d = 2)); // Error at 'd': Can't read local variable in its own initializer.
+}
+{
+  var e = nil or -f(e);   // Error at 'e': Can't read local variable in its own initializer.
+}
+// A variable further out with the same name is not meant either.
+var g = "global";
+{
+  var g = (g = "inner");  // Error at 'g': Can't read local variable in its own initializer.
+}
+{
+  var h = "outer";
+  {
+    var h = h;            // Error at 'h': Can't read local variable in its own initializer.
+  }
+}
+for (var i = (i = 0); i < 1; i = i + 1) {} // Error at 'i': Can't read local variable in its own initializer.
+print "never runs";

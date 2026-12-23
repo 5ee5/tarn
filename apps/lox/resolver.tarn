@@ -88,6 +88,17 @@ fn Resolver.define(self) {
   }
 }
 
+// A local variable has no place before its initializer has run, so there it
+// can be neither read nor assigned. (An initializer is an expression and
+// opens no scope: the variable being declared is in the innermost one.)
+fn Resolver.not_declaring(self, name: Token) {
+  if let Some(scope) = self.scopes.last() {
+    if scope.declaring == name.text {
+      self.error(name, "Can't read local variable in its own initializer.")
+    }
+  }
+}
+
 // Records where the variable of use `id` lives.
 fn Resolver.place(self, name: Token, id: Int) {
   while self.places.depth.len() <= id {
@@ -203,14 +214,11 @@ fn Resolver.expr(self, expr: Expr) {
   match expr {
     NilLit | BoolLit(_) | NumLit(_) | StrLit(_) => {}
     Variable(name, id) => {
-      if let Some(scope) = self.scopes.last() {
-        if scope.declaring == name.text {
-          self.error(name, "Can't read local variable in its own initializer.")
-        }
-      }
+      self.not_declaring(name)
       self.place(name, id)
     }
     Assign(name, value, id) => {
+      self.not_declaring(name)
       self.expr(value)
       self.place(name, id)
     }

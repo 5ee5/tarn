@@ -1,0 +1,42 @@
+// What an initializer may do with variables: all but use its own, when that
+// one is a local (syntax_own_initializer.lox).
+{
+  var a = 1;
+  var b = (a = 2);        // Another variable of the same scope.
+  print a;                // expect: 2
+  print b;                // expect: 2
+  {
+    var c = (a = b = 3) + a;
+    print a + b + c;      // expect: 12
+  }
+  fun set(x) { a = x; return a; }
+  var d = set(4);
+  print a + d;            // expect: 8
+}
+
+// A function assigns a local of its caller's making while that one's
+// neighbour is being initialized.
+fun counter() {
+  var n = 0;
+  fun up() { n = n + 1; return n; }
+  var first = up();
+  var second = up() + first;
+  return second + n;
+}
+print counter();          // expect: 5
+
+// The name stands for the variable from the next statement on.
+{
+  var e = "e";
+  var f = e;
+  print f;                // expect: e
+}
+
+// A global is looked up by name when the program runs: its initializer may
+// name it, and finds the global of before, if there is one.
+var g = 1;
+var g = g + 1;
+print g;                  // expect: 2
+var g = (g = 5) + g;
+print g;                  // expect: 10
+var h = (h = 1);          // expect runtime error: Undefined variable 'h'.

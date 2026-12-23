@@ -3,10 +3,19 @@
 //!
 //! The benchmarks time the three against each other (`docs/BENCHMARKS.md`),
 //! which means something only while they are the same program. So each port
-//! is run on every script of `apps/lox/tests`, on the script of the benchmark
-//! (`bench/lox.lox`), without an argument and on a file that is not there,
-//! and must do what the Tarn program does: the same standard output, the
-//! same standard error and the same exit status, byte for byte.
+//! is run in every case of [`cases`] and must do what the Tarn program does:
+//! the same standard output, the same standard error and the same exit
+//! status or signal, byte for byte. The cases are
+//!
+//! - every script of `apps/lox/tests` and the script of the benchmark
+//!   (`bench/lox.lox`);
+//! - scripts written by this test that nest deeper than the 8 MiB of stack
+//!   a process starts with can hold, in the evaluator and in the parser:
+//!   the three programs run on 1 GiB each;
+//! - no argument, and arguments that cannot be read as a script, each for
+//!   another reason;
+//! - standard output that takes nothing (`/dev/full`), and a pipe that
+//!   nobody reads.
 //!
 //! The Tarn program is built once as machine code and run that way: the
 //! interpreter of a debug build would need minutes for the benchmark script.
@@ -21,17 +30,33 @@
 #[path = "support/skip.rs"]
 mod skip;
 
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 const TARN: &str = env!("CARGO_BIN_EXE_tarn");
 const BENCHMARK: &str = "bench/lox.lox";
+/// The signal for writing into a pipe that nobody reads.
+const SIGPIPE: i32 = 13;
 
-/// One way to start the program: a name for messages and its arguments.
+/// Where the standard output of the program goes.
+#[derive(Clone, Copy)]
+enum Sink {
+    /// To this test, which compares it.
+    Read,
+    /// To a file that takes nothing.
+    Full,
+    /// Into a pipe that nobody reads.
+    Unread,
+}
+
+/// One way to start the program: a name for messages, its arguments and
+/// its standard output.
 struct Case {
     name: String,
     args: Vec<String>,
+    sink: Sink,
 }
 
 #[derive(PartialEq)]
@@ -40,6 +65,8 @@ struct Outcome {
     err: Vec<u8>,
     /// `None` if a signal ended the program.
     code: Option<i32>,
+    /// The signal that ended the program, if one did.
+    signal: Option<i32>,
 }
 
 fn scratch() -> PathBuf {
@@ -56,6 +83,51 @@ fn have(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// A script made here, in the scratch directory.
+fn written(name: &str, text: &str) -> String {
+    let path = scratch().join(name);
+    std::fs::write(&path, text).expect("write a script");
+    path.display().to_string()
+}
+
+/// Scripts that need more stack than a process starts with (8 MiB), in the
+/// C version too, which needs the least: a call 2,999 calls deep inside
+/// 30 additions at each depth, inside 30 calls, inside 30 blocks; and 20,000
+/// parentheses, for the parser.
+fn deep() -> Vec<(&'static str, String)> {
+    let nest = |open: &str, inside: &str, close: &str, times: usize| {
+        format!("{}{inside}{}", open.repeat(times), close.repeat(times))
+    };
+    vec![
+        (
+            "additions.lox",
+            format!(
+                "fun f(n) {{ if (n == 0) return 0; return {}; }}\nprint f(2999);\n",
+                nest("1+(", "f(n - 1)", ")", 30)
+            ),
+        ),
+        (
+            // Never comes back: the limit of Lox on calls ends it.
+            "calls.lox",
+            format!(
+                "fun id(x) {{ return x; }}\nfun f() {{ return {}; }}\nf();\n",
+                nest("id(", "f()", ")", 30)
+            ),
+        ),
+        (
+            "blocks.lox",
+            format!(
+                "fun f(n) {{ if (n == 0) return 0; {} }}\nprint f(2999);\n",
+                nest("{ ", "return f(n - 1) + 1; ", "} ", 30)
+            ),
+        ),
+        (
+            "parentheses.lox",
+            format!("print {};\n", nest("(", "1", ")", 20_000)),
+        ),
+    ]
+}
+
 fn cases() -> Vec<Case> {
     let mut scripts: Vec<PathBuf> = std::fs::read_dir("apps/lox/tests")
         .expect("read apps/lox/tests")
@@ -70,30 +142,97 @@ fn cases() -> Vec<Case> {
         .map(|script| Case {
             name: script.display().to_string(),
             args: vec![script.display().to_string()],
+            sink: Sink::Read,
         })
         .collect();
+    for (name, text) in deep() {
+        cases.push(Case {
+            name: format!("deep {name}"),
+            args: vec![written(name, &text)],
+            sink: Sink::Read,
+        });
+    }
+
     cases.push(Case {
         name: "no argument".to_string(),
         args: Vec::new(),
+        sink: Sink::Read,
     });
-    cases.push(Case {
-        name: "a file that is not there".to_string(),
-        args: vec!["apps/lox/tests/no-such.lox".to_string()],
-    });
+    // What cannot be read, each for a reason of its own. (The words for
+    // the reasons are a table in each program.)
+    let link = scratch().join("link.lox");
+    if !link.is_symlink() {
+        std::os::unix::fs::symlink("link.lox", &link).expect("make a symbolic link");
+    }
+    for (name, path) in [
+        (
+            "a file that is not there",
+            "apps/lox/tests/no-such.lox".to_string(),
+        ),
+        ("a directory", "apps/lox/tests".to_string()),
+        (
+            "a file inside a file",
+            "apps/lox/tests/empty.lox/x.lox".to_string(),
+        ),
+        (
+            "a name too long",
+            format!("apps/lox/tests/{}.lox", "n".repeat(300)),
+        ),
+        ("a link to itself", link.display().to_string()),
+    ] {
+        cases.push(Case {
+            name: name.to_string(),
+            args: vec![path],
+            sink: Sink::Read,
+        });
+    }
+
+    // Output that cannot be written: more of it than any of the three
+    // keeps before writing, and then a runtime error; and one line.
+    let much = written(
+        "much.lox",
+        "for (var i = 0; i < 20000; i = i + 1) print i;\nprint nil + 1;\n",
+    );
+    let little = written("little.lox", "print 1;\nprint nil + 1;\n");
+    for (script, text) in [(&much, "much"), (&little, "one line of")] {
+        for (sink, to) in [
+            (Sink::Full, "to a file that takes nothing"),
+            (Sink::Unread, "into a pipe that nobody reads"),
+        ] {
+            cases.push(Case {
+                name: format!("{text} output {to}"),
+                args: vec![script.clone()],
+                sink,
+            });
+        }
+    }
     cases
 }
 
 fn run(mut program: Command, case: &Case) -> Outcome {
-    let output = program
+    program
         .args(&case.args)
         .env_remove("TARN_LEAKS")
-        .stdin(Stdio::null())
-        .output()
-        .expect("start the program");
+        .stdin(Stdio::null());
+    match case.sink {
+        Sink::Read => {}
+        Sink::Full => {
+            let full = std::fs::File::options().write(true).open("/dev/full");
+            program.stdout(full.expect("open /dev/full"));
+        }
+        Sink::Unread => {
+            // The reading end is closed before the program starts.
+            let (reader, writer) = std::io::pipe().expect("make a pipe");
+            drop(reader);
+            program.stdout(writer);
+        }
+    }
+    let output = program.output().expect("start the program");
     Outcome {
         out: output.stdout,
         err: output.stderr,
         code: output.status.code(),
+        signal: output.status.signal(),
     }
 }
 
@@ -119,11 +258,29 @@ fn reference() -> &'static [(Case, Outcome)] {
                 (case, outcome)
             })
             .collect();
-        // Three programs that all do nothing would agree as well.
+        // Three programs that all do nothing would agree as well, and so
+        // would three that all break down.
         for status in [0, 64, 65, 66, 70] {
             assert!(
                 reference.iter().any(|(_, o)| o.code == Some(status)),
                 "the Tarn program ends with status {status} in no case"
+            );
+        }
+        // It ends as a Lox interpreter ends and never by a fault of its
+        // own; without its output where that cannot be written; and by the
+        // signal where nobody reads it.
+        for (case, outcome) in &reference {
+            let ended = (outcome.code, outcome.signal);
+            let right = match case.sink {
+                Sink::Read => matches!(ended, (Some(0 | 64 | 65 | 66 | 70), None)),
+                Sink::Full => ended == (Some(70), None),
+                Sink::Unread => ended == (None, Some(SIGPIPE)),
+            };
+            assert!(
+                right,
+                "{}: the Tarn program ends with {}",
+                case.name,
+                status(outcome)
             );
         }
         let lines = |text: &[u8]| text.iter().filter(|b| **b == b'\n').count();
@@ -144,10 +301,11 @@ fn reference() -> &'static [(Case, Outcome)] {
     })
 }
 
-fn status(code: Option<i32>) -> String {
-    match code {
-        Some(code) => format!("status {code}"),
-        None => "a signal".to_string(),
+fn status(outcome: &Outcome) -> String {
+    match (outcome.code, outcome.signal) {
+        (Some(code), _) => format!("status {code}"),
+        (None, Some(signal)) => format!("signal {signal}"),
+        (None, None) => "no status".to_string(),
     }
 }
 
@@ -207,11 +365,11 @@ fn compare(port: &str, start: &dyn Fn() -> Command) {
             "{}: the {port} program does not do what the Tarn program does\n",
             case.name
         );
-        if got.code != want.code {
+        if (got.code, got.signal) != (want.code, want.signal) {
             problems += &format!(
                 "  it ends with {}, the Tarn program with {}\n",
-                status(got.code),
-                status(want.code)
+                status(&got),
+                status(want)
             );
         }
         if got.out != want.out {

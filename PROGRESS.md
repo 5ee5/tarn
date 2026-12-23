@@ -737,3 +737,29 @@ since the list of its entries is one part more. Where a type gets too large late
 place named is one of those that are too large, not always the first. The text of a
 type in the editor's hover is not cut. The checker is 1.5 to 2% slower on
 `apps/lox/lox.tarn`.
+
+**The ports of Lox after their review (2026-12-23).** D97. Six findings of a
+comparison on 60,000 scripts. An assignment to a local in its own initializer is a
+resolver error in all three (`apps/lox/tests/syntax_own_initializer.lox`,
+`initializers.lox`; 46 scripts now, where older entries say 44). `bench/lox.c` runs on
+a mapped stack of 1 GiB and has `long` counts and lengths; a string of 2 GiB and a
+script of 2.2 GiB do what the Tarn program does. The tables of reasons for an
+unreadable file are the same. `bench/lox.py` ends as the others do when its output
+cannot be written, on a pipe nobody reads and on an interrupt. `bench/run.py --tarn`
+looks a name up on PATH and says in one line that a program is missing.
+`docs/BENCHMARKS.md` lists what else differs between the three (1,654,730 allocations
+in C against 3.4 million objects, three tail calls, memory never freed, the parser)
+and says where the agreement ends. `tests/ports.rs` has 59 cases (14 s) and fails on
+the old ports. Peak memory of the C version on the benchmark script: 14,532 KiB
+before, 14,536 after (medians of 30). Tried with gcc 16.2, gcc 13.3 on glibc 2.39,
+clang 23, Python 3.14 and 3.12; 10,000 generated scripts gave no difference.
+
+Known gaps: past 1 GiB of stack the three part: the Tarn program says `stack overflow`
+(status 101) with 300 additions around a call 2,999 deep or a million parentheses,
+where the ports answer. Started by a program that ignores the signal for a broken
+pipe, the Tarn and C programs run on without output and the Python version ends by
+the signal. With output and errors in one place, an error after more than 4 KiB of
+output stands elsewhere in the C version (its library writes every 4,096 bytes). The C
+version needs the GNU C library (`ucontext.h`); built with AddressSanitizer it has the
+first stack only, and LeakSanitizer reports the nodes its parser drops at a syntax
+error. Scripts over 2 GiB were run in Tarn and C only.

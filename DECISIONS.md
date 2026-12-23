@@ -1123,3 +1123,34 @@ types inside instances (two numbers, and the machine code pays by the same count
 limit on all the parts of a program together (it would end the quadratic cases that
 are left, and is a rule that ordinary programs would have to know). Checking
 `apps/lox/lox.tarn` takes 1.5 to 2% longer (0.4 ms of 22).
+
+**D97. The ports of Lox after their review: a local in its own initializer, the stack
+of the C version, lengths, and how the three end.** A reviewer ran the three programs
+on 60,000 scripts. (1) `{ var a = (a = 1); }` was resolved to a slot that does not
+exist yet: the Tarn program stopped with an index error of its own and the ports with
+a fault or wrong memory. The resolver now refuses an assignment to a local in its own
+initializer as it refuses a read, with the same words, which is what clox does.
+Considered: what jlox does (run it). That needs the slot before the initializer, a
+push and a store more for every `var` in three evaluators, for an assignment nobody
+can see: the declaration stores over it, and an initializer is an expression, so no
+function is made in between. A global is looked up by name and stays a runtime error.
+(2) The C version ran on the 8 MiB a process starts with and died where the others
+answer. It now maps 1 GiB without reserving it and runs there in the same thread
+(`makecontext`, `swapcontext`), as a Tarn program does. Considered: a thread, as in
+the Python version (a second thread made the benchmark script about 4% slower in a
+quick comparison, which would move the figure of C in Tarn's favour, and needs
+`-pthread` on an older C library); a higher limit and a second start (needs `/proc`,
+fails under a lower hard limit). Built with AddressSanitizer it stays on the first
+stack, because that tool warns in every run with `swapcontext`. (3) Every count,
+length, position and line in the C version is a `long`: an `int` gave `out of memory`
+for a string of 2 GiB and read nothing of a script that long. (4) The words for a file
+that cannot be read are the 16 of `std/world.tarn` in all three. The Python version
+writes to descriptors 1 and 2 itself, with Tarn's buffer of 64 KiB, drops what the
+system does not take, and lets the signals for a pipe nobody reads and for an
+interrupt end it: before, it ended with a traceback and another status, and after an
+interrupt ran the script to its end. (5) The scripts that need a deep stack, the files
+that cannot be read and the output that cannot be written are cases of
+`tests/ports.rs`, not scripts of `apps/lox/tests`: every script there also runs on
+AetherOS with a stack of 8 MiB, where the Tarn program needs 4 to 8 times what the C
+program needs, so a script that was too deep for the C version cannot run there.
+(D90 says `bench/` holds programs of 20 to 60 lines; the Tarn files are 13 to 137.)
