@@ -582,7 +582,7 @@ program generator does not write expressions that never finish at typed places (
 hand-written `flat_never.tarn` does). A frame larger than the 256 KB the stack check
 leaves free can still run past the end of the stack: nothing in the code generator
 makes one any more, but nothing forbids one either (a function with tens of thousands
-of values alive at once).
+of values alive at once). (Closed since: D94.)
 
 **`List.filled` and reads without a count (2026-12-23).** D87 to D89. `List.filled` is
 one allocation. In native code `xs[i]`, `p.name` and `let a = xs[i]` take no reference
@@ -678,3 +678,26 @@ of its own fails the test. A port that never ends hangs the test: there is no ti
 limit, as in `tests/apps.rs`. For `bench/lox.lox` the machine code of the Tarn program
 is the reference; the interpreter is not run on it by any test (18 s in a release
 build).
+
+**Frames larger than the stack check allows (2026-12-23).** D94. A native function
+with a frame of more than 64 KiB is entered through a check of its own, so a program
+can no longer write below its stack however large its functions are; it stops with
+`stack overflow` at the call, as the interpreter does. Before: a function with one
+string of 40,000 pieces (frame 320,040 bytes, 57,896 more than the margin) that calls
+itself without end died with signal 11; with 300,000 pieces it wrote into the heap and
+then said `stack overflow`. Programs without such a function are the same executables
+as before (106 programs compared byte for byte); the largest frame in the tests,
+examples, apps and benchmarks is 776 bytes. The programs of the review of the small
+values have frames of 168 to 184 bytes now and are not kept as tests; the test
+programs are made by `tests/frames.rs` (a function that calls itself, one called by
+name, a lambda, a function as a value, a `main`, a test; each on the interpreter, as
+machine code and with `TARN_LEAKS=1`). On AetherOS the same programs were run once by
+hand in the `aetheros` suite.
+
+Known gaps: a `main` or a test with a frame that does not fit the stack at all reports
+`stack overflow` without a position; a frame of more than 1 GiB is an error of the
+native compiler only; what the runtime needs below a frame (9 KiB of the 128 KiB it
+has) was measured by hand and nothing checks it again, and there is still no guard
+page below the stack; no case in `tests/aetheros` has a large frame; a function that
+calls one with a large frame by name is compiled twice; a string of thousands of
+pieces that are numbers still compiles slowly (20 s for 9,000).

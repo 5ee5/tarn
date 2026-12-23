@@ -9,16 +9,25 @@ use crate::os;
 use crate::proc;
 use crate::text;
 
-/// The lowest address the program's stack may reach. Compiled code compares
-/// the stack pointer with it before every call.
+/// The lowest address that the stack pointer of a function that makes a
+/// call may have. Compiled code compares the stack pointer with it before
+/// every call, and where a function with a large frame is entered.
 #[unsafe(no_mangle)]
 pub static tarn_stack_limit: Global<usize> = Global::new(0);
 
 /// Arguments consumed by the runtime itself (the number of a test).
 pub static SKIPPED_ARGS: Global<usize> = Global::new(0);
 
-/// What is kept free below the stack limit for the runtime's own functions,
-/// which do not check.
+/// What is kept free below the stack limit, for what does not check: the
+/// frame of a function that is called, the frame of the function it calls
+/// if it is the one inside a function value, and the runtime's own
+/// functions. The compiler lets a frame be a quarter of this
+/// (`LARGEST_FRAME` in `src/native/mod.rs`) and has larger ones checked
+/// where the function is entered, which leaves half for the runtime. That
+/// needs about 9 KiB (`tarn_fs_read` and `tarn_proc_run` have buffers of
+/// 8 KiB in their frames; nothing else comes near) plus, on AetherOS, the
+/// little its C library takes; the functions that call themselves
+/// (`universal.rs`) compare with the limit at every step.
 const MARGIN: usize = 256 << 10;
 
 /// The tests of a program compiled for `tarn test`: a count, then that

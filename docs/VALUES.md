@@ -528,6 +528,12 @@ three faults that the series had made, all mended, each with a test:
   where it should have said `stack overflow`. A function now has three such pieces,
   whatever its length. This also mends the one place the old compiler had the same
   fault (a string of three or more pieces, thousands of times in one function).
+  That made these frames small; it did not make a large frame harmless, and one
+  string of 33,000 pieces, or that many values alive at once, still has one. Since
+  then a function whose frame is larger than 64 KiB, a quarter of that room, is
+  entered through a check that takes the size of the frame into account, and says
+  `stack overflow` at the call (`LARGEST_FRAME` in `src/native/mod.rs`,
+  `tests/frames.rs`).
 - **The chain of tests of 8.3** is as much code as the enum has variants, at every
   copy: a program with a 200-variant enum compiled for a minute to 12 MB. Beyond eight
   tests and count operations, the value is now counted by the runtime from the type's

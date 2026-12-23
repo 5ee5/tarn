@@ -1020,3 +1020,32 @@ and `v5.1.0` both pointed on 2026-12-23) instead of `v5`: a tag can be moved to 
 code, a commit cannot. Considered: leaving the major version (updates arrive by
 themselves, and so would anything else); the price is that a new release is taken by
 hand.
+
+**D94. A function with a large frame checks the stack where it is entered.** Compiled
+code compares its stack pointer with a limit before a call, and the runtime keeps 256
+KiB free below the limit (`MARGIN`). That was enough for the function that is called
+only as long as its frame was small: a function with one string of 40,000 pieces has a
+frame of 320 KB, and a program that called it without end died of a signal or, with a
+larger frame, wrote into the heap before it said `stack overflow` (below the stack
+there is no guard: on Linux the allocator's regions, by accident after a gap; on
+AetherOS the heap at once). Now the compiler measures the frame of every function
+after compiling it (Cranelift's frame layout). A frame may be 64 KiB, a quarter of the
+margin (`LARGEST_FRAME`): the function called and, for a function value, the function
+inside it are two such frames, and the runtime has the other half (it needs 9 KiB). A
+function with a larger frame gets a second name for its code, and under its own name a
+few instructions, written by hand, that compare where the frame would end with the
+limit before anything is stored, and otherwise report `stack overflow` at the position
+in `tarn_call_pos`. A call of a function value has always noted its position there; a
+call by name of such a function now does too, and since the frame is known only after
+compiling, compiled functions are kept until all are known and a function that called
+one without noting is compiled again. Considered: Cranelift's own stack limit (a trap
+without message or position, and only from a parameter) and stack probes (they need a
+guard page and a signal handler, and AetherOS has neither); a check in the function's
+first block (the code Cranelift makes may store an argument before it); the caller
+comparing with the callee's frame (more code at those calls, nothing for function
+values); noting the position before every call (every call pays); a compile error (the
+interpreter runs such programs). Chosen because a program without such a function
+compiles to the same bytes as before (`fib` is the same file, 0.078 s), and the rule
+does not depend on what lies below the stack. On the way: `operand_vals` asked every
+operand about every later one, 21 s for that string; it is one pass now.
+`tests/frames.rs`, 5 s.

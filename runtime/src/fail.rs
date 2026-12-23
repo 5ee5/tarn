@@ -12,9 +12,13 @@ use crate::text;
 #[unsafe(no_mangle)]
 pub static tarn_entry: Global<u64> = Global::new(0);
 
-/// The position of the indirect call being made, or 0 if the caller is
-/// library code. A library function called through a function value takes
-/// its entry position from here.
+/// The position of the call being made, or 0 if the caller is library
+/// code: noted before every call of a function value, and before a call by
+/// name of a function that checks the stack where it is entered (one with a
+/// frame larger than a quarter of `start::MARGIN`; `enter_checked` in
+/// `src/native/mod.rs`). A library function called through a function value
+/// takes its entry position from here, and a function that finds the stack
+/// used up where it is entered reports it here.
 #[unsafe(no_mangle)]
 pub static tarn_call_pos: Global<u64> = Global::new(0);
 

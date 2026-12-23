@@ -20,14 +20,18 @@
 mod func;
 mod quiet;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use cranelift_codegen::binemit::Reloc;
+use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{
+    DataDescription, DataId, FuncId, Linkage, Module, ModuleReloc, default_libcall_names,
+};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use crate::hir::{AdtKind, FnId, Program};
@@ -85,6 +89,50 @@ const AETHEROS_LARGEST_IMAGE: u64 = 4 << 20;
 
 /// One function for one list of type arguments.
 type Instance = (FnId, Vec<Ty>);
+
+/// The largest frame a function may have without a check of its own, in
+/// bytes: a quarter of what the runtime keeps free below the stack limit
+/// (`MARGIN` in `runtime/src/start.rs`).
+///
+/// The rule that keeps a program inside its stack. Before a call, compiled
+/// code compares its stack pointer with the limit (`check_stack`), so the
+/// frame that makes a call lies above the limit. The function that is
+/// called takes its frame below that without asking, and so does the
+/// function inside a function value, which calls the function it stands
+/// for (`compile_wrapper`); then come the functions of the runtime, which
+/// do not check either. Two frames of this size are half of the margin, and
+/// the runtime has the other half (it needs less than a tenth of that: its
+/// largest frames are the 8 KiB buffers of `tarn_fs_read` and
+/// `tarn_proc_run`, and what recurses there checks for itself).
+///
+/// A function with a larger frame is *deep*: it is entered through a few
+/// instructions that compare where its frame will end with the limit
+/// before anything of the frame is written (`Gen::enter_checked`).
+const LARGEST_FRAME: u32 = 64 << 10;
+
+/// A compiled function that is not yet in the object file.
+struct Unit {
+    id: FuncId,
+    /// The instance it is, if it can be compiled again.
+    again: Option<Instance>,
+    align: u64,
+    code: Vec<u8>,
+    relocs: Vec<ModuleReloc>,
+    /// How far below the address it is entered with its frame ends.
+    frame: u32,
+    /// `Cx::unnoted`.
+    unnoted: Vec<FuncId>,
+}
+
+/// The largest frames of a program's functions, for the tests of the stack
+/// check.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Frames {
+    /// The largest frame of any function, in bytes.
+    pub largest: u32,
+    /// How many functions check the stack where they are entered.
+    pub deep: usize,
+}
 
 /// The most words a value can be; `MAX_WORDS` of the runtime.
 const MAX_WORDS: usize = 4;
@@ -203,6 +251,12 @@ struct Gen<'p> {
     /// the function in it, which takes the object as an extra argument.
     fn_values: HashMap<Instance, DataId>,
     wrappers: Vec<(Instance, FuncId)>,
+    /// What has been compiled since the last `drain`, in that order.
+    units: Vec<Unit>,
+    /// The functions with a frame larger than `LARGEST_FRAME`. Whoever
+    /// calls one by name notes the position of the call first.
+    deep: HashSet<FuncId>,
+    frames: Frames,
     descs: HashMap<Ty, DataId>,
     /// For each struct or enum: whether it is an enum that is laid flat.
     flat_adts: Vec<bool>,
@@ -229,6 +283,17 @@ pub fn compile(
     mode: Mode,
     target: &Target,
 ) -> Result<Vec<u8>, String> {
+    compile_and_measure(program, map, root, mode, target).map(|(object, _)| object)
+}
+
+/// `compile`, and what it found out about the frames.
+pub fn compile_and_measure(
+    program: &Program,
+    map: &SourceMap,
+    root: FileId,
+    mode: Mode,
+    target: &Target,
+) -> Result<(Vec<u8>, Frames), String> {
     let mut flags = settings::builder();
     let set = |flags: &mut settings::Builder, name: &str, value: &str| {
         flags
@@ -265,6 +330,9 @@ pub fn compile(
         queue: Vec::new(),
         fn_values: HashMap::new(),
         wrappers: Vec::new(),
+        units: Vec::new(),
+        deep: HashSet::new(),
+        frames: Frames::default(),
         descs: HashMap::new(),
         flat_adts: flat_adts(program),
         quiet: quiet::functions(program).into(),
@@ -316,10 +384,13 @@ pub fn compile(
     if let Some(first) = g.errors.first() {
         return Err(first.clone());
     }
-    g.module
+    let frames = g.frames;
+    let object = g
+        .module
         .finish()
         .emit()
-        .map_err(|e| format!("writing the object file: {e}"))
+        .map_err(|e| format!("writing the object file: {e}"))?;
+    Ok((object, frames))
 }
 
 impl<'p> Gen<'p> {
@@ -526,17 +597,205 @@ impl<'p> Gen<'p> {
     }
 
     /// Compiles everything that has been asked for, including what the
-    /// compiled functions ask for in turn.
+    /// compiled functions ask for in turn, and writes it to the object
+    /// file.
     fn drain(&mut self) {
         loop {
             if let Some(((func, targs), id)) = self.queue.pop() {
-                func::compile_instance(self, func, &targs, id);
+                let unit = func::compile_instance(self, func, &targs, id);
+                self.units.extend(unit);
             } else if let Some(((func, targs), id)) = self.wrappers.pop() {
-                func::compile_wrapper(self, func, &targs, id);
-            } else {
+                let unit = func::compile_wrapper(self, func, &targs, id);
+                self.units.extend(unit);
+            } else if !self.compile_again() {
                 break;
             }
         }
+        for unit in std::mem::take(&mut self.units) {
+            self.write(unit);
+        }
+    }
+
+    /// Machine code for a function, and what is known about it only now:
+    /// the size of its frame.
+    fn compiled(
+        &mut self,
+        id: FuncId,
+        ctx: &mut cranelift_codegen::Context,
+        name: &str,
+        again: Option<Instance>,
+        unnoted: Vec<FuncId>,
+    ) -> Option<Unit> {
+        if let Err(e) = ctx.compile(self.module.isa(), &mut ControlPlane::default()) {
+            let e = format!("`{name}`: {:?}", e.inner);
+            self.error(e);
+            return None;
+        }
+        let code = ctx.compiled_code()?;
+        // The return address is there when the function is entered; below
+        // it come the caller's frame pointer and what Cranelift counts
+        // from there down: saved registers, the values that are not in
+        // registers, the pieces of `spill`, and the arguments and results
+        // that calls pass on the stack.
+        let Some(layout) = code.buffer.frame_layout() else {
+            self.error(format!("`{name}`: no frame layout"));
+            return None;
+        };
+        let frame = layout.frame_to_fp_offset + 8;
+        let unit = Unit {
+            id,
+            again,
+            align: u64::from(code.buffer.min_alignment),
+            code: code.buffer.data().to_vec(),
+            relocs: code
+                .buffer
+                .relocs()
+                .iter()
+                .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &ctx.func, id))
+                .collect(),
+            frame,
+            unnoted,
+        };
+        if frame > LARGEST_FRAME {
+            self.deep.insert(id);
+        }
+        Some(unit)
+    }
+
+    /// Compiles once more the functions that call a deep function without
+    /// noting where: they were compiled before its frame was known. True
+    /// if there was one. The frame of a function can come out larger the
+    /// second time, so this is repeated until nothing changes; a function
+    /// that was deep once stays so.
+    fn compile_again(&mut self) -> bool {
+        if self.deep.is_empty() {
+            return false;
+        }
+        let stale: Vec<usize> = (0..self.units.len())
+            .filter(|i| self.units[*i].unnoted.iter().any(|f| self.deep.contains(f)))
+            .collect();
+        for &at in &stale {
+            let id = self.units[at].id;
+            let Some((func, targs)) = self.units[at].again.clone() else {
+                self.error("a function that cannot be compiled again calls a deep one");
+                self.units[at].unnoted.clear();
+                continue;
+            };
+            match func::compile_instance(self, func, &targs, id) {
+                Some(unit) => self.units[at] = unit,
+                None => self.units[at].unnoted.clear(),
+            }
+        }
+        !stale.is_empty()
+    }
+
+    /// Writes a compiled function to the object file.
+    fn write(&mut self, unit: Unit) {
+        self.frames.largest = self.frames.largest.max(unit.frame);
+        if unit.unnoted.iter().any(|f| self.deep.contains(f)) {
+            // Its callee was compiled after it was written.
+            self.error("a deep function is called without the position of the call");
+        }
+        let id = if self.deep.contains(&unit.id) {
+            self.frames.deep += 1;
+            match self.enter_checked(unit.id, unit.frame) {
+                Ok(body) => body,
+                Err(e) => return self.error(e),
+            }
+        } else {
+            unit.id
+        };
+        if let Err(e) = self
+            .module
+            .define_function_bytes(id, unit.align, &unit.code, &unit.relocs)
+        {
+            self.error(e);
+        }
+    }
+
+    /// Makes a deep function one that is entered through a check of the
+    /// stack, and returns the name its code is to have instead.
+    ///
+    /// What stands under the function's own name is written here byte by
+    /// byte, because nothing may be stored before the check has passed, and
+    /// compiled code may store an argument in its frame as its first
+    /// instruction. It uses two registers that carry nothing into a call,
+    /// and jumps: the function finds its arguments and its return address
+    /// where its caller left them.
+    ///
+    /// ```text
+    ///     mov    r11, rsp
+    ///     sub    r11, frame
+    ///     jb     over                 ; the frame is larger than the address
+    ///     movabs r10, tarn_stack_limit
+    ///     cmp    r11, [r10]
+    ///     jb     over
+    ///     jmp    the function
+    /// over:
+    ///     movabs rdi, tarn_call_pos
+    ///     mov    rdi, [rdi]
+    ///     movabs rax, tarn_err_stack
+    ///     jmp    rax
+    /// ```
+    ///
+    /// The stack pointer of the function will be where `check_stack` wants
+    /// that of a function that makes a call: not below the limit. A frame
+    /// that would reach below it is never made, as if the caller had found
+    /// the stack used up before the call, and the error is reported at the
+    /// call that was noted: by `Call` for a function called by name, by
+    /// `CallValue` for a lambda or a function used as a value. For `main`
+    /// and for a test nothing was noted, and the error has no position.
+    /// (The runtime notes nothing either when it calls a hook of `Map`;
+    /// those are functions of the library, whose frames are small.)
+    fn enter_checked(&mut self, id: FuncId, frame: u32) -> Result<FuncId, String> {
+        let decl = self.module.declarations().get_function_decl(id);
+        let name = format!("{}$deep", decl.linkage_name(id));
+        let sig = decl.signature.clone();
+        let body = self
+            .module
+            .declare_function(&name, Linkage::Local, &sig)
+            .map_err(|e| e.to_string())?;
+        let frame = i32::try_from(frame).map_err(|_| "a frame of more than 2 GiB")?;
+        let limit = self.global("tarn_stack_limit");
+        let noted = self.global("tarn_call_pos");
+        let fail = self.runtime_fn("tarn_err_stack", 1);
+
+        let mut code: Vec<u8> = Vec::new();
+        let mut relocs = Vec::new();
+        // Leaves room for an address that the linker fills in.
+        let mut address = |code: &mut Vec<u8>, kind, name, addend| {
+            relocs.push(ModuleReloc {
+                offset: code.len() as u32,
+                kind,
+                name,
+                addend,
+            });
+            let bytes = if kind == Reloc::Abs8 { 8 } else { 4 };
+            code.resize(code.len() + bytes, 0);
+        };
+        // mov r11, rsp; sub r11, frame; jb over
+        code.extend([0x49, 0x89, 0xe3, 0x49, 0x81, 0xeb]);
+        code.extend(frame.to_le_bytes());
+        code.extend([0x72, 20]);
+        // movabs r10, tarn_stack_limit; cmp r11, [r10]; jb over
+        code.extend([0x49, 0xba]);
+        address(&mut code, Reloc::Abs8, limit.into(), 0);
+        code.extend([0x4d, 0x3b, 0x1a, 0x72, 5]);
+        // jmp the function
+        code.push(0xe9);
+        address(&mut code, Reloc::X86CallPCRel4, body.into(), -4);
+        // over: movabs rdi, tarn_call_pos; mov rdi, [rdi]
+        code.extend([0x48, 0xbf]);
+        address(&mut code, Reloc::Abs8, noted.into(), 0);
+        code.extend([0x48, 0x8b, 0x3f]);
+        // movabs rax, tarn_err_stack; jmp rax
+        code.extend([0x48, 0xb8]);
+        address(&mut code, Reloc::Abs8, fail.into(), 0);
+        code.extend([0xff, 0xe0]);
+        self.module
+            .define_function_bytes(id, 1, &code, &relocs)
+            .map_err(|e| e.to_string())?;
+        Ok(body)
     }
 
     /// A position as the runtime library reads it: file, line and column in

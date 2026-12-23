@@ -27,6 +27,8 @@
 //! `temps`, so that a `return`, `break` or `continue` in between can release
 //! them.
 
+use std::collections::HashSet;
+
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     self, Block, BlockArg, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, TrapCode, types,
@@ -34,7 +36,7 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataId, FuncId, Module};
 
-use super::{Class, Gen, Shape};
+use super::{Class, Gen, Shape, Unit};
 use crate::hir::{
     AdtKind, BinOp, Expr, ExprKind, FnId, Function, Intrinsic, LocalId, Pat, Place, Stmt, UnOp,
 };
@@ -101,29 +103,34 @@ struct Cx<'a, 'p> {
     spills: [Option<ir::StackSlot>; 3],
     loops: Vec<Loop>,
     exit: Block,
+    /// The functions called by name without the position of the call in
+    /// `tarn_call_pos`: right as long as none of them is entered through a
+    /// check of its own (`Gen::deep`).
+    unnoted: Vec<FuncId>,
 }
 
-pub(super) fn compile_instance(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId) {
+/// Compiles an instance. The code is kept, not yet written to the object
+/// file: `Gen::drain` may ask for it again.
+pub(super) fn compile_instance(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId) -> Option<Unit> {
     let program = g.program;
     let f = &program.fns[func.0 as usize];
     let is_lambda = f.name == "<lambda>";
     let mut ctx = g.module.make_context();
     ctx.func.signature = g.signature_of_instance(func, targs, is_lambda);
     let mut fbc = FunctionBuilderContext::new();
-    {
+    let unnoted = {
         let b = FunctionBuilder::new(&mut ctx.func, &mut fbc);
         let mut cx = Cx::new(g, b, f, targs);
         cx.function(is_lambda);
-        cx.finish();
-    }
-    if let Err(e) = g.module.define_function(id, &mut ctx) {
-        g.error(format!("`{}`: {e:?}", f.name));
-    }
+        cx.finish()
+    };
+    let again = Some((func, targs.to_vec()));
+    g.compiled(id, &mut ctx, &f.name, again, unnoted)
 }
 
 /// The function inside the object that a named function is as a value: it
 /// takes the object as an extra first argument, like a lambda.
-pub(super) fn compile_wrapper(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId) {
+pub(super) fn compile_wrapper(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId) -> Option<Unit> {
     let program = g.program;
     let f = &program.fns[func.0 as usize];
     let mut ctx = g.module.make_context();
@@ -147,6 +154,10 @@ pub(super) fn compile_wrapper(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId)
                 cx.intrinsic(which, targs, &args, None)
             }
             None => {
+                // No check of the stack and no position: the call of the
+                // value made the one and noted the other, and the frame of
+                // this function is counted in what a check leaves free
+                // (`LARGEST_FRAME`).
                 let callee = cx.g.instance(func, targs.to_vec());
                 let callee = cx.g.module.declare_func_in_func(callee, cx.b.func);
                 let call = cx.b.ins().call(callee, &params);
@@ -159,48 +170,39 @@ pub(super) fn compile_wrapper(g: &mut Gen, func: FnId, targs: &[Ty], id: FuncId)
         cx.b.ins().return_(&result);
         cx.finish();
     }
-    if let Err(e) = g.module.define_function(id, &mut ctx) {
-        g.error(format!("`{}` as a value: {e:?}", f.name));
-    }
+    let name = format!("{} as a value", f.name);
+    g.compiled(id, &mut ctx, &name, None, Vec::new())
 }
 
-/// True if evaluating `e` can give the local a new value.
-fn writes(e: &Expr, id: LocalId) -> bool {
-    fn binds(pat: &Pat, id: LocalId) -> bool {
+/// Calls `found` with every local that evaluating `e` can give a new value.
+fn each_write(e: &Expr, found: &mut dyn FnMut(LocalId)) {
+    fn binds(pat: &Pat, found: &mut dyn FnMut(LocalId)) {
         match pat {
-            Pat::Bind(l) => *l == id,
-            Pat::Variant { args, .. } => args.iter().any(|p| binds(p, id)),
-            Pat::Tuple(items) | Pat::Or(items) => items.iter().any(|p| binds(p, id)),
-            Pat::Wild | Pat::Int(_) | Pat::Str(_) | Pat::Bool(_) => false,
+            Pat::Bind(l) => found(*l),
+            Pat::Variant { args, .. } => args.iter().for_each(|p| binds(p, found)),
+            Pat::Tuple(items) | Pat::Or(items) => items.iter().for_each(|p| binds(p, found)),
+            Pat::Wild | Pat::Int(_) | Pat::Str(_) | Pat::Bool(_) => {}
         }
     }
-    fn walk(e: &Expr, id: LocalId, found: &mut bool) {
-        if *found {
-            return;
-        }
-        match &e.kind {
-            ExprKind::Block(stmts, _) => {
-                for s in stmts {
-                    match s {
-                        Stmt::Assign {
-                            place: Place::Local(l),
-                            ..
-                        } if *l == id => *found = true,
-                        Stmt::Let { pat, .. } if binds(pat, id) => *found = true,
-                        _ => {}
-                    }
+    match &e.kind {
+        ExprKind::Block(stmts, _) => {
+            for s in stmts {
+                match s {
+                    Stmt::Assign {
+                        place: Place::Local(l),
+                        ..
+                    } => found(*l),
+                    Stmt::Let { pat, .. } => binds(pat, found),
+                    _ => {}
                 }
             }
-            ExprKind::Match { arms, .. } => *found = arms.iter().any(|a| binds(&a.pat, id)),
-            ExprKind::ForRange { local, .. } => *found = *local == id,
-            ExprKind::ForList { pat, .. } => *found = binds(pat, id),
-            _ => {}
         }
-        e.each_child(&mut |c| walk(c, id, found));
+        ExprKind::Match { arms, .. } => arms.iter().for_each(|a| binds(&a.pat, found)),
+        ExprKind::ForRange { local, .. } => found(*local),
+        ExprKind::ForList { pat, .. } => binds(pat, found),
+        _ => {}
     }
-    let mut found = false;
-    walk(e, id, &mut found);
-    found
+    e.each_child(&mut |c| each_write(c, found));
 }
 
 impl<'a, 'p> Cx<'a, 'p> {
@@ -223,14 +225,20 @@ impl<'a, 'p> Cx<'a, 'p> {
             spills: [None; 3],
             loops: Vec::new(),
             exit: Block::from_u32(0),
+            unnoted: Vec::new(),
         }
     }
 
-    fn finish(self) {
+    /// Ends the function and returns `unnoted`.
+    fn finish(self) -> Vec<FuncId> {
         let config = self.g.module.target_config();
         let mut b = self.b;
         b.seal_all_blocks();
         b.finalize(config);
+        let mut unnoted = self.unnoted;
+        unnoted.sort_unstable();
+        unnoted.dedup();
+        unnoted
     }
 
     // ---- Small helpers ----
@@ -920,17 +928,48 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// As `operands`; `owned` says that the value waits as a temporary.
     fn operand_vals(&mut self, exprs: &[&'p Expr], brief: bool) -> Vec<Val> {
-        let mut values = Vec::with_capacity(exprs.len());
+        // What each expression needs to know about the ones after it is
+        // found in one pass from the right: a string of thousands of
+        // pieces is not millions of questions.
+        let n = exprs.len();
+        // `brief`, and every later expression is quiet.
+        let mut at_once = vec![false; n];
+        if brief {
+            let mut quiet = true;
+            for i in (0..n).rev() {
+                at_once[i] = quiet;
+                quiet = quiet && self.quiet(exprs[i]);
+            }
+        }
+        // The expression is a local that holds references, and a later
+        // expression may give that local a new value.
+        let mut bound_later = vec![false; n];
+        let mut counted = Vec::with_capacity(n);
+        for e in exprs {
+            let ty = self.ty(&e.ty);
+            counted.push(matches!(e.kind, ExprKind::Local(_)) && self.refs(&ty));
+        }
+        if let Some(first) = counted.iter().position(|c| *c) {
+            let mut bound: HashSet<LocalId> = HashSet::new();
+            for i in (first..n).rev() {
+                if let (true, ExprKind::Local(id)) = (counted[i], &exprs[i].kind) {
+                    bound_later[i] = bound.contains(id);
+                }
+                each_write(exprs[i], &mut |id| {
+                    bound.insert(id);
+                });
+            }
+        }
+        let mut values = Vec::with_capacity(n);
         for (i, e) in exprs.iter().enumerate() {
-            let at_once = brief && exprs[i + 1..].iter().all(|later| self.quiet(later));
-            let mut val = if at_once { self.peek(e) } else { self.expr(e) };
+            let mut val = if at_once[i] {
+                self.peek(e)
+            } else {
+                self.expr(e)
+            };
             let ty = self.ty(&e.ty);
             let kept = self.refs(&ty);
-            if !val.owned
-                && kept
-                && let ExprKind::Local(id) = &e.kind
-                && exprs[i + 1..].iter().any(|later| writes(later, *id))
-            {
+            if !val.owned && kept && bound_later[i] {
                 self.incref(&val.w, &ty);
                 val.owned = true;
             }
@@ -1100,7 +1139,11 @@ impl<'a, 'p> Cx<'a, 'p> {
         saved
     }
 
-    /// Stops the program if the stack is used up.
+    /// Stops the program if the stack is used up: before a call, the stack
+    /// pointer may not be below the limit. What the function that is
+    /// called needs lies below the limit, where the runtime keeps room
+    /// free; a function that needs more than that checks where it is
+    /// entered (`LARGEST_FRAME`).
     fn check_stack(&mut self, span: Span) {
         let limit = self.get_global("tarn_stack_limit");
         let sp = self.b.ins().get_stack_pointer(I64);
@@ -1166,6 +1209,15 @@ impl<'a, 'p> Cx<'a, 'p> {
                     None => {
                         self.check_stack(e.span);
                         let id = self.g.instance(*func, targs);
+                        // A function whose frame is too large for the
+                        // check above checks where it is entered, and
+                        // reports at the call it finds noted.
+                        if self.g.deep.contains(&id) {
+                            let here = self.pos(e.span);
+                            self.set_global("tarn_call_pos", here);
+                        } else {
+                            self.unnoted.push(id);
+                        }
                         let target = self.g.module.declare_func_in_func(id, self.b.func);
                         // A call from the program into the library is where
                         // errors inside the library are reported.
