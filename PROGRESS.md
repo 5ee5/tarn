@@ -616,3 +616,29 @@ the interpreter and not in native code, whose elements are smaller. Not of this 
 met during it: `tarn run --native` leaves the compiled program running when `tarn`
 itself is killed.
 
+**Benchmarks again, with Lox as the sixth (2026-12-23).** D90, D91,
+`docs/BENCHMARKS.md`. `bench/lox.c` and `bench/lox.py` are the Lox interpreter of
+`apps/lox` in C and in Python; `bench/run.py` times six programs and takes another
+build of the compiler with `--tarn`. Compiled code against the compiler before the
+small values: sieve 37% faster, lox 26%, nbody 12%, words 5%, fib the same, trees 3
+to 5% slower. The interpreter: fib 12% slower, sieve 8% and nbody 6% faster, the rest
+within 1%. Nothing of the compiler, the runtime or the library changed for this, so
+the comparison of 10,000 generated programs of the entry above is the one for the
+code that was timed.
+
+Known gaps:
+
+- **The interpreter runs `fib` 12% slower** (4.6 s to 5.2 s) since the commit that
+  changed `same` (`9147fa8`), a function `fib` never calls. Three attempts: `same`
+  kept out of line (5.19 s); `intrinsic`, its caller, kept out of line (5.22 s); the
+  whole compiler as one unit of code (6.25 s, and 6.42 s for the old one: slower for
+  both, and no difference between them). So it is rustc's division of `interp.rs`
+  into units and its inlining across them, not the code that runs. Left as it is.
+- **`trees` is 3 to 5% slower** as native code; D91 says what is known and why the one
+  thing that helps is not done.
+- The two ports of Lox were each checked against the Tarn program on the 44 test
+  scripts and the benchmark script, by their writer and again when they were taken
+  in. They are not run by `cargo test` or in CI: a change to `apps/lox` that changes
+  what a script prints shows only when `bench/run.py` is run.
+- `bench/lox.py` needs Python 3.10 or later.
+

@@ -56,7 +56,7 @@ tarn build --target aetheros examples/hello.tarn   # for AetherOS (SPEC 15.5)
 |---|---|
 | [docs/SPEC.md](docs/SPEC.md) | the language, its standard library and the toolchain: the truth |
 | [docs/DESIGN.md](docs/DESIGN.md) | why it looks the way it does |
-| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | five programs timed against C and Python |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | six programs timed against C and Python |
 | [DECISIONS.md](DECISIONS.md), [PROGRESS.md](PROGRESS.md) | what was decided on the way, what was done, what is missing |
 | `src/` | the compiler: lexer, parser, formatter, checker, interpreter, native backend (Cranelift), language server |
 | `runtime/` | what native programs are linked with: allocator, reference counting, strings, the system layer for Linux and for AetherOS |

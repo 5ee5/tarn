@@ -945,3 +945,35 @@ programs, with the reviewer's switches: operands borrowed whatever follows, 138;
 field store does not disturb, 117; `truncate` does not let go, 78; the value of a
 block not looked at, 77; a call of a function value is quiet, 50; borrowing from a
 `var`, 16; every callee quiet for its arguments, 11; no fault, 0.
+
+**D90. The sixth benchmark is the Lox interpreter, written three times.** `bench/`
+holds programs of 20 to 60 lines; `apps/lox` is 1,500 lines of the kind the small
+values of D81 were for (an `Option` or `Result` at every step, enums with payloads,
+maps, closures). Its script, `bench/lox.lox`, calls, loops, makes closures, objects
+and a linked list. To stand in the same tables it needs what the other five have, the
+same program in C and in Python: `bench/lox.c` and `bench/lox.py` are the Tarn
+program part for part (scanner, parser, resolver, an evaluator that walks the tree;
+environments as arrays, globals, fields and methods in tables by name; the C version
+counts references as Tarn does), and each prints what the Tarn program prints, with
+the same errors and exit status, for all 44 scripts of `apps/lox/tests` and the
+benchmark script. Two differences in how they work are kept because each is what the
+language makes natural: the Python evaluator finds its method in a table by the class
+of the node (a `match` over the classes tries them one after another and took 10 s
+instead of 4), and the C version leaves at a runtime error with `exit` instead of
+handing a result up through every call. Considered: the Tarn program alone in a table
+of its own (no measure of what the numbers mean); an existing Lox in C (`clox` is a
+bytecode machine, another algorithm).
+
+**D91. The runtime's functions are not aligned, and `trees` stays 3 to 5% slower.**
+After the small values the function that frees an object is twice as long, and
+`trees`, which does little else, went from 0.40 s to 0.41-0.42 s. A runtime built with
+`-C llvm-args=-align-all-functions=6` brings it back to 0.40-0.41 s and moves no other
+benchmark by more than 2% (`docs/BENCHMARKS.md`). It is not switched on: the option
+belongs to LLVM and is handed through rustc, neither of which promises to keep it, and
+the build script would have to set `RUSTFLAGS` for the runtime; that is a way for the
+build to break on another toolchain, bought for one program of 39 lines whose time
+moves by more than that with the address of its code. Considered also: aligning the
+functions the code generator emits (tried for the small values, no effect on `trees`,
+kept out); shortening the path through the freeing function for objects of one-word
+fields (not tried: without a profiler on this machine it would be guessing).
+

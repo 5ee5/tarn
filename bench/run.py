@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Times the five programs of this directory in Tarn, C and Python.
+"""Times the six programs of this directory in Tarn, C and Python.
 
-    python3 bench/run.py [--runs N] [--only NAME] [--markdown FILE]
+    python3 bench/run.py [--runs N] [--only NAME] [--markdown FILE] [--tarn TARN]
 
 Each program exists three times (NAME.tarn, NAME.c, NAME.py), doing the same
-work the same way and printing the same text. This script builds the Tarn
-and C versions, runs every version several times, checks that all of them
-print exactly the same, and reports the fastest run of each and the memory
-it needed at its peak (which needs /usr/bin/time). Run it from the project root, on a quiet machine.
+work the same way and printing the same text. The sixth, `lox`, is an
+interpreter for the language Lox running the script `lox.lox`; its Tarn
+version is the application in `apps/lox`. This script builds the Tarn and C
+versions, runs every version several times, checks that all of them print
+exactly the same, and reports the fastest run of each and the memory it
+needed at its peak (which needs /usr/bin/time). Run it from the project
+root, on a quiet machine.
+
+`--tarn TARN` times another build of the compiler, an older one for
+instance, on the same sources: nothing is built with cargo then.
 
 What is timed is the whole process, from start to exit, so the start of the
 Python interpreter (about 20 ms) is part of its numbers.
@@ -26,15 +32,18 @@ BUILD = os.path.join(ROOT, "target", "bench")
 TARN = os.path.join(ROOT, "target", "release", "tarn")
 
 # The programs, and what each is given as arguments.
-PROGRAMS = ["fib", "sieve", "nbody", "trees", "words"]
+PROGRAMS = ["fib", "sieve", "nbody", "trees", "words", "lox"]
 WORDS_FILE = os.path.join(BUILD, "words.txt")
-ARGUMENTS = {"words": [WORDS_FILE]}
+ARGUMENTS = {"words": [WORDS_FILE], "lox": [os.path.join(HERE, "lox.lox")]}
+# Where the Tarn version is, if not next to the others.
+TARN_SOURCES = {"lox": os.path.join(ROOT, "apps", "lox", "lox.tarn")}
 ABOUT = {
     "fib": "calls: `fib(35)`, 30 million of them",
     "sieve": "a loop over a list: the primes below 10 million",
     "nbody": "floating point and fields: five bodies, 500,000 steps",
     "trees": "allocation: 22 million tree nodes built and dropped",
-    "words": "strings and a map: the words of a 12 MB file counted",
+    "words": "strings and a map: the words of a 19 MB file counted",
+    "lox": "a larger program: a tree-walking interpreter running a script",
 }
 
 
@@ -114,11 +123,16 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--only", action="append", choices=PROGRAMS)
     parser.add_argument("--markdown", help="also write the tables to this file")
+    parser.add_argument("--tarn", help="the compiler to time instead of target/release/tarn")
     options = parser.parse_args()
     programs = options.only or PROGRAMS
 
     os.makedirs(BUILD, exist_ok=True)
-    check(["cargo", "build", "--release", "--quiet", "--manifest-path", os.path.join(ROOT, "Cargo.toml")])
+    tarn = TARN
+    if options.tarn:
+        tarn = os.path.abspath(options.tarn)
+    else:
+        check(["cargo", "build", "--release", "--quiet", "--manifest-path", os.path.join(ROOT, "Cargo.toml")])
     if not os.path.exists(WORDS_FILE):
         write_words(WORDS_FILE)
 
@@ -129,12 +143,13 @@ def main():
         c_exe = os.path.join(BUILD, name + "-c")
         tarn_exe = os.path.join(BUILD, name + "-tarn")
         check(["gcc", "-O2", "-o", c_exe, source + ".c", "-lm"])
-        check([TARN, "build", source + ".tarn", "-o", tarn_exe])
+        tarn_source = TARN_SOURCES.get(name, source + ".tarn")
+        check([tarn, "build", tarn_source, "-o", tarn_exe])
         extra = ARGUMENTS.get(name, [])
         variants[name] = [
             ("C (gcc -O2)", [c_exe] + extra),
             ("Tarn, native", [tarn_exe] + extra),
-            ("Tarn, interpreter", [TARN, "run", source + ".tarn"] + extra),
+            ("Tarn, interpreter", [tarn, "run", tarn_source] + extra),
             ("Python", [sys.executable, source + ".py"] + extra),
         ]
 
@@ -151,8 +166,8 @@ def main():
                 cpu = line.split(":", 1)[1].strip()
                 break
     say(f"Machine: {cpu}, {platform.system()} {platform.release()}.")
-    say(f"Compilers: {version(['gcc', '--version'])}; Python {platform.python_version()}; "
-        "tarn built with `cargo build --release`.")
+    which = f"the tarn of `--tarn {options.tarn}`" if options.tarn else "tarn built with `cargo build --release`"
+    say(f"Compilers: {version(['gcc', '--version'])}; Python {platform.python_version()}; {which}.")
     say(f"Each number is the fastest of {options.runs} runs of the whole process.")
     say()
 

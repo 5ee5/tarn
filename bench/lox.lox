@@ -1,0 +1,42 @@
+// The work of a Lox program for measuring the interpreter in apps/lox:
+// calls, arithmetic in loops, closures, objects with fields and methods.
+fun fib(n) {
+  if (n < 2) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+print fib(22);
+
+var sum = 0;
+for (var i = 0; i < 200000; i = i + 1) {
+  sum = sum + i * 2 - i / 2;
+}
+print sum;
+
+fun counter() {
+  var n = 0;
+  fun next() { n = n + 1; return n; }
+  return next;
+}
+var next = counter();
+var last = 0;
+for (var i = 0; i < 100000; i = i + 1) last = next();
+print last;
+
+class Vec {
+  init(x, y) { this.x = x; this.y = y; }
+  plus(other) { return Vec(this.x + other.x, this.y + other.y); }
+  dot(other) { return this.x * other.x + this.y * other.y; }
+}
+var acc = Vec(0, 0);
+var step = Vec(1, 2);
+for (var i = 0; i < 60000; i = i + 1) acc = acc.plus(step);
+print acc.dot(step);
+
+class Node {
+  init(value, next) { this.value = value; this.next = next; }
+}
+var head = nil;
+for (var i = 0; i < 40000; i = i + 1) head = Node(i, head);
+var total = 0;
+for (var n = head; n != nil; n = n.next) total = total + n.value;
+print total;
