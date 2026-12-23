@@ -724,3 +724,62 @@ descriptors, all held. It found five other things.
   first, so every operation says `not supported by this system`. A filter that answers
   `EPERM` instead of `ENOSYS` (older container runtimes) gave `error 1`; it is now
   `operation not permitted`.
+
+**D80. The instance rule after its review: exact for types, one error per place, and two
+limits.** A reviewer who had not written D76's pass found no endless program that was
+accepted. It found eight other things, and each needed a decision or a repair.
+
+- *What a type needs is what its description needs.* D76 let a type use every type that
+  appears in its fields, "also inside another type", as ECMA-335 does. That refused
+  `struct Stream[T] { head: T, tail: Thunk[Stream[(T, T)]] }` with `Thunk[T] { run:
+  fn() -> T }`, and a type that names itself inside the argument of a type whose fields
+  never hold that argument. Both ran on every backend before D76, and D76 called its
+  rule exact. Now the rule follows what the backend follows: a function type needs
+  nothing, and an argument is gone into only where the fields of the type it is given to
+  hold their parameter (worked out once for all types, to a fixed point). The argument
+  still tells one instance from another, so the arrow into the parameter stays, and
+  `E[T] { More(List[F[T]]) }` with `F[T] { e: E[(T, Int)] }` is still refused though no
+  field holds a `T`. Considered and rejected: keeping ECMA's rule and correcting the
+  two sentences that claimed exactness. It refuses working programs for no reason a
+  user could be given.
+- *One error per place where a type grows on a cycle.* D76 reported one per group of
+  functions. Then of two growing calls only one was shown, and after mending it the
+  next run showed the other; and one call that grew two parameters was reported twice.
+  A place is a call, a use as a value, or a field; all parameters that grow there are in
+  its one label. A ring of 300 functions that all grow gives 300 errors. That is what
+  is wrong with it.
+- *Messages of a size that can be read.* The note that spells out the instances went
+  once round the cycle before it looked at its own length, and a ring of eight functions
+  passing tuples of twelve needed 12^8 type nodes: `tarn check` ran out of memory,
+  which is the fault the rule exists to remove. The note now stops at the first
+  instance that is long, the headline names three functions and counts the rest, and
+  the places on the way round are shown up to four.
+- *Names with their modules* where two declarations on a cycle have the same name:
+  `lib.left.step` and `lib.right.step` call each other, and neither calls itself.
+- *Speed.* The pass hashed every nested type of every expression again at each level
+  (cubic in the nesting: 150 s for 1,200 nested bindings) and searched the graph once
+  per growing arrow (18 s for 8,000 functions). Types already gone through are
+  remembered whole, and cycles are found with one pass of Tarjan's algorithm. Both
+  cases take a second or less, as before D76.
+- *Limits: 100,000 instances, 10,000 parts.* D76 rejected a limit as "a number that
+  means nothing", and for endless recursion that stays right. But finite is not
+  feasible: 26 functions that each double a tuple make one type of 2^26 parts, a
+  function of 24 type parameters that shifts `Int` or `Str` in makes 2^24 instances,
+  both passed `check`, ran in the interpreter and took `tarn build` down with an
+  allocation failure. Considered: leaving it (the backends then differ, which the
+  project forbids); a limit in the native backend alone (the same difference with a
+  better message). Chosen: the checker counts what the declarations without type
+  parameters use, transitively, and refuses the program at the first instance too many
+  or too large, for every backend. The count uses the same uses as the rule, so it
+  needs no second notion of instance; it runs only when the rule found no cycle, since
+  only then does it end by itself. The numbers are far above what programs need (the
+  Lox interpreter needs 173 instances, each with type arguments of at most 3 parts;
+  the largest in the tests has 32) and far below what the backend can take.
+- *SPEC 5.7* now says what holding a type means, that a method has its type's
+  parameters first, and that arguments are written or inferred.
+
+The second opinion of D76 (`tests/support/generic.rs`) learnt function types and fields
+behind a function type or a tag. It agrees with the pass on 12,000 families, and
+either way of getting the new rule wrong (arguments always gone into, or never) fails
+within 16.
+

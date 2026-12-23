@@ -1,0 +1,35 @@
+// No recursion at all, and a type that doubles at each of fourteen steps:
+// the last has 32767 parts (SPEC 16).
+fn d0[T](x: T) -> Int => d1((x, x))
+
+fn d1[T](x: T) -> Int => d2((x, x))
+
+fn d2[T](x: T) -> Int => d3((x, x))
+
+fn d3[T](x: T) -> Int => d4((x, x))
+
+fn d4[T](x: T) -> Int => d5((x, x))
+
+fn d5[T](x: T) -> Int => d6((x, x))
+
+fn d6[T](x: T) -> Int => d7((x, x))
+
+fn d7[T](x: T) -> Int => d8((x, x))
+
+fn d8[T](x: T) -> Int => d9((x, x))
+
+fn d9[T](x: T) -> Int => d10((x, x))
+
+fn d10[T](x: T) -> Int => d11((x, x))
+
+fn d11[T](x: T) -> Int => d12((x, x))
+
+fn d12[T](x: T) -> Int => d13((x, x))
+
+fn d13[T](x: T) -> Int => d14((x, x))
+
+fn d14[T](x: T) -> Int => 0
+
+fn main(w: World) {
+  w.out.print("{d0(1)}")
+}

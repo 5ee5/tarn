@@ -1,0 +1,7 @@
+error: the type arguments of `d13` get too large here
+  --> tests/errors/types/too_large_instance.tarn:27:27
+   |
+27 | fn d12[T](x: T) -> Int => d13((x, x))
+   |                           ^^^^^^^^^^^ more than 10000 parts
+note: `main` needs `d0[Int]`, which needs `d1[(Int, Int)]`, which needs `d2[((Int, Int), (Int, Int))]`, and so on for 10 more steps to this place
+help: every list of type arguments is compiled as a function of its own, or described as a type of its own, and one this large cannot be; pass a value whose type does not grow at every step, such as a `List`

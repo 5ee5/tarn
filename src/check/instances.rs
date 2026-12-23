@@ -1,4 +1,5 @@
-//! Generic recursion that would never stop making instances (SPEC 5.7).
+//! Generic recursion that would never stop making instances (SPEC 5.7), and
+//! programs that need more instances than can be made (SPEC 16).
 //!
 //! Machine code has one version of a generic function, and one description
 //! of a generic type, per list of type arguments (an *instance*). A function
@@ -12,14 +13,24 @@
 //! that mentions `f`'s parameter `P`, there is an arrow from `P` to `Q`; the
 //! arrow *grows* if the argument is more than `P` itself. The instances are
 //! finite exactly when no growing arrow lies on a cycle.
+//!
+//! Finite is not few. What the declarations without type parameters need,
+//! and what that needs in turn, is counted here, and a program with too
+//! many instances or too large a one is refused as well.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::Checker;
 use crate::diag::Diagnostic;
-use crate::hir::{AdtKind, ExprKind, FnId, Program};
+use crate::hir::{Adt, AdtKind, ExprKind, FnId, Program};
 use crate::source::Span;
 use crate::types::{AdtId, Ty};
+
+/// The most instances of generic functions and types a program may need.
+pub const MAX_INSTANCES: usize = 100_000;
+/// The most parts the type arguments of one instance may have together.
+/// `(Int, List[Str])` has four: the tuple, `Int`, the list and `Str`.
+pub const MAX_PARTS: usize = 10_000;
 
 /// What has type parameters: a function (a lambda has those of the function
 /// it is written in) or a struct or enum.
@@ -61,43 +72,170 @@ struct Arrow {
 
 struct Graph<'p> {
     program: &'p Program,
+    /// The sites of one user lie together: see `fn_sites` and `adt_sites`.
     sites: Vec<Site>,
     arrows: Vec<Arrow>,
     /// The number of the first type parameter of each function and type.
     fn_base: Vec<usize>,
     adt_base: Vec<usize>,
+    /// Where the sites of each function and type begin and end.
+    fn_sites: Vec<(usize, usize)>,
+    adt_sites: Vec<(usize, usize)>,
     /// The arrows that leave each point.
     out: Vec<Vec<usize>>,
+    /// For each type parameter of each struct and enum: whether a
+    /// description of the type needs one of the argument. Where it does
+    /// not, the types inside the argument are not needed for its sake;
+    /// the argument still tells one instance of the type from another.
+    described: Vec<Vec<bool>>,
+}
+
+/// One fault: a place where a type argument grows on the way round.
+struct Cycle {
+    /// The arrows of the way round in order, the first of them growing.
+    arrows: Vec<usize>,
+    /// Every growing arrow of the same place that lies on a cycle.
+    growing: Vec<usize>,
 }
 
 impl<'a> Checker<'a> {
     /// Reports generic functions and types that would need endlessly many
-    /// instances of themselves.
+    /// instances of themselves, and programs that need too many.
     pub(super) fn check_instances(&mut self) {
         let graph = Graph::new(&self.program);
-        let found = graph.endless();
-        let diags: Vec<Diagnostic> = found
+        let mut diags: Vec<Diagnostic> = graph
+            .endless()
             .iter()
             .map(|cycle| graph.report(self, cycle))
             .collect();
+        // Counting ends only where the instances do, and it says nothing
+        // true about a program that is wrong in another way.
+        if diags.is_empty() && !self.diags.iter().any(|d| d.is_error()) {
+            diags.extend(graph.too_much(self));
+        }
         for d in diags {
             self.err(d);
         }
     }
 }
 
-/// Calls `f` with every struct or enum type inside `ty`, and its arguments.
-fn each_adt(ty: &Ty, f: &mut dyn FnMut(AdtId, &[Ty])) {
+fn fields(adt: &Adt) -> Vec<(&Ty, Span)> {
+    match &adt.kind {
+        AdtKind::Struct(fs) => fs.iter().map(|f| (&f.ty, f.span)).collect(),
+        AdtKind::Enum(vs) => vs
+            .iter()
+            .flat_map(|v| v.fields.iter().map(|t| (t, v.span)))
+            .collect(),
+    }
+}
+
+/// Whether a description of `ty` needs one of what stands for the type
+/// parameter `p`. The description of a function type needs nothing, and
+/// the one of a struct or enum needs those of its fields: an argument
+/// matters only where the fields have it.
+fn shows(ty: &Ty, p: u32, described: &[Vec<bool>]) -> bool {
     match ty {
-        Ty::List(t) => each_adt(t, f),
-        Ty::Tuple(ts) => ts.iter().for_each(|t| each_adt(t, f)),
+        Ty::Param(i, _) => *i == p,
+        Ty::List(t) => shows(t, p, described),
+        Ty::Tuple(ts) => ts.iter().any(|t| shows(t, p, described)),
+        Ty::Adt(id, _, args) => args.iter().enumerate().any(|(j, t)| {
+            described[id.0 as usize].get(j).copied().unwrap_or(false) && shows(t, p, described)
+        }),
+        _ => false,
+    }
+}
+
+/// For each type parameter of each struct and enum, whether the fields
+/// have it where a description reaches: not `T` in `struct Tag[T] { id:
+/// Int }` or in `struct Thunk[T] { run: fn() -> T }`.
+fn described(program: &Program) -> Vec<Vec<bool>> {
+    let adts = &program.adts;
+    let mut described: Vec<Vec<bool>> = adts
+        .iter()
+        .map(|a| vec![false; a.type_params.len()])
+        .collect();
+    // The types that mention each type in their fields: what to look at
+    // again when something about it is found.
+    let mut mentioned_by: Vec<Vec<usize>> = vec![Vec::new(); adts.len()];
+    for (i, adt) in adts.iter().enumerate() {
+        let mut inside = Vec::new();
+        for (ty, _) in fields(adt) {
+            adts_in(ty, &mut inside);
+        }
+        for id in inside {
+            mentioned_by[id.0 as usize].push(i);
+        }
+    }
+    let mut waiting: VecDeque<usize> = (0..adts.len()).collect();
+    let mut queued = vec![true; adts.len()];
+    while let Some(i) = waiting.pop_front() {
+        queued[i] = false;
+        let own = fields(&adts[i]);
+        let mut found = false;
+        for p in 0..adts[i].type_params.len() {
+            if !described[i][p] && own.iter().any(|(t, _)| shows(t, p as u32, &described)) {
+                described[i][p] = true;
+                found = true;
+            }
+        }
+        if found {
+            for &user in &mentioned_by[i] {
+                if !queued[user] {
+                    queued[user] = true;
+                    waiting.push_back(user);
+                }
+            }
+        }
+    }
+    described
+}
+
+/// Every struct and enum that occurs in `ty`, anywhere, once.
+fn adts_in(ty: &Ty, out: &mut Vec<AdtId>) {
+    match ty {
+        Ty::List(t) => adts_in(t, out),
+        Ty::Tuple(ts) => ts.iter().for_each(|t| adts_in(t, out)),
         Ty::Fn(ps, r) => {
-            ps.iter().for_each(|t| each_adt(t, f));
-            each_adt(r, f);
+            ps.iter().for_each(|t| adts_in(t, out));
+            adts_in(r, out);
+        }
+        Ty::Adt(id, _, args) => {
+            if !out.contains(id) {
+                out.push(*id);
+            }
+            args.iter().for_each(|t| adts_in(t, out));
+        }
+        _ => {}
+    }
+}
+
+/// Calls `f` with every struct or enum type that a description of `ty`
+/// needs one of, and its arguments: what the native backend's `desc` goes
+/// through. `seen` holds the types this was done for before, so that a type
+/// nested a thousand deep is not walked a thousand times.
+fn each_described(
+    ty: &Ty,
+    described: &[Vec<bool>],
+    seen: &mut HashSet<Ty>,
+    f: &mut dyn FnMut(AdtId, &[Ty]),
+) {
+    if !matches!(ty, Ty::List(_) | Ty::Tuple(_) | Ty::Adt(..)) || !seen.insert(ty.clone()) {
+        return;
+    }
+    match ty {
+        Ty::List(t) => each_described(t, described, seen, f),
+        Ty::Tuple(ts) => {
+            for t in ts {
+                each_described(t, described, seen, f);
+            }
         }
         Ty::Adt(id, _, args) => {
             f(*id, args);
-            args.iter().for_each(|t| each_adt(t, f));
+            for (j, t) in args.iter().enumerate() {
+                if described[id.0 as usize].get(j).copied().unwrap_or(false) {
+                    each_described(t, described, seen, f);
+                }
+            }
         }
         _ => {}
     }
@@ -115,6 +253,48 @@ fn params_in(ty: &Ty, out: &mut Vec<u32>) {
         }
         _ => {}
     }
+}
+
+/// Adds the number of parts of a type to `n`, counting no further once
+/// `n` is above `most`.
+fn count_parts(ty: &Ty, most: usize, n: &mut usize) {
+    *n += 1;
+    if *n > most {
+        return;
+    }
+    match ty {
+        Ty::List(t) => count_parts(t, most, n),
+        Ty::Tuple(ts) | Ty::Adt(_, _, ts) => {
+            for t in ts {
+                count_parts(t, most, n);
+            }
+        }
+        Ty::Fn(ps, r) => {
+            for t in ps {
+                count_parts(t, most, n);
+            }
+            count_parts(r, most, n);
+        }
+        _ => {}
+    }
+}
+
+/// Whether the types have more than `most` parts together.
+fn larger_than(args: &[Ty], most: usize) -> bool {
+    let mut n = 0;
+    for t in args {
+        count_parts(t, most, &mut n);
+    }
+    n > most
+}
+
+/// A text for a message, cut where it gets long.
+fn brief(text: String, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text;
+    }
+    let cut: String = text.chars().take(most).collect();
+    format!("{cut}...")
 }
 
 impl<'p> Graph<'p> {
@@ -136,11 +316,17 @@ impl<'p> Graph<'p> {
             arrows: Vec::new(),
             fn_base,
             adt_base,
+            fn_sites: Vec::with_capacity(program.fns.len()),
+            adt_sites: Vec::with_capacity(program.adts.len()),
             out: vec![Vec::new(); points],
+            described: described(program),
         };
         g.collect();
         for (i, site) in g.sites.iter().enumerate() {
             let (user, used) = (g.params(site.user), g.params(site.used));
+            if user.is_empty() {
+                continue;
+            }
             for (j, arg) in site.args.iter().enumerate().take(used.len()) {
                 let mut inside = Vec::new();
                 params_in(arg, &mut inside);
@@ -176,6 +362,15 @@ impl<'p> Graph<'p> {
         }
     }
 
+    /// The sites at which `owner` uses something.
+    fn sites_of(&self, owner: Owner) -> std::ops::Range<usize> {
+        let (lo, hi) = match owner {
+            Owner::Fn(f) => self.fn_sites[f.0 as usize],
+            Owner::Adt(a) => self.adt_sites[a.0 as usize],
+        };
+        lo..hi
+    }
+
     /// The parameters of `owner` as types: the arguments of the instance
     /// that stands for all of them.
     fn own_args(&self, owner: Owner) -> Vec<Ty> {
@@ -188,19 +383,20 @@ impl<'p> Graph<'p> {
 
     /// Everything an instance of a function or type makes the native
     /// backend produce: the instances it calls or names, the code of its
-    /// lambdas, and the descriptions of the types it mentions.
+    /// lambdas, and the descriptions of the types it mentions. Declarations
+    /// without type parameters are gone through as well: the count of the
+    /// instances starts from them.
     fn collect(&mut self) {
         let program = self.program;
+        let described = std::mem::take(&mut self.described);
         for (index, f) in program.fns.iter().enumerate() {
-            if f.type_params.is_empty() {
-                continue;
-            }
+            let first = self.sites.len();
             let user = Owner::Fn(FnId(index as u32));
-            let mut held: HashSet<(AdtId, Vec<Ty>)> = HashSet::new();
+            let mut seen: HashSet<Ty> = HashSet::new();
             let mut sites = Vec::new();
             let mut hold = |ty: &Ty, span: Span, sites: &mut Vec<Site>| {
-                each_adt(ty, &mut |id, args| {
-                    if !args.is_empty() && held.insert((id, args.to_vec())) {
+                each_described(ty, &described, &mut seen, &mut |id, args| {
+                    if !args.is_empty() {
                         sites.push(Site {
                             user,
                             used: Owner::Adt(id),
@@ -231,13 +427,17 @@ impl<'p> Graph<'p> {
                                 hold(t, e.span, &mut sites);
                             }
                         }
-                        ExprKind::Lambda { func, .. } => sites.push(Site {
-                            user,
-                            used: Owner::Fn(*func),
-                            args: self.own_args(user),
-                            span: e.span,
-                            how: How::Lambda,
-                        }),
+                        // The lambda of a function without type parameters
+                        // has none either, and is counted from by itself.
+                        ExprKind::Lambda { func, .. } if !f.type_params.is_empty() => {
+                            sites.push(Site {
+                                user,
+                                used: Owner::Fn(*func),
+                                args: self.own_args(user),
+                                span: e.span,
+                                how: How::Lambda,
+                            })
+                        }
                         _ => {}
                     }
                     hold(&e.ty, e.span, &mut sites);
@@ -253,31 +453,24 @@ impl<'p> Graph<'p> {
                 hold(ty, f.span, &mut sites);
             }
             self.sites.append(&mut sites);
+            self.fn_sites.push((first, self.sites.len()));
         }
         for (index, adt) in program.adts.iter().enumerate() {
-            if adt.type_params.is_empty() {
-                continue;
-            }
+            let first = self.sites.len();
             let id = AdtId(index as u32);
             let user = Owner::Adt(id);
-            let mut fields: Vec<(&Ty, Span)> = Vec::new();
-            match &adt.kind {
-                AdtKind::Struct(fs) => fields.extend(fs.iter().map(|f| (&f.ty, f.span))),
-                AdtKind::Enum(vs) => {
-                    for v in vs {
-                        fields.extend(v.fields.iter().map(|t| (t, v.span)));
+            let mut seen: HashSet<Ty> = HashSet::new();
+            for (ty, span) in fields(adt) {
+                each_described(ty, &described, &mut seen, &mut |used, args| {
+                    if !args.is_empty() {
+                        self.sites.push(Site {
+                            user,
+                            used: Owner::Adt(used),
+                            args: args.to_vec(),
+                            span,
+                            how: How::Holds,
+                        });
                     }
-                }
-            }
-            for (ty, span) in fields {
-                each_adt(ty, &mut |used, args| {
-                    self.sites.push(Site {
-                        user,
-                        used: Owner::Adt(used),
-                        args: args.to_vec(),
-                        span,
-                        how: How::Holds,
-                    });
                 });
             }
             // The description of a map names the three functions of the
@@ -297,108 +490,130 @@ impl<'p> Graph<'p> {
                     });
                 }
             }
+            self.adt_sites.push((first, self.sites.len()));
         }
+        self.described = described;
     }
 
-    /// The points that can be reached from `start`, each with the arrow it
-    /// was first reached by.
-    fn reach(&self, start: usize) -> HashMap<usize, Option<usize>> {
-        let mut seen: HashMap<usize, Option<usize>> = HashMap::new();
-        seen.insert(start, None);
-        let mut queue = std::collections::VecDeque::from([start]);
+    /// For each point the number of its group: two points are in one group
+    /// when each can be reached from the other (Tarjan's algorithm, without
+    /// recursion).
+    fn groups(&self) -> Vec<usize> {
+        const NONE: usize = usize::MAX;
+        let n = self.out.len();
+        let mut index = vec![NONE; n];
+        let mut low = vec![0; n];
+        let mut group = vec![NONE; n];
+        let mut open: Vec<usize> = Vec::new();
+        let mut is_open = vec![false; n];
+        let (mut next, mut groups) = (0, 0);
+        for root in 0..n {
+            if index[root] != NONE {
+                continue;
+            }
+            // Each point on the way, and how many of its arrows are done.
+            let mut way: Vec<(usize, usize)> = vec![(root, 0)];
+            index[root] = next;
+            low[root] = next;
+            next += 1;
+            open.push(root);
+            is_open[root] = true;
+            while let Some(&(at, done)) = way.last() {
+                if let Some(&a) = self.out[at].get(done) {
+                    way.last_mut().expect("just seen").1 += 1;
+                    let to = self.arrows[a].to;
+                    if index[to] == NONE {
+                        index[to] = next;
+                        low[to] = next;
+                        next += 1;
+                        open.push(to);
+                        is_open[to] = true;
+                        way.push((to, 0));
+                    } else if is_open[to] {
+                        low[at] = low[at].min(index[to]);
+                    }
+                    continue;
+                }
+                way.pop();
+                if let Some(&(before, _)) = way.last() {
+                    low[before] = low[before].min(low[at]);
+                }
+                if low[at] == index[at] {
+                    while let Some(p) = open.pop() {
+                        is_open[p] = false;
+                        group[p] = groups;
+                        if p == at {
+                            break;
+                        }
+                    }
+                    groups += 1;
+                }
+            }
+        }
+        group
+    }
+
+    /// The shortest way from `start` to `end` that stays in their group,
+    /// as arrows, read from its end. Empty if they are the same point.
+    fn way_back(&self, start: usize, end: usize, group: &[usize]) -> Vec<usize> {
+        let mut by: HashMap<usize, Option<usize>> = HashMap::new();
+        by.insert(start, None);
+        let mut queue = VecDeque::from([start]);
         while let Some(at) = queue.pop_front() {
+            if at == end {
+                break;
+            }
             for &a in &self.out[at] {
                 let to = self.arrows[a].to;
-                if let std::collections::hash_map::Entry::Vacant(slot) = seen.entry(to) {
-                    slot.insert(Some(a));
+                if group[to] == group[start] && !by.contains_key(&to) {
+                    by.insert(to, Some(a));
                     queue.push_back(to);
                 }
             }
         }
-        seen
+        let mut back = Vec::new();
+        let mut at = end;
+        while let Some(Some(a)) = by.get(&at) {
+            back.push(*a);
+            at = self.arrows[*a].from;
+        }
+        back
     }
 
-    /// The cycles to report, each as its arrows in order, the first of them
-    /// a growing one. One per group of parameters that feed each other: the
-    /// growing arrow that comes first in the source.
-    fn endless(&self) -> Vec<Vec<usize>> {
-        let mut growing: Vec<usize> = (0..self.arrows.len())
-            .filter(|a| self.arrows[*a].grows)
-            .collect();
-        growing.sort_by_key(|a| {
-            let span = self.sites[self.arrows[*a].site].span;
-            (span.file.0, span.lo, *a)
-        });
-        let mut reported: HashSet<usize> = HashSet::new();
-        let mut cycles = Vec::new();
-        for first in growing {
-            let arrow = &self.arrows[first];
-            if reported.contains(&arrow.from) {
-                continue;
+    /// The faults to report, in the order of the source: one for each place
+    /// at which a type argument grows on a way that leads round.
+    fn endless(&self) -> Vec<Cycle> {
+        let group = self.groups();
+        // An arrow lies on a cycle exactly when it stays in its group.
+        let mut places: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut place_of: HashMap<usize, usize> = HashMap::new();
+        for (i, a) in self.arrows.iter().enumerate() {
+            if a.grows && group[a.from] == group[a.to] {
+                let at = *place_of.entry(a.site).or_insert_with(|| {
+                    places.push((a.site, Vec::new()));
+                    places.len() - 1
+                });
+                places[at].1.push(i);
             }
-            let onward = self.reach(arrow.to);
-            if !onward.contains_key(&arrow.from) {
-                continue;
-            }
-            // The shortest way back, read from its end.
-            let mut back = Vec::new();
-            let mut at = arrow.from;
-            while let Some(Some(a)) = onward.get(&at) {
-                back.push(*a);
-                at = self.arrows[*a].from;
-            }
-            back.push(first);
-            back.reverse();
-            // Everything that both reaches this arrow and is reached from
-            // it has the same fault and is not reported again.
-            reported.extend(
-                onward
-                    .keys()
-                    .filter(|p| self.reach(**p).contains_key(&arrow.from))
-                    .copied(),
-            );
-            reported.insert(arrow.from);
-            cycles.push(back);
         }
-        cycles
+        places.sort_by_key(|(site, _)| {
+            let span = self.sites[*site].span;
+            (span.file.0, span.lo, *site)
+        });
+        places
+            .into_iter()
+            .map(|(_, growing)| {
+                let first = &self.arrows[growing[0]];
+                let mut arrows = self.way_back(first.to, first.from, &group);
+                arrows.push(growing[0]);
+                arrows.reverse();
+                Cycle { arrows, growing }
+            })
+            .collect()
     }
 
     fn is_lambda(&self, owner: Owner) -> bool {
         matches!(owner, Owner::Fn(f) if self.program.fns[f.0 as usize].name == "<lambda>")
-    }
-
-    /// An instance as it is shown: `grow[(T, T)]`, `Stack[T].push[U]`.
-    fn show(&self, cx: &Checker, owner: Owner, args: &[Ty]) -> String {
-        let list = |args: &[Ty]| {
-            if args.is_empty() {
-                String::new()
-            } else {
-                let shown: Vec<String> = args.iter().map(|t| t.to_string()).collect();
-                format!("[{}]", shown.join(", "))
-            }
-        };
-        match owner {
-            Owner::Adt(id) => {
-                let name = self.program.adts[id.0 as usize].name.as_str();
-                Ty::Adt(id, name.into(), args.to_vec()).to_string()
-            }
-            Owner::Fn(f) => {
-                let name = &self.program.fns[f.0 as usize].name;
-                let of_owner = cx
-                    .sigs
-                    .get(f.0 as usize)
-                    .map_or(0, |s| s.owner_params)
-                    .min(args.len());
-                match name.split_once('.') {
-                    Some((owner, method)) if of_owner > 0 => format!(
-                        "{owner}{}.{method}{}",
-                        list(&args[..of_owner]),
-                        list(&args[of_owner..])
-                    ),
-                    _ => format!("{name}{}", list(args)),
-                }
-            }
-        }
     }
 
     fn name(&self, owner: Owner) -> &'p str {
@@ -408,21 +623,82 @@ impl<'p> Graph<'p> {
         }
     }
 
-    fn report(&self, cx: &Checker, cycle: &[usize]) -> Diagnostic {
-        let first = &self.arrows[cycle[0]];
+    /// The name for a message. Two declarations of one name in two modules
+    /// (`twice`) are told apart by their modules.
+    fn title(&self, cx: &Checker, owner: Owner, twice: &[&str]) -> String {
+        let name = self.name(owner);
+        if !twice.contains(&name) {
+            return name.to_string();
+        }
+        let module = match owner {
+            Owner::Fn(f) => self.program.fns[f.0 as usize].module,
+            Owner::Adt(a) => self.program.adts[a.0 as usize].module,
+        };
+        match cx.modules.get(module as usize) {
+            Some(m) => format!("{}.{name}", m.name),
+            None => name.to_string(),
+        }
+    }
+
+    /// An instance as it is shown: `grow[(T, T)]`, `Stack[T].push[U]`.
+    fn show(&self, cx: &Checker, owner: Owner, args: &[Ty], twice: &[&str]) -> String {
+        let list = |args: &[Ty]| {
+            if args.is_empty() {
+                String::new()
+            } else {
+                let shown: Vec<String> = args.iter().map(|t| t.to_string()).collect();
+                format!("[{}]", shown.join(", "))
+            }
+        };
+        let title = self.title(cx, owner, twice);
+        match owner {
+            Owner::Adt(id) => {
+                let name = self.program.adts[id.0 as usize].name.as_str();
+                let shown = Ty::Adt(id, name.into(), args.to_vec()).to_string();
+                // `T?` has no name to put a module before.
+                match shown.strip_prefix(name) {
+                    Some(rest) if title != name => format!("{title}{rest}"),
+                    _ => shown,
+                }
+            }
+            Owner::Fn(f) => {
+                let of_owner = cx
+                    .sigs
+                    .get(f.0 as usize)
+                    .map_or(0, |s| s.owner_params)
+                    .min(args.len());
+                match title.rsplit_once('.') {
+                    Some((owner, method)) if of_owner > 0 => format!(
+                        "{owner}{}.{method}{}",
+                        list(&args[..of_owner]),
+                        list(&args[of_owner..])
+                    ),
+                    _ => format!("{title}{}", list(args)),
+                }
+            }
+        }
+    }
+
+    fn report(&self, cx: &Checker, cycle: &Cycle) -> Diagnostic {
         let sites: Vec<&Site> = cycle
+            .arrows
             .iter()
             .map(|a| &self.sites[self.arrows[*a].site])
             .collect();
 
         // Who takes part, without the lambdas: they belong to the function
         // they are written in, which is on the cycle too.
-        let mut names: Vec<&str> = Vec::new();
+        let mut owners: Vec<Owner> = Vec::new();
         for site in &sites {
-            if !self.is_lambda(site.user) && !names.contains(&self.name(site.user)) {
-                names.push(self.name(site.user));
+            if !self.is_lambda(site.user) && !owners.contains(&site.user) {
+                owners.push(site.user);
             }
         }
+        let twice: Vec<&str> = owners
+            .iter()
+            .map(|o| self.name(*o))
+            .filter(|n| owners.iter().filter(|o| self.name(**o) == *n).count() > 1)
+            .collect();
         let types_only = sites.iter().all(|s| matches!(s.user, Owner::Adt(_)));
         let calls_only = sites
             .iter()
@@ -432,35 +708,75 @@ impl<'p> Graph<'p> {
             (false, true) => ("call", "calls"),
             (false, false) => ("use", "uses"),
         };
-        let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+        let quoted: Vec<String> = owners
+            .iter()
+            .map(|o| format!("`{}`", self.title(cx, *o, &twice)))
+            .collect();
         let message = match quoted.as_slice() {
             [one] => format!("{one} {verbs} itself with a type that grows every time"),
-            [init @ .., last] => format!(
+            [init @ .., last] if quoted.len() <= 4 => format!(
                 "{} and {last} {verb} each other with a type that grows every time",
                 init.join(", ")
             ),
-            [] => "a type grows every time round this recursion".to_string(),
+            [a, b, c, rest @ ..] => format!(
+                "{a}, {b}, {c} and {} others {verb} each other with a type that grows every time",
+                rest.len()
+            ),
+            _ => "a type grows every time round this recursion".to_string(),
         };
 
-        // What happens at the growing place.
+        // What happens at the growing place: to each parameter that grows
+        // there, once.
         let site = sites[0];
-        let from = &self.params(site.user)[first.from - self.point(site.user, 0)];
-        let arg = &site.args[first.to - self.point(site.used, 0)];
-        let mut d =
-            Diagnostic::error(site.span, message).label(format!("`{from}` becomes `{arg}` here"));
+        let mut becomes: Vec<String> = Vec::new();
+        let mut told: Vec<usize> = Vec::new();
+        for a in cycle.growing.iter().map(|a| &self.arrows[*a]) {
+            if told.contains(&a.from) {
+                continue;
+            }
+            told.push(a.from);
+            let from = &self.params(site.user)[a.from - self.point(site.user, 0)];
+            let arg = &site.args[a.to - self.point(site.used, 0)];
+            becomes.push(format!("`{from}` becomes `{arg}`"));
+        }
+        let label = match becomes.as_slice() {
+            [one] => format!("{one} here"),
+            [init @ .., last] if becomes.len() <= 3 => {
+                format!("{} and {last} here", init.join(", "))
+            }
+            [a, b, rest @ ..] => format!("{a}, {b} and {} more grow here", rest.len()),
+            [] => String::new(),
+        };
+        let mut d = Diagnostic::error(site.span, message).label(label);
+
+        // The function or type that the growing place is in. A call in a
+        // lambda belongs to the function around it, which is further back
+        // on the way.
+        let mut start = 0;
+        for _ in 0..sites.len() {
+            if !self.is_lambda(sites[start].user) {
+                break;
+            }
+            start = (start + sites.len() - 1) % sites.len();
+        }
 
         // The other places on the way round. One place can be on the way
         // twice, for two parameters.
         let mut shown = vec![site.span];
+        let mut left_out = 0;
         for other in sites.iter().skip(1).filter(|s| s.how != How::Lambda) {
-            if shown.contains(&other.span) || shown.len() > 3 {
+            if shown.contains(&other.span) {
                 continue;
             }
             shown.push(other.span);
+            if shown.len() > 4 {
+                left_out += 1;
+                continue;
+            }
             let who = if self.is_lambda(other.user) {
                 "a lambda".to_string()
             } else {
-                format!("`{}`", self.name(other.user))
+                format!("`{}`", self.title(cx, other.user, &twice))
             };
             let what = match other.how {
                 How::Calls => "calls",
@@ -469,26 +785,42 @@ impl<'p> Graph<'p> {
             };
             d = d.note_at(
                 other.span,
-                format!("and {who} {what} `{}` here", self.name(other.used)),
+                format!(
+                    "and {who} {what} `{}` here",
+                    self.title(cx, other.used, &twice)
+                ),
             );
         }
+        if left_out > 0 {
+            let places = if left_out == 1 { "place" } else { "places" };
+            d = d.note(format!(
+                "and {left_out} more {places} on the way back to `{}`",
+                self.title(cx, sites[start].user, &twice)
+            ));
+        }
 
-        // The instances, starting from a function or type that has a name
-        // and going round until the growth shows.
-        let start = sites
-            .iter()
-            .position(|s| !self.is_lambda(s.user))
-            .unwrap_or(0);
+        // The instances that follow from each other, while they can be
+        // read: the growth shows at the first step.
         let mut args = self.own_args(sites[start].user);
-        let mut chain = vec![self.show(cx, sites[start].user, &args)];
+        let mut chain = vec![self.show(cx, sites[start].user, &args, &twice)];
         'rounds: for round in 0..2 {
             for step in 0..sites.len() {
                 let site = sites[(start + step) % sites.len()];
+                // The next instance is at most this large times what is
+                // written at the place, so nothing here grows out of hand.
+                if larger_than(&args, 200) {
+                    break 'rounds;
+                }
                 args = site.args.iter().map(|t| t.subst(&args)).collect();
                 if self.is_lambda(site.used) {
                     continue;
                 }
-                chain.push(self.show(cx, site.used, &args));
+                let instance = self.show(cx, site.used, &args, &twice);
+                let length: usize = chain.iter().map(String::len).sum();
+                if chain.len() >= 2 && (instance.len() > 120 || length > 300 || chain.len() >= 8) {
+                    break 'rounds;
+                }
+                chain.push(instance);
                 let long = chain.len() >= 5 || chain.iter().map(String::len).sum::<usize>() > 90;
                 if long && (round > 0 || step + 1 == sites.len()) {
                     break 'rounds;
@@ -508,6 +840,140 @@ impl<'p> Graph<'p> {
             "every list of type arguments is a type of its own, so it must not grow from one level to the next; hold the values in a type that stays the same, such as a `List`"
         } else {
             "every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`"
+        })
+    }
+
+    /// Counts the instances that the declarations without type parameters
+    /// need, and reports the first that is one too many or too large
+    /// (SPEC 16). Called only when the instances are finitely many.
+    fn too_much(&self, cx: &Checker) -> Option<Diagnostic> {
+        struct Instance {
+            owner: Owner,
+            args: Vec<Ty>,
+            /// The instance that needs this one.
+            from: Option<usize>,
+        }
+        let program = self.program;
+        let mut made: Vec<Instance> = Vec::new();
+        let roots = (0..program.fns.len())
+            .map(|i| Owner::Fn(FnId(i as u32)))
+            .chain((0..program.adts.len()).map(|i| Owner::Adt(AdtId(i as u32))));
+        for owner in roots {
+            if self.params(owner).is_empty() && !self.sites_of(owner).is_empty() {
+                made.push(Instance {
+                    owner,
+                    args: Vec::new(),
+                    from: None,
+                });
+            }
+        }
+        let mut seen: HashSet<(Owner, Vec<Ty>)> = HashSet::new();
+        let mut count = 0;
+        let mut at = 0;
+        while at < made.len() {
+            for s in self.sites_of(made[at].owner) {
+                let site = &self.sites[s];
+                let args: Vec<Ty> = site.args.iter().map(|t| t.subst(&made[at].args)).collect();
+                let key = (site.used, args);
+                if seen.contains(&key) {
+                    continue;
+                }
+                let too_large = larger_than(&key.1, MAX_PARTS);
+                count += 1;
+                if too_large || count > MAX_INSTANCES {
+                    // The way here, from a declaration without parameters.
+                    let mut way = Vec::new();
+                    let mut back = Some(at);
+                    while let Some(i) = back {
+                        way.push((made[i].owner, made[i].args.as_slice()));
+                        back = made[i].from;
+                    }
+                    way.reverse();
+                    return Some(self.report_too_much(cx, site, &way, too_large));
+                }
+                made.push(Instance {
+                    owner: key.0,
+                    args: key.1.clone(),
+                    from: Some(at),
+                });
+                seen.insert(key);
+            }
+            at += 1;
+        }
+        None
+    }
+
+    fn report_too_much(
+        &self,
+        cx: &Checker,
+        site: &Site,
+        way: &[(Owner, &[Ty])],
+        too_large: bool,
+    ) -> Diagnostic {
+        let used = if self.is_lambda(site.used) {
+            "a lambda".to_string()
+        } else {
+            format!("`{}`", self.name(site.used))
+        };
+        let mut d = if too_large {
+            Diagnostic::error(
+                site.span,
+                format!("the type arguments of {used} get too large here"),
+            )
+            .label(format!("more than {MAX_PARTS} parts"))
+        } else {
+            Diagnostic::error(
+                site.span,
+                format!(
+                    "this program needs more than {MAX_INSTANCES} instances of generic functions and types"
+                ),
+            )
+            .label(format!("one more of {used} is needed here"))
+        };
+        // How it came to this: the first steps of the way, while they can
+        // be read.
+        let named: Vec<String> = way
+            .iter()
+            .filter(|(owner, _)| !self.is_lambda(*owner))
+            .map(|(owner, args)| {
+                if larger_than(args, 60) {
+                    format!("{}[...]", self.name(*owner))
+                } else {
+                    brief(self.show(cx, *owner, args, &[]), 60)
+                }
+            })
+            .collect();
+        // Where there are too many, the way to one of them says little.
+        let told = named.len().min(if too_large { 4 } else { 2 });
+        let mut story = String::new();
+        for (i, instance) in named.iter().take(told).enumerate() {
+            story.push_str(match i {
+                0 => "",
+                1 => " needs ",
+                _ => ", which needs ",
+            });
+            story.push_str(&format!("`{instance}`"));
+        }
+        if named.len() > told {
+            let more = named.len() - told;
+            let steps = if more == 1 { "step" } else { "steps" };
+            story.push_str(&format!(
+                ", and so on for {more} more {steps} to this place"
+            ));
+        } else if told > 0 {
+            story.push_str(if told == 1 {
+                " needs it"
+            } else {
+                ", which needs it"
+            });
+        }
+        if !story.is_empty() {
+            d = d.note(story);
+        }
+        d.help(if too_large {
+            "every list of type arguments is compiled as a function of its own, or described as a type of its own, and one this large cannot be; pass a value whose type does not grow at every step, such as a `List`"
+        } else {
+            "every list of type arguments is compiled as a function of its own, or described as a type of its own; let fewer different types reach the generic code"
         })
     }
 }

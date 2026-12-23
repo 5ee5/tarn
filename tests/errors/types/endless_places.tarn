@@ -1,0 +1,20 @@
+// One call that grows two parameters is one fault.
+fn both[A, B](n: Int, a: A, b: B) -> Int => if n == 0 { 0 } else { both(n - 1, [a], (b, b)) }
+
+// Two calls that grow are two: mending one leaves the other.
+fn twice[T](n: Int, x: T) -> Int {
+  if n == 0 {
+    return 0
+  }
+  twice(n - 1, [x]) + twice(n - 1, Some(x))
+}
+
+// And so are two functions that each grow by themselves and call each
+// other without growing.
+fn left[T](n: Int, x: T) -> Int => if n == 0 { right(n, x) } else { left(n - 1, [x]) }
+
+fn right[T](n: Int, x: T) -> Int => if n == 0 { left(n, x) } else { right(n - 1, (x, x)) }
+
+fn main(w: World) {
+  w.out.print("{both(1, 1, 2)} {twice(1, 1)} {left(1, 1)}")
+}

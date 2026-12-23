@@ -23,6 +23,20 @@ pub enum Arg {
     Opt(Box<Arg>),
     Pair(Box<Arg>, Box<Arg>),
     Wrap(Box<Arg>),
+    /// A function that returns the type.
+    Fun(Box<Arg>),
+}
+
+/// Where a type has another in a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Behind {
+    /// `S1[..]?`: a description of the type needs one of the other.
+    Nothing,
+    /// `fn() -> S1[..]`: the description of a function type needs nothing.
+    Fn,
+    /// `Tag[S1[..]]`, where `Tag` has no field of its parameter's type: the
+    /// description of the tag needs none of what it is a tag of.
+    Tag,
 }
 
 /// How a function uses another.
@@ -40,6 +54,8 @@ pub struct Use {
     pub item: usize,
     pub args: Vec<Arg>,
     pub how: How,
+    /// For a type's use of a type.
+    pub behind: Behind,
 }
 
 #[derive(Clone, Debug)]
@@ -71,10 +87,11 @@ impl Arg {
             };
         }
         let mut inner = || Box::new(Arg::random(rng, params, depth - 1));
-        match roll % 4 {
+        match roll % 5 {
             0 => Arg::List(inner()),
             1 => Arg::Opt(inner()),
             2 => Arg::Pair(inner(), inner()),
+            3 => Arg::Fun(inner()),
             _ => Arg::Wrap(inner()),
         }
     }
@@ -90,9 +107,12 @@ impl Arg {
             Arg::Int => "Int".to_string(),
             Arg::Str => "Str".to_string(),
             Arg::List(t) => format!("List[{}]", t.ty()),
+            // `fn() -> A?` would be a function that returns an option.
+            Arg::Opt(t) if matches!(**t, Arg::Fun(_)) => format!("({})?", t.ty()),
             Arg::Opt(t) => format!("{}?", t.ty()),
             Arg::Pair(a, b) => format!("({}, {})", a.ty(), b.ty()),
             Arg::Wrap(t) => format!("Wrap[{}]", t.ty()),
+            Arg::Fun(t) => format!("fn() -> {}", t.ty()),
         }
     }
 
@@ -107,6 +127,7 @@ impl Arg {
             Arg::Opt(t) => format!("Some({})", t.value()),
             Arg::Pair(a, b) => format!("({}, {})", a.value(), b.value()),
             Arg::Wrap(t) => format!("Wrap(item: {})", t.value()),
+            Arg::Fun(t) => format!("(fn() => {})", t.value()),
         }
     }
 
@@ -120,6 +141,7 @@ impl Arg {
             Arg::Opt(t) => Arg::Opt(Box::new(t.subst(with))),
             Arg::Pair(a, b) => Arg::Pair(Box::new(a.subst(with)), Box::new(b.subst(with))),
             Arg::Wrap(t) => Arg::Wrap(Box::new(t.subst(with))),
+            Arg::Fun(t) => Arg::Fun(Box::new(t.subst(with))),
         }
     }
 
@@ -132,6 +154,7 @@ impl Arg {
             Arg::Opt(t) => format!("Some({})", t.literal()),
             Arg::Pair(a, b) => format!("({}, {})", a.literal(), b.literal()),
             Arg::Wrap(t) => format!("Wrap(item: {})", t.literal()),
+            Arg::Fun(t) => format!("(fn() => {})", t.literal()),
         }
     }
 }
@@ -153,6 +176,7 @@ enum Node {
     Opt(usize),
     Pair(usize, usize),
     Wrap(usize),
+    Fun(usize),
 }
 
 impl Table {
@@ -162,7 +186,7 @@ impl Table {
         }
         let depth = match &node {
             Node::Atom(_) | Node::Int | Node::Str => 0,
-            Node::List(t) | Node::Opt(t) | Node::Wrap(t) => self.depth[*t] + 1,
+            Node::List(t) | Node::Opt(t) | Node::Wrap(t) | Node::Fun(t) => self.depth[*t] + 1,
             Node::Pair(a, b) => self.depth[*a].max(self.depth[*b]) + 1,
         };
         self.depth.push(depth);
@@ -186,6 +210,10 @@ impl Table {
             Arg::Wrap(t) => {
                 let t = self.ground(t, with);
                 self.intern(Node::Wrap(t))
+            }
+            Arg::Fun(t) => {
+                let t = self.ground(t, with);
+                self.intern(Node::Fun(t))
             }
             Arg::Pair(a, b) => {
                 let (a, b) = (self.ground(a, with), self.ground(b, with));
@@ -212,6 +240,17 @@ impl Family {
                                 .map(|_| Arg::random(rng, params[i], 2))
                                 .collect(),
                             how: *rng.pick(&[How::Call, How::Call, How::Lambda, How::Value]),
+                            behind: if types {
+                                *rng.pick(&[
+                                    Behind::Nothing,
+                                    Behind::Nothing,
+                                    Behind::Nothing,
+                                    Behind::Fn,
+                                    Behind::Tag,
+                                ])
+                            } else {
+                                Behind::Nothing
+                            },
                         }
                     })
                     .collect();
@@ -269,6 +308,11 @@ impl Family {
         }
         while let Some((i, with)) = work.pop() {
             for used in &self.items[i].uses {
+                // What a description of the type does not go through is
+                // not needed for it.
+                if self.types && used.behind != Behind::Nothing {
+                    continue;
+                }
                 let args: Vec<usize> = used.args.iter().map(|a| table.ground(a, &with)).collect();
                 if args.iter().any(|a| table.depth[*a] > 30) {
                     return true;
@@ -301,9 +345,11 @@ impl Family {
         )
     }
 
-    /// The declarations of the family, and of `Wrap`, which they may use.
+    /// The declarations of the family, and of `Wrap` and `Tag`, which they
+    /// may use.
     pub fn declarations(&self) -> String {
-        let mut out = String::from("struct Wrap[T] {\n  item: T\n}\n\n");
+        let mut out =
+            String::from("struct Wrap[T] {\n  item: T\n}\n\nstruct Tag[T] {\n  id: Int\n}\n\n");
         for (i, item) in self.items.iter().enumerate() {
             let head = self.head(i);
             if !self.types {
@@ -343,7 +389,7 @@ impl Family {
                 out += &format!("enum {head} {{\n");
                 out += &format!("  E{i}End({})\n", PARAMS[..item.params].join(", "));
                 for (u, used) in item.uses.iter().enumerate() {
-                    out += &format!("  E{i}U{u}({})\n", self.instance(used));
+                    out += &format!("  E{i}U{u}({})\n", self.field(used, false));
                 }
                 out += "}\n\n";
             } else {
@@ -352,7 +398,7 @@ impl Family {
                     out += &format!("  {}: {}\n", VALUES[p], PARAMS[p]);
                 }
                 for (u, used) in item.uses.iter().enumerate() {
-                    out += &format!("  u{u}: {}?\n", self.instance(used));
+                    out += &format!("  u{u}: {}\n", self.field(used, true));
                 }
                 out += "}\n\n";
             }
@@ -366,13 +412,28 @@ impl Family {
         format!("{}[{}]", self.name(used.item), args.join(", "))
     }
 
+    /// The type of the field that holds a use.
+    fn field(&self, used: &Use, optional: bool) -> String {
+        let instance = self.instance(used);
+        match used.behind {
+            Behind::Nothing if optional => format!("{instance}?"),
+            Behind::Nothing => instance,
+            Behind::Fn => format!("fn() -> {instance}"),
+            Behind::Tag => format!("Tag[{instance}]"),
+        }
+    }
+
     /// A value of a type of the family, `fuel` levels deep.
     fn build(&self, i: usize, with: &[Arg], fuel: usize) -> String {
         let item = &self.items[i];
         let own: Vec<String> = with.iter().map(Arg::literal).collect();
         let inner = |used: &Use| {
             let args: Vec<Arg> = used.args.iter().map(|a| a.subst(with)).collect();
-            self.build(used.item, &args, fuel - 1)
+            match used.behind {
+                Behind::Nothing => self.build(used.item, &args, fuel - 1),
+                Behind::Fn => format!("fn() => {}", self.build(used.item, &args, fuel - 1)),
+                Behind::Tag => "Tag(id: 7)".to_string(),
+            }
         };
         if item.is_enum {
             if fuel == 0 || item.uses.is_empty() {
@@ -385,10 +446,11 @@ impl Family {
             .map(|p| format!("{}: {}", VALUES[p], own[p]))
             .collect();
         for (u, used) in item.uses.iter().enumerate() {
-            let value = if fuel == 0 {
-                "None".to_string()
-            } else {
-                format!("Some({})", inner(used))
+            let value = match used.behind {
+                Behind::Nothing if fuel == 0 => "None".to_string(),
+                Behind::Nothing => format!("Some({})", inner(used)),
+                Behind::Fn if fuel == 0 => "fn() => panic(\"the end\")".to_string(),
+                Behind::Fn | Behind::Tag => inner(used),
             };
             fields.push(format!("u{u}: {value}"));
         }

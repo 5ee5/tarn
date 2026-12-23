@@ -1,0 +1,7 @@
+error: this program needs more than 100000 instances of generic functions and types
+  --> tests/errors/types/too_many_instances.tarn:26:3
+   |
+26 |   bits(n - 1, 1, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ one more of `bits` is needed here
+note: `main` needs `bits[Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, B...`, and so on for 15 more steps to this place
+help: every list of type arguments is compiled as a function of its own, or described as a type of its own; let fewer different types reach the generic code

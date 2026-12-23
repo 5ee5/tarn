@@ -1,0 +1,58 @@
+// Types that name themselves with a larger argument, but only where no
+// description of the type follows: behind a function type, and in an
+// argument that the other type's fields do not hold (SPEC 5.7). Each needs
+// finitely many instances, and runs.
+
+struct Thunk[T] {
+  run: fn() -> T
+}
+
+struct Stream[T] {
+  head: T
+  tail: Thunk[Stream[(T, T)]]
+}
+
+fn last() -> Stream[((Int, Int), (Int, Int))] {
+  Stream(head: ((1, 2), (3, 4)), tail: Thunk(run: fn() => panic("the end")))
+}
+
+fn second() -> Stream[(Int, Int)] {
+  Stream(head: (5, 6), tail: Thunk(run: fn() => last()))
+}
+
+struct Tag[T] {
+  id: Int
+}
+
+struct Node[T] {
+  value: T
+  tag: Tag[Node[List[T]]]
+}
+
+// A field that is a function taking the larger type.
+enum Walk[T] {
+  Stop(T)
+  Go(fn(Walk[List[T]]) -> Int)
+}
+
+fn depth[T](w: Walk[T]) -> Int {
+  match w {
+    Stop(_) => 0
+    Go(f) => 1 + f(Stop([]))
+  }
+}
+
+fn main(w: World) {
+  let s: Stream[Int] = Stream(head: 7, tail: Thunk(run: fn() => second()))
+  let t = (s.tail.run)()
+  let u = (t.tail.run)()
+  w.out.print("{s.head} {t.head} {u.head}")
+
+  let n: Node[Int] = Node(value: 1, tag: Tag(id: 7))
+  w.out.print("{n}")
+  w.out.print("{n == Node(value: 1, tag: Tag(id: 7))} {n.tag.id}")
+
+  let go: Walk[Int] = Go(fn(inner) => depth(inner) + 10)
+  let stop: Walk[Int] = Stop(3)
+  w.out.print("{depth(go)} {depth(stop)}")
+}

@@ -1,0 +1,7 @@
+// Two functions and two types of one name in two modules: they are told
+// apart by their modules, and neither "calls itself".
+use lib.left
+
+fn main(w: World) {
+  w.out.print("{left.step(3, 1)}")
+}

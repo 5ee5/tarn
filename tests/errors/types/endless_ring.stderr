@@ -1,0 +1,23 @@
+error: `r0`, `r1`, `r2` and 3 others call each other with a type that grows every time
+ --> tests/errors/types/endless_ring.tarn:3:57
+  |
+3 | fn r0[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { r1(n - 1, (x, x, x, x, x, x)) }
+  |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `T` becomes `(T, T, T, T, T, T)` here
+note: and `r1` calls `r2` here
+ --> tests/errors/types/endless_ring.tarn:5:34
+  |
+5 | fn r1[T](n: Int, x: T) -> Int => r2(n, x)
+  |                                  ^^^^^^^^
+note: and `r2` calls `r3` here
+ --> tests/errors/types/endless_ring.tarn:7:34
+  |
+7 | fn r2[T](n: Int, x: T) -> Int => r3(n, x)
+  |                                  ^^^^^^^^
+note: and `r3` calls `r4` here
+ --> tests/errors/types/endless_ring.tarn:9:34
+  |
+9 | fn r3[T](n: Int, x: T) -> Int => r4(n, x)
+  |                                  ^^^^^^^^
+note: and 2 more places on the way back to `r0`
+note: `r0[T]` needs `r1[(T, T, T, T, T, T)]`, which needs `r2[(T, T, T, T, T, T)]`, which needs `r3[(T, T, T, T, T, T)]`, which needs `r4[(T, T, T, T, T, T)]`, which needs `r5[(T, T, T, T, T, T)]`, which needs `r0[(T, T, T, T, T, T)]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`

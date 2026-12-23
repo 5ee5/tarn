@@ -1,0 +1,25 @@
+error: `lib.left.step` and `lib.right.step` call each other with a type that grows every time
+ --> tests/errors/modules/lib/left.tarn:3:63
+  |
+3 | pub fn step[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { right.step(n - 1, [x]) }
+  |                                                               ^^^^^^^^^^^^^^^^^^^^^^ `T` becomes `List[T]` here
+note: and `lib.right.step` calls `lib.left.step` here
+ --> tests/errors/modules/lib/right.tarn:3:63
+  |
+3 | pub fn step[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { left.step(n - 1, x) }
+  |                                                               ^^^^^^^^^^^^^^^^^^^
+note: `lib.left.step[T]` needs `lib.right.step[List[T]]`, which needs `lib.left.step[List[T]]`, which needs `lib.right.step[List[List[T]]]`, which needs `lib.left.step[List[List[T]]]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`
+
+error: `lib.right.Node` and `lib.left.Node` contain each other with a type that grows every time
+ --> tests/errors/modules/lib/right.tarn:7:7
+  |
+7 |   pub other: left.Node[(T, T)]?
+  |       ^^^^^ `T` becomes `(T, T)` here
+note: and `lib.left.Node` contains `lib.right.Node` here
+ --> tests/errors/modules/lib/left.tarn:7:7
+  |
+7 |   pub other: right.Node[T]?
+  |       ^^^^^
+note: `lib.right.Node[T]` contains `lib.left.Node[(T, T)]`, which contains `lib.right.Node[(T, T)]`, which contains `lib.left.Node[((T, T), (T, T))]`, and so on without end
+help: every list of type arguments is a type of its own, so it must not grow from one level to the next; hold the values in a type that stays the same, such as a `List`

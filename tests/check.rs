@@ -202,6 +202,178 @@ fn generic_recursion_may_not_grow_its_types() {
         "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, [x]) }\nfn g[T](x: T) -> Int => f(1, x) + f(2, [x])\nfn main() -> Int => g(1)\n",
     );
     assert_eq!(got.matches("error").count(), 1, "{got}");
+    // Also when the call grows two parameters at once.
+    let got = errors(
+        "fn f[A, B](n: Int, a: A, b: B) -> Int => if n == 0 { 0 } else { f(n - 1, [a], (b, b)) }\n",
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+    assert!(
+        got.contains("`A` becomes `List[A]` and `B` becomes `(B, B)` here"),
+        "{got}"
+    );
+    // Two calls that grow are two faults: mending one leaves the other.
+    let got = errors(
+        "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, [x]) + f(n - 1, Some(x)) }\n",
+    );
+    assert_eq!(got.matches("error:").count(), 2, "{got}");
+}
+
+/// SPEC 5.7: what a type needs is what a description of it needs. A
+/// function type needs nothing, and an argument of a struct or enum is
+/// needed only where the fields hold it.
+#[test]
+fn a_type_may_name_itself_where_no_description_follows() {
+    let thunk = "struct Thunk[T] {\n  run: fn() -> T\n}\n\n";
+    let tag = "struct Tag[T] {\n  id: Int\n}\n\n";
+    accepts(&format!(
+        "{thunk}struct Stream[T] {{\n  head: T\n  tail: Thunk[Stream[(T, T)]]\n}}\n"
+    ));
+    accepts("struct Lazy[T] {\n  value: T\n  next: fn() -> Lazy[List[T]]\n}\n");
+    accepts(&format!(
+        "{tag}struct Node[T] {{\n  value: T\n  tag: Tag[Node[List[T]]]\n}}\n"
+    ));
+    // Through a second type whose fields do not hold the argument either.
+    accepts(&format!(
+        "{tag}struct Mid[U] {{\n  t: Tag[U]\n}}\n\nstruct Node[T] {{\n  value: T\n  mid: Mid[Node[(T, T)]]\n}}\n"
+    ));
+    // A function that goes through such a type to any depth is still endless.
+    rejects(
+        &format!(
+            "{thunk}struct Stream[T] {{\n  head: T\n  tail: Thunk[Stream[(T, T)]]\n}}\n\nfn walk[T](s: Stream[T], n: Int) -> Int => if n == 0 {{ 0 }} else {{ walk((s.tail.run)(), n - 1) }}\n"
+        ),
+        "`walk` calls itself with a type that grows every time",
+    );
+    // Where the fields hold the argument, the types inside it are needed.
+    rejects(
+        "struct Box[T] {\n  v: T\n}\n\nstruct Nest[T] {\n  next: Box[Nest[List[T]]]?\n}\n",
+        "`Nest` contains itself with a type that grows every time",
+    );
+    rejects(
+        "struct Box[T] {\n  v: List[(Int, T)]\n}\n\nstruct Nest[T] {\n  next: Box[Nest[List[T]]]?\n}\n",
+        "`Nest` contains itself",
+    );
+    // An argument that no field holds still tells one instance of the type
+    // from another, so a cycle through it grows without end.
+    rejects(
+        "enum E[T] {\n  End\n  More(List[F[T]])\n}\n\nstruct F[T] {\n  e: E[(T, Int)]\n}\n",
+        "`F` and `E` contain each other",
+    );
+    rejects(
+        "struct A[T] {\n  next: B[T]?\n}\n\nstruct B[T] {\n  back: A[List[T]]?\n}\n",
+        "contain each other with a type that grows every time",
+    );
+    // A method has the type parameters of its type, then its own.
+    rejects(
+        "struct Box[T] {\n  v: T\n}\n\nfn Box[T].deeper(self, n: Int) -> Int {\n  if n == 0 { 0 } else { Box(v: self).deeper(n - 1) }\n}\n",
+        "`Box[T].deeper` needs `Box[Box[T]].deeper`",
+    );
+}
+
+/// The message about endless instances is of a size that can be read,
+/// however long the way round and however fast the types grow on it. Eight
+/// functions that each pass a tuple of twelve used to take all the memory
+/// there was to write the note.
+#[test]
+fn the_message_about_endless_instances_stays_small() {
+    let mut ring = String::new();
+    for i in 0..8 {
+        let next = (i + 1) % 8;
+        ring += &format!(
+            "fn f{i}[T](n: Int, x: T) -> Int => if n == 0 {{ 0 }} else {{ f{next}(n - 1, (x, x, x, x, x, x, x, x, x, x, x, x)) }}\n"
+        );
+    }
+    let got = errors(&ring);
+    assert_eq!(got.matches("error:").count(), 8, "{got}");
+    assert!(
+        got.contains("`f0`, `f1`, `f2` and 5 others call each other"),
+        "{got}"
+    );
+    assert!(got.len() < 40_000, "{} bytes", got.len());
+
+    // A long way round with small steps.
+    let mut ring = String::new();
+    for i in 0..300 {
+        let next = (i + 1) % 300;
+        ring += &format!("fn f{i}[T](n: Int, x: T) -> Int => f{next}(n, [[[[x]]]])\n");
+    }
+    let got = errors(&ring);
+    assert_eq!(got.matches("error:").count(), 300, "{}", got.len());
+    assert!(got.len() < 300 * 3_000, "{} bytes", got.len());
+}
+
+/// SPEC 16: finitely many instances can still be more than can be made.
+#[test]
+fn a_program_may_not_need_too_many_or_too_large_instances() {
+    let chain = |steps: usize, used: bool| {
+        let mut text = String::new();
+        for i in 0..steps {
+            text += &format!("fn d{i}[T](x: T) -> Int => d{}((x, x))\n", i + 1);
+        }
+        text += &format!("fn d{steps}[T](x: T) -> Int => 0\n");
+        if used {
+            text += "fn main() -> Int => d0(1)\n";
+        }
+        text
+    };
+    // Twelve doublings: a type of 8191 parts.
+    accepts(&chain(12, true));
+    rejects(
+        &chain(13, true),
+        "the type arguments of `d13` get too large here",
+    );
+    rejects(
+        &chain(30, true),
+        "the type arguments of `d13` get too large here",
+    );
+    // What nothing without type parameters uses has no instances at all.
+    accepts(&chain(30, false));
+
+    let bits = |k: usize| {
+        let names: Vec<String> = (0..k).map(|i| format!("x{i}")).collect();
+        let params: Vec<String> = (0..k).map(|i| format!("T{i}")).collect();
+        let typed: Vec<String> = (0..k).map(|i| format!("x{i}: T{i}")).collect();
+        let passed = names[..k - 1].join(", ");
+        format!(
+            "fn bits[{}](n: Int, {}) -> Int {{\n  if n == 0 {{\n    return 0\n  }}\n  bits(n - 1, 1, {passed}) + bits(n - 1, \"s\", {passed})\n}}\n\nfn main() -> Int => bits(2, {})\n",
+            params.join(", "),
+            typed.join(", "),
+            vec!["true"; k].join(", ")
+        )
+    };
+    // Two instances for every way to fill the parameters with Int or Str.
+    accepts(&bits(10));
+    rejects(
+        &bits(17),
+        "this program needs more than 100000 instances of generic functions and types",
+    );
+}
+
+/// The rule about instances looks at every type of every expression. It
+/// must not look at a type again for every level of its nesting: `check`
+/// took minutes for a function with a thousand bindings like these.
+#[test]
+fn deeply_nested_types_are_checked_quickly() {
+    let mut text = String::from("fn deep[T](x: T) -> Int {\n  let v0 = Some(x)\n");
+    for i in 1..600 {
+        text += &format!("  let v{i} = Some(v{})\n", i - 1);
+    }
+    text += "  0\n}\n\nfn main() -> Int => deep(1)\n";
+    let start = std::time::Instant::now();
+    accepts(&text);
+    // Half a second as it is; eighteen with the fault.
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+
+    let mut text = String::from("fn g0[T](x: T) -> Int => 0\n");
+    for i in 1..6000usize {
+        text += &format!(
+            "fn g{i}[T](x: T) -> Int => g{}([x]) + g{}(Some(x))\n",
+            i - 1,
+            i.saturating_sub(7)
+        );
+    }
+    let start = std::time::Instant::now();
+    accepts(&text);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
 
 #[test]

@@ -1,0 +1,17 @@
+// Six functions in a ring, and one call that grows: the message names
+// three of them and counts the rest, and so do the notes.
+fn r0[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { r1(n - 1, (x, x, x, x, x, x)) }
+
+fn r1[T](n: Int, x: T) -> Int => r2(n, x)
+
+fn r2[T](n: Int, x: T) -> Int => r3(n, x)
+
+fn r3[T](n: Int, x: T) -> Int => r4(n, x)
+
+fn r4[T](n: Int, x: T) -> Int => r5(n, x)
+
+fn r5[T](n: Int, x: T) -> Int => r0(n, x)
+
+fn main(w: World) {
+  w.out.print("{r0(2, 1)}")
+}

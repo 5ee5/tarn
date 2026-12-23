@@ -521,3 +521,28 @@ rehearsal could not cover are the two checkout steps and the udev rule that open
 `/dev/kvm` (copied from AetherOS's own workflow, where it works). Without KVM the
 AetherOS suite still runs, more slowly, on QEMU's own processor. `actions/checkout` is
 named by its major version, not pinned to a commit.
+
+**The instance rule, reviewed (2026-12-23).** A second reader tried to break the rule
+against endless generic instances (D76). No endless program got through; eight other
+faults did, and all are mended (D80, SPEC 5.7 and 16).
+
+- `tarn check` no longer runs out of memory writing its message for a ring of functions;
+  messages are bounded (`tests/check.rs`, `the_message_about_endless_instances_stays_small`,
+  and `tests/errors/types/endless_ring`).
+- A type that names itself behind a function type, or in an argument that no field
+  holds, is accepted again and runs (`tests/run/basic/generic_behind_fn.tarn`).
+- One error for each place where a type grows on a cycle, with every parameter that
+  grows there (`tests/errors/types/endless_places`).
+- Two declarations of one name are told apart by their modules
+  (`tests/errors/modules/endless_same_name`).
+- 100,000 instances and 10,000 parts in one instance's type arguments at most, said by
+  `check` (`tests/errors/types/too_many_instances`, `too_large_instance`). `tarn build`
+  no longer dies on a finite family that is too large to compile.
+- `check` is as fast as before the rule on deeply nested types and on thousands of
+  generic functions (`deeply_nested_types_are_checked_quickly`).
+- The random families of `tests/support/generic.rs` have function types, and fields
+  behind a function type or a tag; 12,000 agree with the pass.
+
+Known gaps: a type that is large without generics (thirty bindings that each pair the
+one before) still makes the checker itself build 2^30 type nodes; the limit of 10,000
+parts is only looked at for the arguments of instances.

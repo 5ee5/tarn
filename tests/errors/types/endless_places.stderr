@@ -1,0 +1,39 @@
+error: `both` calls itself with a type that grows every time
+ --> tests/errors/types/endless_places.tarn:2:68
+  |
+2 | fn both[A, B](n: Int, a: A, b: B) -> Int => if n == 0 { 0 } else { both(n - 1, [a], (b, b)) }
+  |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^ `A` becomes `List[A]` and `B` becomes `(B, B)` here
+note: `both[A, B]` needs `both[List[A], (B, B)]`, which needs `both[List[List[A]], ((B, B), (B, B))]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`
+
+error: `twice` calls itself with a type that grows every time
+ --> tests/errors/types/endless_places.tarn:9:3
+  |
+9 |   twice(n - 1, [x]) + twice(n - 1, Some(x))
+  |   ^^^^^^^^^^^^^^^^^ `T` becomes `List[T]` here
+note: `twice[T]` needs `twice[List[T]]`, which needs `twice[List[List[T]]]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`
+
+error: `twice` calls itself with a type that grows every time
+ --> tests/errors/types/endless_places.tarn:9:23
+  |
+9 |   twice(n - 1, [x]) + twice(n - 1, Some(x))
+  |                       ^^^^^^^^^^^^^^^^^^^^^ `T` becomes `T?` here
+note: `twice[T]` needs `twice[T?]`, which needs `twice[T??]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`
+
+error: `left` calls itself with a type that grows every time
+  --> tests/errors/types/endless_places.tarn:14:69
+   |
+14 | fn left[T](n: Int, x: T) -> Int => if n == 0 { right(n, x) } else { left(n - 1, [x]) }
+   |                                                                     ^^^^^^^^^^^^^^^^ `T` becomes `List[T]` here
+note: `left[T]` needs `left[List[T]]`, which needs `left[List[List[T]]]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`
+
+error: `right` calls itself with a type that grows every time
+  --> tests/errors/types/endless_places.tarn:16:69
+   |
+16 | fn right[T](n: Int, x: T) -> Int => if n == 0 { left(n, x) } else { right(n - 1, (x, x)) }
+   |                                                                     ^^^^^^^^^^^^^^^^^^^^ `T` becomes `(T, T)` here
+note: `right[T]` needs `right[(T, T)]`, which needs `right[((T, T), (T, T))]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`

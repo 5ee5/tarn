@@ -374,11 +374,40 @@ The rule is about the declarations, not about what runs. One declaration *uses* 
 with certain type arguments in these places:
 
 - a function uses a function it calls or names as a value (7.7), with the type arguments
-  inferred there, and a type that appears in it (as the type of a parameter, a binding or
-  an expression), with the arguments written or inferred;
-- a struct or enum uses every struct or enum type that appears in the types of its fields,
-  also inside another type: a field of type `List[Nest[T]]` uses `Nest[T]`;
+  written or inferred there, and the types it *holds*: the type of each parameter, of the
+  result, of each binding and of each expression;
+- a struct or enum holds the types of its fields;
 - a lambda is part of the function it is written in.
+
+To hold a type is to use what a value of it is made of. Holding `List[X]` or a tuple
+holds the types inside. Holding a struct or enum type `S[X]` uses `S` with `[X]`, and
+holds `X` as well if a field of `S` holds its type parameter: `Box[Nest[T]]` uses
+`Nest[T]` when `Box[T]` has a field of type `T`, `List[T]` or `Box2[T]` with such a
+field in turn. Holding a function type holds nothing. So a field of type
+`List[Nest[T]]` uses `Nest[T]`, and these two types, which name themselves with a
+larger argument, use themselves nowhere:
+
+```tarn
+struct Lazy[T] {
+  value: T
+  next: fn() -> Lazy[List[T]]
+}
+
+struct Tag[T] {
+  id: Int
+}
+
+struct Node[T] {
+  value: T
+  tag: Tag[Node[List[T]]]
+}
+```
+
+`Node[Int]` uses `Tag[Node[List[Int]]]`, and that uses nothing more, since `Tag` has no
+field of its parameter's type.
+
+A method has the type parameters of its type, followed by its own: `fn Box[T].deeper`
+has `T`, and calling it on a `Box[Box[T]]` uses it with `[Box[T]]`.
 
 Take every type parameter of every function, struct and enum. Draw an arrow from the
 parameter `P` of `f` to the parameter `Q` of `g` wherever `f` uses `g` with a type argument
@@ -401,10 +430,14 @@ fn fixed[T](n: Int, x: T) -> Str => if n == 0 { "{x}" } else { fixed(n - 1, [n])
 ```
 
 The rule does not look at whether the function is ever called, or whether the call can be
-reached: `grow` above is an error in a program that never uses it. The error is reported
-at the first growing use on the cycle, and shows the instances that follow from each other.
-A program that needs data nested to a depth known only when it runs keeps it in a type
-that stays the same, a list or a recursive enum.
+reached: `grow` above is an error in a program that never uses it. There is one error for
+each place at which a type argument grows on a cycle, in the order of the source, and it
+shows the instances that follow from each other. A program that needs data nested to a
+depth known only when it runs keeps it in a type that stays the same, a list or a
+recursive enum.
+
+Finitely many instances can still be more than can be made. Section 16 limits their
+number and their size.
 
 ## 6 Statements
 
@@ -1299,6 +1332,13 @@ and so cannot be asked for here.
   at most 255 fields, an enum at most 4096 variants. More is a compile error.
 - Expressions, blocks, types and patterns may be nested at most 100 levels deep, counted
   together. Deeper nesting is a compile error. String interpolations nest at most 16 deep.
+- A program may need at most 100,000 instances of generic functions and types (5.7), and
+  the type arguments of one instance may have at most 10,000 parts together, where each
+  type counts as one part and each type inside it as another: `(Int, List[Str])` has
+  four. What is counted is what the functions, structs and enums without type parameters
+  use, what that uses, and so on, whether or not `main` reaches it; a generic declaration
+  that nothing uses has no instances. More is a compile error, the same for `check`,
+  `run` and `build`.
 - The native stack is finite; deep recursion ends in the `stack overflow` runtime error.
   The depth at which this happens is not specified and differs between backends.
 - On AetherOS (15.5): a program has the memory it was built with and no more, at most 15
