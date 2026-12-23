@@ -130,13 +130,42 @@ struct Hold {
   var trio: (Str, Int?, Float)
 }
 
+// Always a new string: the text of a literal is not counted, and a mistake
+// in counting shows only on a string that is.
 fn clip(s: Str) -> Str {
   if s.len() > 60 {
     s.slice(0, 60)
   } else {
-    s
+    s.slice(0, s.len())
   }
 }
+
+fn set_str(xs: List[Str], i: Int, s: Str) {
+  if i < xs.len() {
+    xs[i] = s
+  }
+}
+
+fn set_pair(h: Hold, p: (Int, Str)) {
+  h.pair = p
+}
+
+fn put_str(xs: List[Str], i: Int) -> Str {
+  xs[i] = clip(\"put\")
+  \"+\"
+}
+
+fn put_pair(xs: List[(Int, Str)], i: Int) -> Str {
+  xs[i] = (i, clip(\"put\"))
+  \"+\"
+}
+
+fn put_hold(h: Hold) -> Str {
+  h.pair = (0, clip(\"put\"))
+  \"+\"
+}
+
+fn join2(a: Str, b: Str) -> Str => a + b
 
 fn twice(x: Int) -> Int => x * 2
 
@@ -996,6 +1025,192 @@ impl Typed {
         out
     }
 
+    /// `let v = xs[1]`, `let v = hold.pair.1`: a value read out of a list
+    /// or a struct and kept under a name. What follows in the block may
+    /// replace it there, remove it, or leave it alone; the native backend
+    /// takes a reference for the name only where it has to
+    /// (`src/native/quiet.rs`), and these are the programs that tell
+    /// whether it knows where that is.
+    fn read(&mut self, pad: &str) -> Option<String> {
+        // Whichever of these has a variable in sight, starting anywhere.
+        let kinds = [Strs, Pairs, Hold, Strs, Rec, Pairs, Pair, Hold, Trio];
+        let start = self.rng.below(kinds.len());
+        let (from, base) = (0..kinds.len()).find_map(|i| {
+            let from = kinds[(start + i) % kinds.len()];
+            Some((from, self.var_of(from)?))
+        })?;
+        Some(self.read_from(pad, from, &base))
+    }
+
+    /// The same, of the variable `base` of type `from`.
+    fn read_from(&mut self, pad: &str, from: T, base: &str) -> String {
+        let at = if self.rng.chance(85) {
+            format!("{}", self.rng.below(3))
+        } else {
+            self.small(1)
+        };
+        let (ty, value) = match (from, self.rng.below(6)) {
+            (Strs, _) => (Str, format!("{base}[{at}]")),
+            (Pairs, 0..=2) => (Pair, format!("{base}[{at}]")),
+            (Pairs, _) => (Str, format!("{base}[{at}].1")),
+            (Hold, 0) => (Pair, format!("{base}.pair")),
+            (Hold, 1) => (OptStr, format!("{base}.opt")),
+            (Hold, 2) => (Res, format!("{base}.res")),
+            (Hold, 3) => (Trio, format!("{base}.trio")),
+            (Hold, 4) => (Str, format!("{base}.pair.1")),
+            (Hold, _) => (Str, format!("{base}.trio.0")),
+            (Rec, 0..=2) => (Str, format!("{base}.name")),
+            (Rec, _) => (Ints, format!("{base}.items")),
+            (Pair, _) => (Str, format!("{base}.1")),
+            _ => (Str, format!("{base}.0")),
+        };
+        let name = self.name("v");
+        let list = matches!(from, Strs | Pairs);
+        let simple = at.bytes().all(|b| b.is_ascii_digit());
+        // Most reads are in a block of their own, where the rest of the
+        // block is all that can disturb them, and a read of an element first
+        // makes sure that it is there: a program that stops at the read
+        // tells nothing about what follows it.
+        if (!list || simple) && self.rng.chance(70) {
+            let inner = format!("{pad}  ");
+            let guard = if list {
+                format!("{base}.len() > {at}")
+            } else {
+                "true".to_string()
+            };
+            let mut out = format!("{pad}if {guard} {{\n");
+            if self.rng.chance(70) {
+                out += &self.renew(&inner, from, base, &at, &value);
+            }
+            // One time in four the value is an operand, and a later operand
+            // replaces it where it was read from.
+            let tangled = match from {
+                Strs => Some((format!("{base}[{at}]"), format!("put_str({base}, {at})"))),
+                Pairs => Some((format!("{base}[{at}].1"), format!("put_pair({base}, {at})"))),
+                Hold if value.contains(".pair") => {
+                    Some((format!("{base}.pair.1"), format!("put_hold({base})")))
+                }
+                _ => None,
+            };
+            if let Some((first, second)) = tangled
+                && self.rng.chance(25)
+            {
+                out += &match self.rng.below(4) {
+                    0 => format!("{inner}debug({first} + {second})\n"),
+                    1 => format!("{inner}debug(join2({first}, {second}))\n"),
+                    2 => format!("{inner}debug(\"{{{first}}}{{{second}}}\")\n"),
+                    _ => format!("{inner}debug({first} == {second})\n"),
+                };
+                return out + &format!("{pad}}}\n");
+            }
+            out += &format!("{inner}let {name}: {} = {value}\n", ty.name());
+            // Mostly the place it was read from gets another value at
+            // once, and then the name is used in a way that needs a
+            // reference: a backend that took none for the name fails here.
+            if self.rng.chance(70) {
+                out += &self.disturb(&inner, from, base, &at, &value);
+            }
+            out += &format!("{inner}debug([{name}])\n{pad}}}\n");
+            return out;
+        }
+        let mut out = String::new();
+        if !list && self.rng.chance(60) {
+            out += &self.renew(pad, from, base, &at, &value);
+        }
+        out += &format!("{pad}let {name}: {} = {value}\n", ty.name());
+        if self.rng.chance(50) {
+            out += &self.disturb(pad, from, base, &at, &value);
+        }
+        if self.rng.chance(60) {
+            out += &format!("{pad}debug([{name}])\n");
+        }
+        self.declare(&name, ty, false);
+        out
+    }
+
+    /// A statement that puts a value that is counted, and that nothing
+    /// else holds, where `value` reads from.
+    fn renew(&mut self, pad: &str, from: T, base: &str, at: &str, value: &str) -> String {
+        match from {
+            Strs => format!("{pad}{base}[{at}] = {}\n", self.counted(Str)),
+            Pairs => format!("{pad}{base}[{at}] = {}\n", self.counted(Pair)),
+            Hold => {
+                let field = value[base.len() + 1..].split('.').next().unwrap_or("pair");
+                let item = self.counted(match field {
+                    "pair" => Pair,
+                    "opt" => OptStr,
+                    "res" => Res,
+                    _ => Trio,
+                });
+                format!("{pad}{base}.{field} = {item}\n")
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// A value with a string in it that is counted and that nothing else
+    /// holds.
+    fn counted(&mut self, ty: T) -> String {
+        // Of a literal: nothing here can stop the program.
+        let text = format!("clip({})", self.str_literal());
+        match ty {
+            Str => text,
+            Pair => format!("({}, {text})", self.rng.below(9)),
+            OptStr => format!("Some({text})"),
+            Res => format!("err({text})"),
+            _ => format!("({text}, None, 0.5)"),
+        }
+    }
+
+    /// A statement after which `base`, a variable of type `from`, no
+    /// longer holds what `value` read from it, or may not.
+    fn disturb(&mut self, pad: &str, from: T, base: &str, at: &str, value: &str) -> String {
+        let var = self.vars.iter().rev().find(|v| v.name == base);
+        let assignable = var.is_some_and(|v| v.mutable && !v.locked) && !self.in_lambda;
+        let simple = at.bytes().all(|b| b.is_ascii_digit());
+        let roll = self.rng.below(10);
+        if assignable && roll < 3 {
+            return format!("{pad}{base} = {}\n", self.expr(from, 2));
+        }
+        match from {
+            Strs | Pairs => {
+                let item = if from == Strs {
+                    self.bound(Str, 2)
+                } else {
+                    self.expr(Pair, 2)
+                };
+                match roll {
+                    0..=3 if simple => format!("{pad}{base}[{at}] = {item}\n"),
+                    4 if simple && from == Strs => format!("{pad}set_str({base}, {at}, {item})\n"),
+                    5 | 6 if simple => format!("{pad}debug({base}.remove({at}))\n"),
+                    7 if !assignable && !self.in_lambda => {
+                        // A lambda sees only what never changes.
+                        let f = self.name("f");
+                        format!("{pad}let {f} = fn() => {base}.clear()\n{pad}{f}()\n")
+                    }
+                    8 => format!("{pad}{base}.clear()\n"),
+                    _ => format!("{pad}debug({base}.pop())\n"),
+                }
+            }
+            Hold => {
+                let field = value[base.len() + 1..].split('.').next().unwrap_or("pair");
+                match field {
+                    "pair" if roll < 5 => {
+                        format!("{pad}set_pair({base}, {})\n", self.expr(Pair, 2))
+                    }
+                    "pair" => format!("{pad}{base}.pair = {}\n", self.expr(Pair, 2)),
+                    "opt" => format!("{pad}{base}.opt = {}\n", self.expr(OptStr, 2)),
+                    "res" => format!("{pad}{base}.res = {}\n", self.expr(Res, 2)),
+                    _ => format!("{pad}{base}.trio = {}\n", self.expr(Trio, 2)),
+                }
+            }
+            Rec if value.ends_with(".items") => {
+                format!("{pad}{base}.items = {}\n", self.expr(Ints, 2))
+            }
+            _ => String::new(),
+        }
+    }
+
     fn leave(&mut self, pad: &str) -> String {
         match self.ret {
             _ if self.loops > 0 && self.rng.chance(60) => {
@@ -1011,6 +1226,10 @@ impl Typed {
         let inner = "  ".repeat(indent + 1);
         let roll = self.rng.below(if depth == 0 { 14 } else { 29 });
         match roll {
+            0..=3 if self.rng.chance(40) => match self.read(&pad) {
+                Some(text) => text,
+                None => self.show(&pad),
+            },
             0..=3 => {
                 let ty = self.any_type();
                 let mut value = self.bound(ty, 3);
@@ -1066,6 +1285,10 @@ impl Typed {
             },
             9 if self.rng.chance(40) => match self.var_of(Pairs) {
                 Some(list) => format!("{pad}{list}[{}] = {}\n", self.small(1), self.expr(Pair, 2)),
+                None => self.show(&pad),
+            },
+            9 if self.rng.chance(30) => match self.var_of(Strs) {
+                Some(list) => format!("{pad}{list}[{}] = {}\n", self.small(1), self.bound(Str, 2)),
                 None => self.show(&pad),
             },
             9 => match self.var_of(Ints) {
@@ -1385,6 +1608,40 @@ impl Typed {
         self.ret = None;
         self.in_main = true;
         let mut body = String::new();
+        // First a list of strings, a list of pairs and a struct, each
+        // holding strings that are counted, and a read from each: this
+        // part of every program runs.
+        for from in [Strs, Pairs, Hold] {
+            let value = match from {
+                Strs => format!(
+                    "[{}, {}, {}]",
+                    self.counted(Str),
+                    self.counted(Str),
+                    self.counted(Str)
+                ),
+                Pairs => format!(
+                    "[{}, {}, {}]",
+                    self.counted(Pair),
+                    self.counted(Pair),
+                    self.counted(Pair)
+                ),
+                _ => format!(
+                    "Hold(pair: {}, opt: {}, res: {}, trio: {})",
+                    self.counted(Pair),
+                    self.counted(OptStr),
+                    self.counted(Res),
+                    self.counted(Trio)
+                ),
+            };
+            let name = self.name("r");
+            // Sometimes a variable that the read may be followed by an
+            // assignment to.
+            let mutable = self.rng.chance(30);
+            let word = if mutable { "var" } else { "let" };
+            body += &format!("  {word} {name}: {} = {value}\n", from.name());
+            self.declare(&name, from, mutable);
+            body += &self.read_from("  ", from, &name);
+        }
         for _ in 0..self.rng.range(4, 14) {
             body += &self.stmt(1, 3);
         }

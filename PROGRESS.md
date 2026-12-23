@@ -582,3 +582,21 @@ hand-written `flat_never.tarn` does). A frame larger than the 256 KB the stack c
 leaves free can still run past the end of the stack: nothing in the code generator
 makes one any more, but nothing forbids one either (a function with tens of thousands
 of values alive at once).
+
+**`List.filled` and reads without a count (2026-12-23).** D87 to D89. `List.filled` is
+one allocation. In native code `xs[i]`, `p.name` and `let a = xs[i]` take no reference
+where the code shows that nothing can take the value away meanwhile
+(`src/native/quiet.rs`; the rule is D88).
+
+- Fastest of 7 runs, seconds, before and after both changes: sieve 0.279 to 0.183 (and
+  128 MiB to 76), grep 0.999 to 0.720, nbody 0.147 to 0.130, lox 0.971 to 0.904,
+  jsonfmt 0.457 to 0.430, words 0.421 to 0.395, fib unchanged, trees 0.438 to 0.459
+  (it has no list; see `docs/BENCHMARKS.md`).
+- Tests: `tests/run/refs/list_filled.tarn`, `tests/run/refs/borrowed_reads.tarn`; the
+  generator of `tests/support/typed.rs` (D89).
+
+Known gaps: a `let` borrows only if the whole rest of its block is quiet, so one
+call of a function value or one store of a string anywhere after it keeps the count; a `let` with a pattern (`let (a, b) = xs[i]`) and a `for x in xs` always count;
+`a` in `let a = xs[i]` is counted when `xs` is a `var`, even if it is never assigned
+after the read.
+

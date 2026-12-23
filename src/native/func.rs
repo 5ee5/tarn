@@ -15,6 +15,13 @@
 //! value "a reference" is one to each of its parts that is counted: both
 //! strings of a `(Str, Str)`, the payload of a `Some`.
 //!
+//! A value read out of an object (`xs[i]`, `p.name`) is a reference of its
+//! own, because the object may let go of it. Where it provably cannot while
+//! the value is in use, the value is borrowed from the object instead: as an
+//! operand that is used at once (`peek`), and as a local that is never
+//! bound again in a block that changes no object (`find_borrows`). What
+//! "provably" means is in `quiet.rs`.
+//!
 //! Owned values that are waiting for something else to be evaluated (the
 //! first argument of a call while the second is computed) are remembered in
 //! `temps`, so that a `return`, `break` or `continue` in between can release
@@ -87,6 +94,9 @@ struct Cx<'a, 'p> {
     local_tys: Vec<Ty>,
     /// Owned values that are waiting, with their types.
     temps: Vec<(Words, Ty)>,
+    /// The locals that hold a value an object holds, without a reference
+    /// of their own (`find_borrows`).
+    borrows: Vec<bool>,
     /// The pieces of the stack that `spill` writes to.
     spills: [Option<ir::StackSlot>; 3],
     loops: Vec<Loop>,
@@ -209,6 +219,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             vars: Vec::new(),
             local_tys,
             temps: Vec::new(),
+            borrows: vec![false; f.locals.len()],
             spills: [None; 3],
             loops: Vec::new(),
             exit: Block::from_u32(0),
@@ -466,6 +477,203 @@ impl<'a, 'p> Cx<'a, 'p> {
         self.b.ins().iadd(buffer, offset)
     }
 
+    // ---- Reading without a reference ----
+    //
+    // A value read out of an object is held by that object. Taking a
+    // reference of one's own guards against the object letting go of it;
+    // where it provably cannot before the value has been used, the two
+    // count operations are left out. `quiet.rs` says what "cannot" means.
+
+    /// Stops the program if `i` is not an index of the list or string.
+    fn check_index(&mut self, object: ir::Value, i: ir::Value, is_str: bool, span: Span) {
+        let len = self.load(object, LIST_LEN);
+        debug_assert_eq!(LIST_LEN, STR_LEN);
+        let outside = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
+        self.fail_if(outside, "tarn_err_index", |cx| {
+            let what = cx.iconst(i64::from(is_str));
+            vec![cx.pos(span), i, len, what]
+        });
+    }
+
+    /// True if evaluating `e` makes no object let go of a reference and
+    /// gives no local a new value: what may be evaluated between reading
+    /// a value out of an object and using it.
+    fn quiet(&self, e: &Expr) -> bool {
+        // Comparing and printing a map runs code of the library; if that
+        // were not quiet, no function is marked as quiet and nothing is.
+        if !self.g.quiet.iter().any(|q| *q) {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Unit
+            | ExprKind::Local(_)
+            | ExprKind::FnRef { .. }
+            | ExprKind::Lambda { .. } => true,
+            ExprKind::Call { func, args, .. } => {
+                self.g.quiet[func.0 as usize] && args.iter().all(|a| self.quiet(a))
+            }
+            ExprKind::Tuple(items) | ExprKind::List(items) | ExprKind::Concat(items) => {
+                items.iter().all(|a| self.quiet(a))
+            }
+            ExprKind::Variant { args, .. } => args.iter().all(|a| self.quiet(a)),
+            ExprKind::Struct { fields, .. } => fields.iter().all(|(_, a)| self.quiet(a)),
+            ExprKind::TupleField(a, _) | ExprKind::Field(a, _) | ExprKind::Unary(_, a) => {
+                self.quiet(a)
+            }
+            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => self.quiet(a) && self.quiet(b),
+            // Anything with statements, loops or ways out is not looked
+            // into.
+            _ => false,
+        }
+    }
+
+    /// True if `e` reads a value where it lies, starting from a local:
+    /// `p`, `p.name`, `xs[i]`, `self.items[i].1`, with indexes that are
+    /// quiet. Such a value can be had without counting anything.
+    fn peekable(&mut self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Local(_) => true,
+            ExprKind::TupleField(base, index) | ExprKind::Field(base, index) => {
+                let base_ty = self.ty(&base.ty);
+                (*index as usize) < self.g.struct_fields(&base_ty).len() && self.peekable(base)
+            }
+            ExprKind::Index(base, index) => {
+                matches!(self.ty(&base.ty), Ty::List(_))
+                    && self.ty(&index.ty) == Ty::Int
+                    && self.quiet(index)
+                    && self.peekable(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// The value of `e` for a use that is over before anything can make
+    /// an object let go of it: borrowed where `e` reads it where it lies,
+    /// as `expr` gives it otherwise.
+    fn peek(&mut self, e: &'p Expr) -> Val {
+        if !self.quiet(e) || !self.peekable(e) {
+            return self.expr(e);
+        }
+        Val {
+            w: self.peeked(e),
+            owned: false,
+        }
+    }
+
+    /// The words of a `peekable` expression, with no reference taken.
+    fn peeked(&mut self, e: &'p Expr) -> Words {
+        match &e.kind {
+            ExprKind::TupleField(base, index) | ExprKind::Field(base, index) => {
+                let base_ty = self.ty(&base.ty);
+                let ty = self.ty(&e.ty);
+                let fields = self.g.struct_fields(&base_ty);
+                let (offsets, _) = self.offsets(&fields);
+                let n = self.size(&ty);
+                let object = self.peeked(base);
+                let at = offsets[*index as usize];
+                if self.flat(&base_ty) {
+                    object[at..at + n].to_vec()
+                } else {
+                    self.load_words(object[0], FIELDS + 8 * at as i32, n)
+                }
+            }
+            ExprKind::Index(base, index) => {
+                let ty = self.ty(&e.ty);
+                let object = self.peeked(base)[0];
+                let i = self.expr(index).v();
+                self.check_index(object, i, false, e.span);
+                let n = self.size(&ty);
+                let at = self.element(object, i, n);
+                self.load_words(at, 0, n)
+            }
+            ExprKind::Local(id) => self.local(*id),
+            _ => self.expr(e).w,
+        }
+    }
+
+    /// The local a `peekable` expression starts from.
+    fn root(e: &Expr) -> Option<LocalId> {
+        match &e.kind {
+            ExprKind::Local(id) => Some(*id),
+            ExprKind::TupleField(base, _) | ExprKind::Field(base, _) | ExprKind::Index(base, _) => {
+                Self::root(base)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the field or element that is assigned to holds a counted
+    /// reference in this instance of the function.
+    fn place_counted(&mut self, place: &Place) -> bool {
+        match place {
+            Place::Local(_) => false,
+            Place::Field(object, index) => {
+                let object_ty = self.ty(&object.ty);
+                match self.g.struct_fields(&object_ty).get(*index as usize) {
+                    Some(field) => self.refs(field),
+                    None => true,
+                }
+            }
+            Place::Index(list, _) => match self.ty(&list.ty) {
+                Ty::List(item) => self.refs(&item),
+                _ => true,
+            },
+        }
+    }
+
+    /// Finds the locals that can hold their value without a reference:
+    /// `let a = xs[i]`, never given another value, read from where it lies
+    /// starting at a local that is never given another value either, in a
+    /// block whose remaining statements are quiet. Then the list holds the
+    /// element for as long as `a` can be used, and so on up to the local,
+    /// which holds the list.
+    fn find_borrows(&mut self, e: &'p Expr) {
+        if let ExprKind::Block(stmts, tail) = &e.kind {
+            for (i, s) in stmts.iter().enumerate() {
+                let Stmt::Let {
+                    pat: Pat::Bind(local),
+                    value,
+                    else_: None,
+                } = s
+                else {
+                    continue;
+                };
+                if !self.may_borrow(*local, value) {
+                    continue;
+                }
+                let quiet = self.g.quiet.clone();
+                let mut holds = |place: &Place| self.place_counted(place);
+                let disturbed = stmts[i + 1..]
+                    .iter()
+                    .any(|s| super::quiet::stmt_disturbs(s, &quiet, &mut holds))
+                    || tail
+                        .as_ref()
+                        .is_some_and(|t| super::quiet::disturbs(t, &quiet, &mut holds));
+                if !disturbed {
+                    self.borrows[local.0 as usize] = true;
+                }
+            }
+        }
+        e.each_child(&mut |c| self.find_borrows(c));
+    }
+
+    fn may_borrow(&mut self, local: LocalId, value: &Expr) -> bool {
+        let f = self.f;
+        let ty = self.local_tys[local.0 as usize].clone();
+        let stays = |l: LocalId| !f.locals[l.0 as usize].mutable;
+        !matches!(value.kind, ExprKind::Local(_))
+            && stays(local)
+            && self.refs(&ty)
+            && self.ty(&value.ty) == ty
+            && self.quiet(value)
+            && self.peekable(value)
+            && Self::root(value).is_some_and(|root| root != local && stays(root))
+    }
+
     // ---- Reference counting ----
 
     fn count(&mut self, v: ir::Value, may_be_small: bool, up: bool) {
@@ -699,18 +907,23 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// until `release` of the mark taken before: the owned ones wait as
     /// temporaries, and a borrowed one becomes owned if a later expression
     /// may change the local it was read from.
-    fn operands(&mut self, exprs: &[&'p Expr]) -> Vec<Words> {
-        self.operand_vals(exprs)
+    ///
+    /// `brief`: what uses the values does so at once and is quiet (an
+    /// operator, a quiet function). Then a value that an object holds needs
+    /// no reference, if the expressions after it are quiet too (`peek`).
+    fn operands(&mut self, exprs: &[&'p Expr], brief: bool) -> Vec<Words> {
+        self.operand_vals(exprs, brief)
             .into_iter()
             .map(|val| val.w)
             .collect()
     }
 
     /// As `operands`; `owned` says that the value waits as a temporary.
-    fn operand_vals(&mut self, exprs: &[&'p Expr]) -> Vec<Val> {
+    fn operand_vals(&mut self, exprs: &[&'p Expr], brief: bool) -> Vec<Val> {
         let mut values = Vec::with_capacity(exprs.len());
         for (i, e) in exprs.iter().enumerate() {
-            let mut val = self.expr(e);
+            let at_once = brief && exprs[i + 1..].iter().all(|later| self.quiet(later));
+            let mut val = if at_once { self.peek(e) } else { self.expr(e) };
             let ty = self.ty(&e.ty);
             let kept = self.refs(&ty);
             if !val.owned
@@ -732,8 +945,8 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     /// As `operands`, for values that are wanted as values of the given
     /// types: the arguments of a call.
-    fn operands_as(&mut self, exprs: &[&'p Expr], types: &[Ty]) -> Vec<Words> {
-        let values = self.operands(exprs);
+    fn operands_as(&mut self, exprs: &[&'p Expr], types: &[Ty], brief: bool) -> Vec<Words> {
+        let values = self.operands(exprs, brief);
         values
             .into_iter()
             .zip(types)
@@ -841,6 +1054,9 @@ impl<'a, 'p> Cx<'a, 'p> {
         for _ in 0..results {
             self.b.append_block_param(self.exit, I64);
         }
+        if let Some(body) = &f.body {
+            self.find_borrows(body);
+        }
         let result = match (&f.body, f.intrinsic) {
             (_, Some(which)) => {
                 let targs = self.targs;
@@ -857,7 +1073,7 @@ impl<'a, 'p> Cx<'a, 'p> {
         self.b.switch_to_block(self.exit);
         let result = self.b.block_params(self.exit).to_vec();
         for i in f.params as usize..f.locals.len() {
-            if f.captures.contains(&LocalId(i as u32)) {
+            if f.captures.contains(&LocalId(i as u32)) || self.borrows[i] {
                 continue;
             }
             let ty = self.local_tys[i].clone();
@@ -942,7 +1158,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let params: Vec<Ty> = callee.param_types.iter().map(|t| t.subst(&targs)).collect();
                 let mark = self.temps.len();
                 let args: Vec<&Expr> = args.iter().collect();
-                let values = self.operands_as(&args, &params);
+                // A quiet callee makes no object let go of an argument.
+                let brief = self.g.quiet[func.0 as usize];
+                let values = self.operands_as(&args, &params, brief);
                 let result = match callee.intrinsic {
                     Some(which) => self.intrinsic(which, &targs, &values, Some(e.span)),
                     None => {
@@ -991,7 +1209,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 all.extend(args.iter());
                 let mut types = vec![callee_ty];
                 types.extend(params.iter().cloned());
-                let values = self.operands_as(&all, &types);
+                let values = self.operands_as(&all, &types, false);
                 self.check_stack(e.span);
                 let here = self.pos(e.span);
                 self.set_global("tarn_call_pos", here);
@@ -1085,7 +1303,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let fields = self.g.struct_fields(&base_ty);
                 let (offsets, _) = self.offsets(&fields);
                 let n = self.size(&ty);
-                let object = self.expr(base);
+                let object = self.peek(base);
                 if index >= fields.len() {
                     // The base never finishes.
                     self.discard(&object, &base_ty);
@@ -1124,16 +1342,10 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let base_ty = self.ty(&base.ty);
                 let ty = self.ty(&e.ty);
                 let mark = self.temps.len();
-                let values = self.operands(&[base, index]);
+                let values = self.operands(&[base, index], true);
                 let (object, i) = (values[0][0], values[1][0]);
-                let len = self.load(object, LIST_LEN);
-                debug_assert_eq!(LIST_LEN, STR_LEN);
-                let outside = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
                 let is_str = base_ty == Ty::Str;
-                self.fail_if(outside, "tarn_err_index", |cx| {
-                    let what = cx.iconst(i64::from(is_str));
-                    vec![cx.pos(e.span), i, len, what]
-                });
+                self.check_index(object, i, is_str, e.span);
                 let w = if is_str {
                     let at = self.b.ins().iadd(object, i);
                     vec![
@@ -1200,7 +1412,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                 };
                 let mark = self.temps.len();
                 let types = [operand_ty.clone(), operand_ty.clone()];
-                let values = self.operands_as(&[l, r], &types);
+                let values = self.operands_as(&[l, r], &types, true);
                 let v = self.binary(*op, &operand_ty, &values[0], &values[1], e.span);
                 self.release(mark);
                 let ty = self.ty(&e.ty);
@@ -1212,7 +1424,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             ExprKind::Concat(parts) => {
                 let mark = self.temps.len();
                 let exprs: Vec<&Expr> = parts.iter().collect();
-                let values: Words = self.operands(&exprs).iter().map(|w| w[0]).collect();
+                let values: Words = self.operands(&exprs, true).iter().map(|w| w[0]).collect();
                 let v = match values.as_slice() {
                     [] => {
                         let id = self.g.string(b"");
@@ -1256,7 +1468,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let ty = self.ty(&e.ty);
                 let subject_ty = self.ty(&scrutinee.ty);
                 let mark = self.temps.len();
-                let mut subject = self.expr(scrutinee);
+                // The patterns look at the value at once and take
+                // references to what they bind.
+                let mut subject = self.peek(scrutinee);
                 // A guard may change the local the value was read from.
                 if !subject.owned && arms.iter().any(|a| a.guard.is_some()) {
                     self.incref(&subject.w, &subject_ty);
@@ -1561,6 +1775,17 @@ impl<'a, 'p> Cx<'a, 'p> {
                 pat: Pat::Bind(local),
                 value,
                 ..
+            } if self.borrows[local.0 as usize] => {
+                let w = self.peeked(value);
+                let vars = self.vars[local.0 as usize].clone();
+                for (var, v) in vars.iter().zip(&w) {
+                    self.b.def_var(*var, *v);
+                }
+            }
+            Stmt::Let {
+                pat: Pat::Bind(local),
+                value,
+                ..
             } => {
                 let ty = self.local_tys[local.0 as usize].clone();
                 let w = self.value_as(value, &ty);
@@ -1611,7 +1836,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     };
                     let n = self.size(&ty);
                     let mark = self.temps.len();
-                    let values = self.operand_vals(&[object, value]);
+                    let values = self.operand_vals(&[object, value], true);
                     let target = values[0].v();
                     let new = self.stored_as(&values[1], &ty);
                     let offset = FIELDS + 8 * offsets.get(index).copied().unwrap_or(0) as i32;
@@ -1627,14 +1852,9 @@ impl<'a, 'p> Cx<'a, 'p> {
                     };
                     let n = self.size(&ty);
                     let mark = self.temps.len();
-                    let values = self.operand_vals(&[list, index, value]);
+                    let values = self.operand_vals(&[list, index, value], true);
                     let (target, i) = (values[0].v(), values[1].v());
-                    let len = self.load(target, LIST_LEN);
-                    let outside = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i, len);
-                    self.fail_if(outside, "tarn_err_index", |cx| {
-                        let what = cx.iconst(0);
-                        vec![cx.pos(list.span), i, len, what]
-                    });
+                    self.check_index(target, i, false, list.span);
                     let new = self.stored_as(&values[2], &ty);
                     let at = self.element(target, i, n);
                     let old = self.load_words(at, 0, n);

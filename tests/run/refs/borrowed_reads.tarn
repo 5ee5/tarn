@@ -1,0 +1,304 @@
+// Reading `xs[i]` and `p.name`: the native backend leaves out the reference
+// count where nothing can make the list or the struct let go of the value
+// while it is in use (`src/native/quiet.rs`). Each part here is a place where
+// it may, next to one where it must not.
+
+struct Item {
+  var name: Str
+  var size: Float
+  var tags: List[Str]
+}
+
+struct Shelf {
+  var items: List[Item]
+  var best: Item?
+  var notes: List[Str?]
+  var pairs: List[(Str, Int)]
+}
+
+fn label(n: Int) -> Str => "item-{n}"
+
+fn item(n: Int) -> Item => Item(name: label(n), size: n.to_float(), tags: [label(n), "t{n}"])
+
+fn shelf(n: Int) -> Shelf {
+  let s = Shelf(items: [], best: None, notes: [], pairs: [])
+  for i in 0..n {
+    s.items.push(item(i))
+    s.notes.push(if i % 2 == 0 { Some(label(i)) } else { None })
+    s.pairs.push((label(i), i))
+  }
+  s
+}
+
+// ---- Quiet functions: they read, build and print ----
+
+fn longer(a: Str, b: Str) -> Str => if a.len() >= b.len() { a } else { b }
+
+fn describe(it: Item) -> Str => "{it.name}/{it.size}/{it.tags.len()}"
+
+fn total(items: List[Item]) -> Float {
+  var sum = 0.0
+  for i in 0..items.len() {
+    let it = items[i]
+    it.size = it.size + 0.5
+    sum += it.size
+  }
+  sum
+}
+
+fn head[T](xs: List[T]) -> T {
+  let first = xs[0]
+  first
+}
+
+fn keep(xs: List[Str]) -> fn() -> Str {
+  let first = xs[0]
+  fn() => first
+}
+
+// ---- Functions that make an object let go ----
+
+fn drop_first(xs: List[Str]) -> Str {
+  let first = xs[0]
+  xs[0] = "replaced"
+  first
+}
+
+fn take(xs: List[Str]) -> Str => xs.pop().unwrap_or("nothing")
+
+fn empty(s: Shelf) -> Int {
+  let n = s.items.len()
+  s.items = []
+  s.best = None
+  n
+}
+
+fn rename(it: Item, name: Str) {
+  it.name = name
+}
+
+// ---- Locals ----
+
+// Nothing after the `let`s disturbs the list: they need no reference.
+fn calm(w: World, xs: List[Str], s: Shelf) -> Str {
+  let a = xs[0]
+  let b = xs[2]
+  w.out.print("{a} {b} {longer(a, b)} {a == xs[0]} {a.len() + b.len()}")
+  let first = s.items[0]
+  let tag = s.items[1].tags[0]
+  let note = s.notes[2]
+  let pair = s.pairs[3]
+  let name = pair.0
+  first.size = 9.5
+  w.out.print("{describe(first)} {tag} {note} {pair} {name} {s.pairs[1].0}")
+  for i in 0..xs.len() {
+    let x = xs[i]
+    if x.len() > 100 {
+      return x
+    }
+    for j in 0..s.items.len() {
+      let it = s.items[j]
+      if it.name == x {
+        it.size = it.size * 2.0
+        continue
+      }
+      if j > 100 {
+        break
+      }
+    }
+  }
+  if xs.len() > 1 {
+    let last = xs[xs.len() - 1]
+    return last + a
+  }
+  b
+}
+
+fn locals(w: World) {
+  let xs = [label(1), label(2), label(3)]
+  let all = shelf(4)
+  w.out.print("{calm(w, xs, all)} {calm(w, [label(0), "x", "y"], all)} {all.items[1].size}")
+  // The element is replaced, removed, or the list is emptied.
+  let ys = [label(4), label(5), label(6)]
+  let c = ys[0]
+  ys[0] = label(40)
+  let d = ys[1]
+  ys.pop()
+  ys.pop()
+  let e = ys[0]
+  ys.clear()
+  w.out.print("{c} {d} {e} {ys}")
+  // Through a function, a lambda, a branch that may not run.
+  let zs = [label(7), label(8), label(9), label(10)]
+  let f = zs[0]
+  w.out.print("{drop_first(zs)} {f} {zs[0]}")
+  let g = zs[3]
+  let clear = fn() => zs.clear()
+  if zs.len() > 2 {
+    clear()
+  }
+  w.out.print("{g} {zs}")
+  let vs = [label(11), label(12)]
+  let h = vs[1]
+  if vs.len() > 5 {
+    vs.pop()
+  }
+  vs.sort()
+  vs.reverse()
+  w.out.print("{h} {vs}")
+  // The local the list is read from is given another list.
+  var ws = [label(13)]
+  let i = ws[0]
+  ws = [label(14)]
+  w.out.print("{i} {ws}")
+}
+
+// ---- Fields ----
+
+fn fields(w: World) {
+  // A store of a counted value into the object that was read from.
+  let t = shelf(3)
+  let second = t.items[1]
+  second.name = "renamed"
+  let third = t.items[2]
+  rename(third, "by a function")
+  let kept = t.items[0]
+  let gone = t.items[2].tags
+  w.out.print("{empty(t)} {kept.name} {gone} {t.items} {second.name} {third.name}")
+  // The same with the object replaced inside its owner.
+  let u = shelf(2)
+  let it = u.items[1]
+  let name = it.name
+  let tags = it.tags
+  it.name = "new"
+  it.tags = []
+  u.best = Some(it)
+  let best = u.best
+  u.best = None
+  w.out.print("{name} {tags} {it.name} {best.map(describe)} {u.best.is_none()}")
+  w.out.print("{total(u.items)} {total(u.items)} {u.items[0].size}")
+}
+
+// ---- Operands ----
+
+fn operands(w: World) {
+  let xs = [label(1), label(2), label(3)]
+  // The value on the left is in use while the right side runs.
+  w.out.print("{xs[2] == take(xs)} {xs.len()} {xs[1] + take(xs)} {xs}")
+  let ys = [label(4), label(5), label(6)]
+  w.out.print("{longer(ys[0], take(ys))} {longer(take(ys), ys[0])} {ys}")
+  let zs = [label(7), label(8)]
+  w.out.print("{zs[0]}{take(zs)}{zs[0]}{take(zs)} {zs}")
+  let s = shelf(3)
+  w.out.print(
+    "{describe(s.items[0])} {longer(s.items[1].name, s.items[2].tags[1])} {s.items[0].name < s.items[1].name}",
+  )
+  // The index empties the list that is being read.
+  w.out.print("{s.items[empty(s) - 3].name} {s.items}")
+  let t = shelf(3)
+  let names = [t.items[0].name, t.items[2].name]
+  let again = (t.items[1], t.pairs[1], t.notes[0])
+  w.out.print("{names} {empty(t)} {again.0.name} {again.1} {again.2}")
+}
+
+// ---- Stores ----
+
+fn stores(w: World) {
+  let s = shelf(3)
+  s.items[0] = s.items[2]
+  s.items[1].tags = s.items[2].tags
+  s.items[2].tags[0] = s.items[0].name + "!"
+  s.best = Some(s.items[1])
+  s.pairs[0] = (s.pairs[1].0, s.pairs[2].1)
+  s.notes[1] = s.notes[0]
+  s.notes[0] = None
+  w.out.print("{s.items} {s.best.map(describe)} {s.pairs} {s.notes}")
+  let grid = [[label(1), label(2)], [label(3), label(4)]]
+  grid[0][1] = grid[1][0]
+  grid[1] = grid[0]
+  let row = grid[1]
+  row[0] = "changed"
+  w.out.print("{grid} {same(grid[0], grid[1])}")
+  let before = grid[0]
+  grid[0] = [label(5)]
+  w.out.print("{before} {grid}")
+}
+
+// ---- Patterns ----
+
+fn patterns(w: World) {
+  let s = shelf(4)
+  let seen: List[Str] = []
+  for i in 0..s.notes.len() {
+    match s.notes[i] {
+      Some(text) => {
+        s.notes[i] = None
+        seen.push(text)
+      }
+      None => seen.push("-")
+    }
+  }
+  match s.pairs[2] {
+    (name, n) if empty(s) > n => seen.push("{name} after {n}")
+    (name, _) => seen.push(name)
+  }
+  w.out.print("{seen} {s.notes} {s.items.len()}")
+  let t = shelf(2)
+  let found = match t.items[1].tags[0] {
+    "item-1" => t.items[0].tags.pop()
+    other => Some(other)
+  }
+  w.out.print("{found} {t.items[0].tags}")
+}
+
+// ---- Maps: comparing and printing them runs code of the library ----
+
+fn maps(w: World) {
+  let ms: List[Map[Str, List[Str]]] = [Map.new(), Map.new()]
+  ms[0].set("k", [label(1)])
+  ms[1].set("k", [label(1)])
+  let first = ms[0]
+  let inner = ms[1].get("k")
+  w.out.print("{ms[0] == ms[1]} {first == ms[1]} {first} {inner} {ms[0].get("k") == inner}")
+  ms[1].set("k", [])
+  w.out.print("{inner} {ms[0] == ms[1]} {first.get("k")}")
+}
+
+// ---- Loops: the list a value was read from is made anew each time ----
+
+fn loops(w: World) {
+  var all = ""
+  for i in 0..3 {
+    let xs = [label(i), label(i + 10)]
+    let first = xs[0]
+    let s = shelf(i + 1)
+    let it = s.items[i]
+    all = all + first + it.name + ";"
+  }
+  var n = 0
+  var seen: List[Str] = []
+  while n < 3 {
+    var ys = [label(n), label(n + 20)]
+    let kept = ys[1]
+    ys = [label(99)]
+    seen.push(kept + ys[0])
+    n += 1
+  }
+  w.out.print("{all} {seen}")
+}
+
+fn main(w: World) {
+  loops(w)
+  locals(w)
+  fields(w)
+  operands(w)
+  stores(w)
+  patterns(w)
+  maps(w)
+  let xs = [label(1), label(2)]
+  let get = keep(xs)
+  let one = head(xs)
+  let two = head([(label(3), [label(4)])])
+  xs.clear()
+  w.out.print("{get()} {one} {two} {head([[1.5]])} {xs}")
+}

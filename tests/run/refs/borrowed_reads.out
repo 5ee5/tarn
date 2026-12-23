@@ -1,0 +1,28 @@
+item-0item-0;item-1item-1;item-2item-2; ["item-20item-99", "item-21item-99", "item-22item-99"]
+item-1 item-3 item-1 true 12
+item-0/9.5/2 item-1 Some("item-2") ("item-3", 3) item-3 item-1
+item-0 y item-0 true 7
+item-0/9.5/2 item-1 Some("item-2") ("item-3", 3) item-3 item-1
+item-3item-1 yitem-0 2.0
+item-4 item-5 item-40 []
+item-7 item-7 replaced
+item-10 []
+item-12 ["item-12", "item-11"]
+item-13 ["item-14"]
+3 item-0 ["item-2", "t2"] [] renamed by a function
+item-1 ["item-1", "t1"] new Some("new/1.0/0") true
+2.0 3.0 1.0
+true 2 item-2item-2 ["item-1"]
+item-4 item-5 ["item-4"]
+item-7item-8item-7item-7 []
+item-0/0.0/2 item-1 true
+item-0 []
+["item-0", "item-2"] 3 item-1 ("item-1", 1) Some("item-0")
+[Item(name: "item-2", size: 2.0, tags: ["item-2!", "t2"]), Item(name: "item-1", size: 1.0, tags: ["item-2!", "t2"]), Item(name: "item-2", size: 2.0, tags: ["item-2!", "t2"])] Some("item-1/1.0/2") [("item-1", 2), ("item-1", 1), ("item-2", 2)] [None, Some("item-0"), Some("item-2")]
+[["changed", "item-3"], ["changed", "item-3"]] true
+["changed", "item-3"] [["item-5"], ["changed", "item-3"]]
+["item-0", "-", "item-2", "-", "item-2 after 2"] [None, None, None, None] 0
+Some("t0") ["item-0"]
+true true ["k": ["item-1"]] Some(["item-1"]) true
+Some(["item-1"]) false Some(["item-1"])
+item-1 item-1 ("item-3", ["item-4"]) [1.5] []

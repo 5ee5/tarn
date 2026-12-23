@@ -18,6 +18,7 @@
 //! as many integer results as its result has.
 
 mod func;
+mod quiet;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -205,6 +206,9 @@ struct Gen<'p> {
     descs: HashMap<Ty, DataId>,
     /// For each struct or enum: whether it is an enum that is laid flat.
     flat_adts: Vec<bool>,
+    /// For each function: whether calling it leaves every object holding
+    /// what it holds (`quiet.rs`).
+    quiet: Rc<[bool]>,
     layouts: HashMap<Ty, Rc<Layout>>,
     one_plain: Rc<Layout>,
     one_pointer: Rc<Layout>,
@@ -263,6 +267,7 @@ pub fn compile(
         wrappers: Vec::new(),
         descs: HashMap::new(),
         flat_adts: flat_adts(program),
+        quiet: quiet::functions(program).into(),
         layouts: HashMap::new(),
         one_plain: Rc::new(Layout {
             shape: Shape::One,

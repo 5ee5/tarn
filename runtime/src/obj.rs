@@ -203,7 +203,9 @@ pub const ENUM_FIELDS: usize = 24;
 
 pub static LIVE: Global<i64> = Global::new(0);
 /// Set by `TARN_LEAKS=1`: freed objects are kept and marked, so that any
-/// later use of one is caught.
+/// later use of one is caught. A use that counts stops the program; one
+/// that only reads finds a string of `~` or an empty list, which shows in
+/// what the program prints.
 pub static CHECKING: Global<bool> = Global::new(false);
 
 /// A new object of `size` bytes with one reference.
@@ -424,6 +426,15 @@ unsafe fn release(first: *mut Header) {
             }
             LIVE.set(LIVE.get() - 1);
             if CHECKING.get() {
+                if desc.is_null() {
+                    let s = o as *mut Str;
+                    core::ptr::write_bytes(s.add(1) as *mut u8, b'~', (*s).len);
+                } else if (*desc).kind == LIST {
+                    let list = o as *mut List;
+                    (*list).len = 0;
+                    (*list).cap = 0;
+                    (*list).items = core::ptr::null_mut();
+                }
                 (*o).rc = FREED;
             } else {
                 alloc::free(o as *mut u8);

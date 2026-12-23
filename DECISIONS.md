@@ -882,3 +882,50 @@ of stopping inside Rust. Considered: `filled` itself as the intrinsic (the check
 the count and its message would be written twice, in Rust, for two backends); a
 `List.with_capacity` and the loop of `push` kept (one allocation, but still a call
 and a count for every element).
+
+**D88. A value read out of an object is borrowed where nothing can take it away.**
+`xs[i]` and `p.name` took a reference and gave it back, two count operations for
+every read, because the list may let go of the element while the value is in use
+(`xs[i] = other`, `xs.pop()`). Native code now leaves both out in two places, and
+only when the code itself shows that no object lets go of anything meanwhile:
+
+- an *operand that is used at once*: the object of `p.name` and of `xs[i]`, the
+  operands of an operator and of an interpolation, the arguments of a call to a quiet
+  function, the object and the value of a store, the subject of a `match` without
+  guards, if every operand evaluated after it is quiet;
+- a *local that borrows*: `let a = xs[i]`, where `a` and the local the read starts
+  from are never bound again (`let`, not `var`), and no statement in the rest of the
+  block disturbs.
+
+"Disturbs" (`src/native/quiet.rs`): an assignment to a field or an element whose type
+can hold a counted reference; the two intrinsics that shorten a list; a call of a
+function value; a call of a function that does one of these, found once for the whole
+program over the call graph. Everything else is quiet, also growing a list and giving
+a local a new value. A map compares, prints and hashes through functions of the
+library; if one of them were not quiet nothing would be. Every intrinsic is named in
+the analysis, so that a new one has to be put on one side.
+The rule is about what the code says, never about what it does: `if false { xs.pop() }`
+disturbs. Considered: (1) only the benchmark's shape, `let a = xs[i]` followed by
+reads of fields (it would miss `a.x += b.y` through a quiet function, and the operands,
+which are most reads); (2) following what each store can reach (an alias analysis:
+`ys[0] = v` disturbs `xs` only if `ys` may be `xs`), which finds more and is the kind
+of reasoning the interpreter cannot check; (3) counting lazily at run time (a bit in
+the object that says "borrowed"), which costs every read something. The interpreter is
+unchanged: it has no counts.
+
+**D89. The leak check shows a read of a freed object, and the generator aims at one.**
+`TARN_LEAKS=1` caught a freed object only when it was counted again; code that takes
+no reference where it should then only *reads* the object, which was kept as it was,
+and the program printed the right text. A freed string is now filled with `~` and a
+freed list is empty (SPEC 11). The program generator had the same blind spot from the
+other side: its strings were literals, which are never freed. `clip` now always makes
+a new string, every generated `main` begins with three reads of values that only a
+list or a struct holds, each followed by code that may take the value away, and the
+same shapes come up at random elsewhere. Measured by breaking the analysis in four
+ways and counting how many of 400 generated programs then differ between the
+backends: every function quiet, 211; no store disturbs, 199; operands borrowed
+whatever follows, 108; borrowing from a `var`, 16 (the first three counted before the
+generator learnt to start from a `var`, the fourth after). Before these changes: 0 of
+300 for the first, the only one tried. The four switches were temporary and are not
+in the code.
+
