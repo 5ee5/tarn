@@ -1,0 +1,12 @@
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_later.tarn:9:12
+   |
+ 9 |   let a3 = (a2, a2, a2, a2, a2, a2, a2, a2)
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 10825 parts, and a type may have 10000
+note: a part of the type that was not known becomes known here
+  --> tests/errors/types/type_too_large_later.tarn:10:11
+   |
+10 |   xs.push((1, 2, 3, 4, 5, 6, 7, 8))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^
+note: it is `(A, A, A, A, A, A, A, A)`, where `A` stands for a type of 1353 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`

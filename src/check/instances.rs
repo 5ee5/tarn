@@ -16,11 +16,16 @@
 //!
 //! Finite is not few. What the declarations without type parameters need,
 //! and what that needs in turn, is counted here, and a program with too
-//! many instances or too large a one is refused as well.
+//! many instances or too large a one is refused as well. Too large is also
+//! an instance in which a type has more parts than a type may have: the
+//! body of `fn f[T](x: T)` was checked with `T` as one part, and a tuple of
+//! a thousand `x` in it is a thousand times the size of what `T` is.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::Checker;
+use super::infer::parts_with;
+use super::large::brief;
 use crate::diag::Diagnostic;
 use crate::hir::{Adt, AdtKind, ExprKind, FnId, Program};
 use crate::source::Span;
@@ -63,6 +68,25 @@ struct Site {
     how: How,
 }
 
+/// A type with type parameters in it, in a function or of a field: in an
+/// instance it has `fixed` parts and, for each parameter, those of the type
+/// argument `times` over.
+struct Grows {
+    fixed: usize,
+    times: Vec<usize>,
+    span: Span,
+    of: Of,
+}
+
+/// What a type that grows is the type of.
+#[derive(Clone, Copy)]
+enum Of {
+    Expr,
+    /// A local, a parameter or the result of the function at the span.
+    Function,
+    Field,
+}
+
 struct Arrow {
     from: usize,
     to: usize,
@@ -81,6 +105,11 @@ struct Graph<'p> {
     /// Where the sites of each function and type begin and end.
     fn_sites: Vec<(usize, usize)>,
     adt_sites: Vec<(usize, usize)>,
+    /// The types of each function and type that are the largest for some
+    /// type arguments: the others are smaller than one of these whatever
+    /// the arguments.
+    fn_types: Vec<Vec<Grows>>,
+    adt_types: Vec<Vec<Grows>>,
     /// The arrows that leave each point.
     out: Vec<Vec<usize>>,
     /// For each type parameter of each struct and enum: whether a
@@ -279,6 +308,70 @@ fn count_parts(ty: &Ty, most: usize, n: &mut usize) {
     }
 }
 
+/// Notes a type of a function or a type declaration with `params` type
+/// parameters, if its size depends on what stands for them and none of
+/// `largest` is at least as large for all arguments.
+fn note_type(
+    largest: &mut Vec<Grows>,
+    times: &mut Vec<usize>,
+    params: usize,
+    ty: &Ty,
+    span: Span,
+    of: Of,
+) {
+    fn count(ty: &Ty, fixed: &mut usize, times: &mut [usize]) {
+        match ty {
+            Ty::Param(p, _) => match times.get_mut(*p as usize) {
+                Some(n) => *n += 1,
+                None => *fixed += 1,
+            },
+            Ty::List(t) => {
+                *fixed += 1;
+                count(t, fixed, times);
+            }
+            Ty::Tuple(ts) | Ty::Adt(_, _, ts) => {
+                *fixed += 1;
+                ts.iter().for_each(|t| count(t, fixed, times));
+            }
+            Ty::Fn(ps, r) => {
+                *fixed += 1;
+                ps.iter().for_each(|t| count(t, fixed, times));
+                count(r, fixed, times);
+            }
+            _ => *fixed += 1,
+        }
+    }
+    // A parameter by itself is as large as its argument, which is counted
+    // with the arguments.
+    if !matches!(ty, Ty::List(_) | Ty::Tuple(_) | Ty::Fn(..) | Ty::Adt(..)) {
+        return;
+    }
+    // `times` is only room to count in, kept from one type to the next.
+    let mut fixed = 0;
+    times.clear();
+    times.resize(params, 0);
+    count(ty, &mut fixed, times);
+    if times.iter().all(|n| *n == 0) {
+        return;
+    }
+    let covers = |a: (usize, &[usize]), b: (usize, &[usize])| {
+        a.0 >= b.0 && a.1.iter().zip(b.1).all(|(x, y)| x >= y)
+    };
+    if largest
+        .iter()
+        .any(|g| covers((g.fixed, &g.times), (fixed, times)))
+    {
+        return;
+    }
+    largest.retain(|g| !covers((fixed, times), (g.fixed, &g.times)));
+    largest.push(Grows {
+        fixed,
+        times: times.clone(),
+        span,
+        of,
+    });
+}
+
 /// Whether the types have more than `most` parts together.
 fn larger_than(args: &[Ty], most: usize) -> bool {
     let mut n = 0;
@@ -286,15 +379,6 @@ fn larger_than(args: &[Ty], most: usize) -> bool {
         count_parts(t, most, &mut n);
     }
     n > most
-}
-
-/// A text for a message, cut where it gets long.
-fn brief(text: String, most: usize) -> String {
-    if text.chars().count() <= most {
-        return text;
-    }
-    let cut: String = text.chars().take(most).collect();
-    format!("{cut}...")
 }
 
 impl<'p> Graph<'p> {
@@ -318,6 +402,8 @@ impl<'p> Graph<'p> {
             adt_base,
             fn_sites: Vec::with_capacity(program.fns.len()),
             adt_sites: Vec::with_capacity(program.adts.len()),
+            fn_types: Vec::with_capacity(program.fns.len()),
+            adt_types: Vec::with_capacity(program.adts.len()),
             out: vec![Vec::new(); points],
             described: described(program),
         };
@@ -394,6 +480,8 @@ impl<'p> Graph<'p> {
             let user = Owner::Fn(FnId(index as u32));
             let mut seen: HashSet<Ty> = HashSet::new();
             let mut sites = Vec::new();
+            let params = f.type_params.len();
+            let (mut largest, mut room) = (Vec::new(), Vec::new());
             let mut hold = |ty: &Ty, span: Span, sites: &mut Vec<Site>| {
                 each_described(ty, &described, &mut seen, &mut |id, args| {
                     if !args.is_empty() {
@@ -441,6 +529,9 @@ impl<'p> Graph<'p> {
                         _ => {}
                     }
                     hold(&e.ty, e.span, &mut sites);
+                    if params > 0 {
+                        note_type(&mut largest, &mut room, params, &e.ty, e.span, Of::Expr);
+                    }
                 });
             }
             for ty in f
@@ -451,16 +542,23 @@ impl<'p> Graph<'p> {
                 .chain([&f.ret])
             {
                 hold(ty, f.span, &mut sites);
+                if params > 0 {
+                    note_type(&mut largest, &mut room, params, ty, f.span, Of::Function);
+                }
             }
             self.sites.append(&mut sites);
             self.fn_sites.push((first, self.sites.len()));
+            self.fn_types.push(largest);
         }
         for (index, adt) in program.adts.iter().enumerate() {
             let first = self.sites.len();
             let id = AdtId(index as u32);
             let user = Owner::Adt(id);
             let mut seen: HashSet<Ty> = HashSet::new();
+            let (mut largest, mut room) = (Vec::new(), Vec::new());
             for (ty, span) in fields(adt) {
+                let params = adt.type_params.len();
+                note_type(&mut largest, &mut room, params, ty, span, Of::Field);
                 each_described(ty, &described, &mut seen, &mut |used, args| {
                     if !args.is_empty() {
                         self.sites.push(Site {
@@ -491,6 +589,7 @@ impl<'p> Graph<'p> {
                 }
             }
             self.adt_sites.push((first, self.sites.len()));
+            self.adt_types.push(largest);
         }
         self.described = described;
     }
@@ -610,6 +709,14 @@ impl<'p> Graph<'p> {
                 Cycle { arrows, growing }
             })
             .collect()
+    }
+
+    /// Whether a function or type is declared in the standard library.
+    fn is_std(&self, cx: &Checker, owner: Owner) -> bool {
+        match owner {
+            Owner::Fn(f) => self.program.fns[f.0 as usize].is_std,
+            Owner::Adt(a) => cx.modules[self.program.adts[a.0 as usize].module as usize].is_std,
+        }
     }
 
     fn is_lambda(&self, owner: Owner) -> bool {
@@ -850,8 +957,9 @@ impl<'p> Graph<'p> {
         struct Instance {
             owner: Owner,
             args: Vec<Ty>,
-            /// The instance that needs this one.
-            from: Option<usize>,
+            /// The instance that needs this one, and the place where it
+            /// does.
+            from: Option<(usize, Span)>,
         }
         let program = self.program;
         let mut made: Vec<Instance> = Vec::new();
@@ -870,44 +978,181 @@ impl<'p> Graph<'p> {
         let mut seen: HashSet<(Owner, Vec<Ty>)> = HashSet::new();
         let mut count = 0;
         let mut at = 0;
+        // The way to an instance, from a declaration without parameters.
+        let way_to = |made: &[Instance], at: usize| {
+            let mut way = Vec::new();
+            let mut back = Some(at);
+            while let Some(i) = back {
+                way.push((made[i].owner, made[i].args.clone()));
+                back = made[i].from.map(|(i, _)| i);
+            }
+            way.reverse();
+            way
+        };
         while at < made.len() {
+            // The parts of each type argument: no more than `MAX_PARTS`
+            // together, or the instance would not have been made.
+            let sizes: Vec<usize> = made[at]
+                .args
+                .iter()
+                .map(|t| {
+                    let mut n = 0;
+                    count_parts(t, MAX_PARTS, &mut n);
+                    n
+                })
+                .collect();
             for s in self.sites_of(made[at].owner) {
                 let site = &self.sites[s];
-                let args: Vec<Ty> = site.args.iter().map(|t| t.subst(&made[at].args)).collect();
-                let key = (site.used, args);
-                if seen.contains(&key) {
-                    continue;
+                // Counted before they are made: the arguments here can
+                // have as many parts as those of this instance for each
+                // part they are written with.
+                let mut parts = 0;
+                for t in &site.args {
+                    parts_with(t, &sizes, MAX_PARTS, &mut parts);
                 }
-                let too_large = larger_than(&key.1, MAX_PARTS);
-                count += 1;
-                if too_large || count > MAX_INSTANCES {
-                    // The way here, from a declaration without parameters.
-                    let mut way = Vec::new();
-                    let mut back = Some(at);
-                    while let Some(i) = back {
-                        way.push((made[i].owner, made[i].args.as_slice()));
-                        back = made[i].from;
+                let too_large = parts > MAX_PARTS;
+                if !too_large {
+                    let args: Vec<Ty> = site.args.iter().map(|t| t.subst(&made[at].args)).collect();
+                    let key = (site.used, args);
+                    if seen.contains(&key) {
+                        continue;
                     }
-                    way.reverse();
-                    return Some(self.report_too_much(cx, site, &way, too_large));
+                    count += 1;
+                    if count <= MAX_INSTANCES {
+                        made.push(Instance {
+                            owner: key.0,
+                            args: key.1.clone(),
+                            from: Some((at, site.span)),
+                        });
+                        seen.insert(key);
+                        continue;
+                    }
                 }
-                made.push(Instance {
-                    owner: key.0,
-                    args: key.1.clone(),
-                    from: Some(at),
-                });
-                seen.insert(key);
+                let way = way_to(&made, at);
+                return Some(self.report_too_much(cx, site, &way, too_large));
+            }
+            // What the instance uses is no larger than it may be. Its own
+            // types are looked at after that, so that a type argument that
+            // is too large is reported as that.
+            let largest = match made[at].owner {
+                Owner::Fn(f) => &self.fn_types[f.0 as usize],
+                Owner::Adt(a) => &self.adt_types[a.0 as usize],
+            };
+            for grows in largest {
+                let parts = grows.fixed
+                    + (grows.times.iter().zip(&sizes))
+                        .map(|(times, size)| times * size)
+                        .sum::<usize>();
+                if parts > MAX_PARTS {
+                    // A type of the standard library is not for its user
+                    // to change: the place is where the library was
+                    // entered, as for an error when the program runs.
+                    let mut entered = None;
+                    let mut inner = at;
+                    while self.is_std(cx, made[inner].owner) {
+                        let Some((outer, span)) = made[inner].from else {
+                            break;
+                        };
+                        if !self.is_std(cx, made[outer].owner) {
+                            entered = Some(span);
+                            break;
+                        }
+                        inner = outer;
+                    }
+                    let way = way_to(&made, at);
+                    return Some(self.report_too_wide(cx, grows, parts, &sizes, &way, entered));
+                }
             }
             at += 1;
         }
         None
     }
 
+    /// The error for a type that has too many parts in an instance, the
+    /// last of `way`.
+    fn report_too_wide(
+        &self,
+        cx: &Checker,
+        grows: &Grows,
+        parts: usize,
+        sizes: &[usize],
+        way: &[(Owner, Vec<Ty>)],
+        entered: Option<Span>,
+    ) -> Diagnostic {
+        let message = match (entered, grows.of) {
+            (Some(_), _) => "a type gets too large in the standard library",
+            (None, Of::Expr) => "the type of this expression gets too large",
+            (None, Of::Function) => "a type of this function gets too large",
+            (None, Of::Field) => "the type of a field gets too large here",
+        };
+        // `where `T` has 8191`, for the parameters the type has in it.
+        let owner = way.last().map(|(owner, _)| *owner);
+        let names = owner.map_or(&[][..], |owner| self.params(owner));
+        let inside: Vec<String> = (names.iter().zip(sizes).zip(&grows.times))
+            .filter(|(_, times)| **times > 0)
+            .map(|((name, size), _)| format!("`{name}` has {size}"))
+            .collect();
+        let given = match inside.len() {
+            0 => String::new(),
+            1 => format!(" where {}", inside[0]),
+            n if n <= 3 => format!(
+                " where {} and {}",
+                inside[..n - 1].join(", "),
+                inside[n - 1]
+            ),
+            _ => String::new(),
+        };
+        let span = entered.unwrap_or(grows.span);
+        let mut d = Diagnostic::error(span, message).label(format!(
+            "{parts} parts{given}, and a type may have {MAX_PARTS}"
+        ));
+        let (mut story, more) = self.story(cx, way, 4);
+        if !story.is_empty() {
+            story.push_str(&match more {
+                0 => ", in which the type is this large".to_string(),
+                1 => ", and so on for 1 more step to the one in which the type is this large"
+                    .to_string(),
+                _ => format!(
+                    ", and so on for {more} more steps to the one in which the type is this large"
+                ),
+            });
+            d = d.note(story);
+        }
+        d.help("the code of a generic function and the fields of a generic type are checked once and used with every list of type arguments, each time with the arguments in place of the type parameters; use it with a smaller type, or hold the values in a type that does not grow, such as a `List`")
+    }
+
+    /// How it came to an instance: the first `most` steps of the way, while
+    /// they can be read, and the number of steps that are left out.
+    fn story(&self, cx: &Checker, way: &[(Owner, Vec<Ty>)], most: usize) -> (String, usize) {
+        let named: Vec<String> = way
+            .iter()
+            .filter(|(owner, _)| !self.is_lambda(*owner))
+            .map(|(owner, args)| {
+                if larger_than(args, 60) {
+                    format!("{}[...]", self.name(*owner))
+                } else {
+                    brief(self.show(cx, *owner, args, &[]), 60)
+                }
+            })
+            .collect();
+        let told = named.len().min(most);
+        let mut story = String::new();
+        for (i, instance) in named.iter().take(told).enumerate() {
+            story.push_str(match i {
+                0 => "",
+                1 => " needs ",
+                _ => ", which needs ",
+            });
+            story.push_str(&format!("`{instance}`"));
+        }
+        (story, named.len() - told)
+    }
+
     fn report_too_much(
         &self,
         cx: &Checker,
         site: &Site,
-        way: &[(Owner, &[Ty])],
+        way: &[(Owner, Vec<Ty>)],
         too_large: bool,
     ) -> Diagnostic {
         let used = if self.is_lambda(site.used) {
@@ -930,32 +1175,14 @@ impl<'p> Graph<'p> {
             )
             .label(format!("one more of {used} is needed here"))
         };
-        // How it came to this: the first steps of the way, while they can
-        // be read.
-        let named: Vec<String> = way
+        // Where there are too many, the way to one of them says little.
+        let (mut story, more) = self.story(cx, way, if too_large { 4 } else { 2 });
+        let told = way
             .iter()
             .filter(|(owner, _)| !self.is_lambda(*owner))
-            .map(|(owner, args)| {
-                if larger_than(args, 60) {
-                    format!("{}[...]", self.name(*owner))
-                } else {
-                    brief(self.show(cx, *owner, args, &[]), 60)
-                }
-            })
-            .collect();
-        // Where there are too many, the way to one of them says little.
-        let told = named.len().min(if too_large { 4 } else { 2 });
-        let mut story = String::new();
-        for (i, instance) in named.iter().take(told).enumerate() {
-            story.push_str(match i {
-                0 => "",
-                1 => " needs ",
-                _ => ", which needs ",
-            });
-            story.push_str(&format!("`{instance}`"));
-        }
-        if named.len() > told {
-            let more = named.len() - told;
+            .count()
+            - more;
+        if more > 0 {
             let steps = if more == 1 { "step" } else { "steps" };
             story.push_str(&format!(
                 ", and so on for {more} more {steps} to this place"

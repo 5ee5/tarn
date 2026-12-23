@@ -1,0 +1,10 @@
+tuples true 20476 1
+calls true 20476
+structs true 1
+enums true left
+options true false
+lists 1 1 14330
+maps 1 true
+lambdas true
+patterns true 5116
+instances 20476 6

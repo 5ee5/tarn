@@ -6,7 +6,7 @@ mod support;
 
 use std::path::Path;
 
-use support::{tarn_files, verify};
+use support::{large, tarn_files, verify};
 use tarn::check;
 use tarn::diag;
 use tarn::source::SourceMap;
@@ -346,6 +346,127 @@ fn a_program_may_not_need_too_many_or_too_large_instances() {
         &bits(17),
         "this program needs more than 100000 instances of generic functions and types",
     );
+}
+
+/// SPEC 16: a type has at most 10,000 parts, wherever it comes from; 10,000
+/// are fine and 10,001 are an error.
+#[test]
+fn a_type_may_have_ten_thousand_parts() {
+    // Written: a tuple is one part more than its elements.
+    let written = |n: usize| format!("fn f(x: ({})) {{}}\n", vec!["Int"; n].join(", "));
+    accepts(&written(9_999));
+    let got = errors(&written(10_000));
+    assert!(got.contains("error: this type is too large"), "{got}");
+    assert!(
+        got.contains("10001 parts, and a type may have 10000"),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+
+    // Of an expression: `t` has 9998 parts, 8191 and 1806 and one.
+    let around = |value: &str| {
+        format!(
+            "fn main() {{\n{}  let t = (a12, a9, a8, a7, a3, 1, 2)\n  let all = {value}\n}}\n",
+            large::doubling(12)
+        )
+    };
+    accepts(&around("Some([t])"));
+    let got = errors(&around("Some(Some([t]))"));
+    assert!(
+        got.contains("error: the type of this expression is too large"),
+        "{got}"
+    );
+    assert!(
+        got.contains("10001 parts, and a type may have 10000"),
+        "{got}"
+    );
+    assert!(
+        got.contains("it is `A?`, where `A` stands for a type of 10000 parts"),
+        "{got}"
+    );
+
+    // In an instance: `[x]` is a `List[T]`, one part more than `T` is.
+    let instance = |value: &str| {
+        format!(
+            "fn one[T](x: T) -> Int {{\n  let xs = [x]\n  xs.len()\n}}\n\nfn main() -> Int {{\n{}  let t = (a12, a9, a8, a7, a3, 1, 2)\n  one({value})\n}}\n",
+            large::doubling(12)
+        )
+    };
+    accepts(&instance("[t]"));
+    let got = errors(&instance("Some([t])"));
+    assert!(
+        got.contains("error: the type of this expression gets too large"),
+        "{got}"
+    );
+    assert!(
+        got.contains("10001 parts where `T` has 10000, and a type may have 10000"),
+        "{got}"
+    );
+    assert!(
+        got.contains("`main` needs `one[...]`, in which the type is this large"),
+        "{got}"
+    );
+
+    // A type of the library is no place for an error about the program:
+    // the map here is a type of 10,000 parts, and making it from its
+    // entries takes a list of them, which is one more.
+    let got = errors(&around("[1: t]"));
+    assert!(
+        got.contains("error: a type gets too large in the standard library\n  --> test.tarn:"),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+    accepts(&around("[1: a12]"));
+}
+
+/// The known gap that SPEC 16 closes: a type that doubles at every step
+/// took the checker's time and memory, doubling as well. Each program here
+/// does it in another way, and each gets one short error at once.
+#[test]
+fn types_that_grow_at_every_step_are_refused_quickly() {
+    for (name, text) in large::growing().into_iter().chain(large::wide()) {
+        let start = std::time::Instant::now();
+        let got = errors(&text);
+        let taken = start.elapsed();
+        assert_eq!(got.matches("error:").count(), 1, "{name}:\n{got}");
+        // What is only expected is not the type of anything: the error
+        // is that the argument is not of it, and the message stays short.
+        if name != "a type that is only expected" {
+            assert!(got.contains("too large"), "{name}:\n{got}");
+            // `a type may have 10000`, or `more than 10000 parts` where
+            // it is the type arguments of an instance.
+            assert!(got.contains("10000"), "{name}:\n{got}");
+        }
+        assert!(got.len() < 2_500, "{name}: {} bytes\n{got}", got.len());
+        // A twentieth of a second as it is, for the slowest of them.
+        assert!(taken.as_secs() < 10, "{name}: {taken:?}");
+    }
+
+    // Two places are two errors, and what is made of them is none.
+    let twice = format!(
+        "fn main() {{\n{}  let b = (a13, a12)\n  let c = (a11, a12, a12)\n}}\n",
+        large::doubling(13)
+    );
+    let got = errors(&twice);
+    assert_eq!(got.matches("error:").count(), 2, "{got}");
+    assert!(got.contains("let a13 = (a12, a12)"), "{got}");
+    assert!(got.contains("let c = (a11, a12, a12)"), "{got}");
+
+    // Unknowns that become known one after the other, each in many types:
+    // every binding is one step for each type it is in, not a walk through
+    // each of them.
+    let mut text = String::from("fn main() {\n  let a0 = 0\n");
+    for i in 1..=600 {
+        text += &format!("  let a{i} = (None, a{})\n", i - 1);
+    }
+    for i in 1..=600 {
+        text += &format!("  let b{i}: Int? = a{i}.0\n");
+    }
+    text += "}\n";
+    let start = std::time::Instant::now();
+    accepts(&text);
+    // A second as it is; four with the walk.
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 /// The rule about instances looks at every type of every expression. It

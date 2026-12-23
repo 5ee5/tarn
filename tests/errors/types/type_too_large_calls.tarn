@@ -1,0 +1,12 @@
+// The same growth inside one expression: every call of `pair` doubles what
+// its type argument is, and none of the calls is checked before its
+// argument. The error is at the call that makes it too large, and the calls
+// around that one have no more to say.
+fn pair[T](x: T) -> (T, T) => (x, x)
+
+fn main(w: World) {
+  let all = pair(
+    pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(1))))))))))))))),
+  )
+  w.out.print("{all == all}")
+}

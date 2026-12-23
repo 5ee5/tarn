@@ -1,0 +1,33 @@
+// What a pattern takes apart has a type too, and the fields of a variant can
+// be larger than the type they are fields of: each `next` here is of a
+// `Step` of eight times the one before.
+enum Step[T] {
+  More(fn() -> Step[(T, T, T, T, T, T, T, T)], T)
+  Done
+}
+
+fn count(step: Step[Int]) -> Int {
+  match step {
+    More(next, _) => match next() {
+      More(next, _) => match next() {
+        More(next, _) => match next() {
+          More(next, _) => match next() {
+            More(next, _) => match next() {
+              More(next, _) => 6
+              Done => 5
+            }
+            Done => 4
+          }
+          Done => 3
+        }
+        Done => 2
+      }
+      Done => 1
+    }
+    Done => 0
+  }
+}
+
+fn main(w: World) {
+  w.out.print("{count(Done)}")
+}

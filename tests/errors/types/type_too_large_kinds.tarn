@@ -1,0 +1,31 @@
+// A type gets too large in whatever holds two types: a struct, an enum, a
+// result, a map, a function, and a tuple inside an option or a list. `q` has
+// 6437 parts, and each line after it is one place and one error.
+struct Both[A, B] {
+  a: A
+  b: B
+}
+
+enum Either[A, B] {
+  Left(A)
+  Right(B)
+}
+
+fn between[A, B](a: A, b: B) -> fn(A) -> B => fn(x) => b
+
+fn main(w: World) {
+  let x0 = (1, 2)
+  let x1 = (x0, x0, x0, x0, x0, x0, x0, x0)
+  let x2 = (x1, x1, x1, x1, x1, x1, x1, x1)
+  let x3 = (x2, x2, x2, x2, x2, x2, x2, x2)
+  let q = (x3, x3, x3, x3)
+  let left = w.args.len() > 1
+  let a_struct = Both(a: q, b: q)
+  let an_enum = if left { Left(q) } else { Right(q) }
+  let a_result = if left { Err(q) } else { Ok(q) }
+  let a_map = [q: q]
+  let a_function = between(q, q)
+  let an_option = Some((q, q))
+  let a_list = [(q, q)]
+  w.out.print("{a_list.len()}")
+}

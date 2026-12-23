@@ -15,7 +15,7 @@ mod support;
 
 use std::path::Path;
 
-use support::{Rng, fuzz, generic, programs, rounds, tarn_files, verify};
+use support::{Rng, fuzz, generic, large, programs, rounds, tarn_files, verify};
 use tarn::check;
 use tarn::diag;
 use tarn::fmt;
@@ -608,6 +608,77 @@ fn generic_recursion_is_refused_exactly_when_it_is_endless() {
     assert!(
         endless * 5 >= finite && finite * 5 >= endless,
         "{endless} endless families and {finite} finite ones"
+    );
+}
+
+/// A type may have 10,000 parts (SPEC 16), and it gets there without any
+/// recursion, by bindings that are each made of the one before. The
+/// generator counts the parts of every type it makes; the checker must
+/// accept the program if none is too large, and otherwise have one error,
+/// for a type of the size that the generator found, and say so shortly. The
+/// watchdog of `fuzz` sees to it that it does not take long either: the
+/// last type of some of these programs would have millions of parts.
+#[test]
+fn a_type_is_too_large_exactly_when_it_has_too_many_parts() {
+    let counts = std::sync::Mutex::new((0u64, 0u64));
+    fuzz(
+        "large types",
+        rounds(300),
+        |seed| {
+            let (text, over) = large::chain(&mut Rng::new(seed));
+            let over: Vec<String> = over.iter().map(|n| n.to_string()).collect();
+            format!("// too large: {}\n{text}", over.join(" "))
+        },
+        |text| {
+            // A shrunk input has lost its first line, or its meaning.
+            let Some((over, _)) = text
+                .strip_prefix("// too large:")
+                .and_then(|rest| rest.split_once('\n'))
+            else {
+                return;
+            };
+            let over: Vec<usize> = over
+                .split_whitespace()
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            let mut map = SourceMap::new();
+            let mut checked = check::check(&mut map, "chain.tarn", text, &|_| None);
+            let rendered = diag::render_all(&checked.diags, &map, false);
+            if over.is_empty() {
+                assert!(
+                    rendered.is_empty(),
+                    "no type is too large, but there are errors:\n{rendered}"
+                );
+                verify(&mut checked.program).expect("a checked program is complete");
+                counts.lock().unwrap().0 += 1;
+                return;
+            }
+            assert_eq!(
+                checked.diags.len(),
+                1,
+                "one type is the first that is too large:\n{rendered}"
+            );
+            assert!(checked.diags[0].message.contains("too large"), "{rendered}");
+            let named = over.iter().any(|n| {
+                if *n > 1_000_000 {
+                    rendered.contains(" more than 1000000 parts, and a type may have 10000")
+                } else {
+                    rendered.contains(&format!(" {n} parts, and a type may have 10000"))
+                }
+            });
+            assert!(
+                named,
+                "the type that is too large has one of {over:?} parts:\n{rendered}"
+            );
+            assert!(rendered.len() < 2_500, "{} bytes", rendered.len());
+            counts.lock().unwrap().1 += 1;
+        },
+    );
+    // The test is worth something only if both kinds come up.
+    let (fine, too_large) = *counts.lock().unwrap();
+    assert!(
+        fine * 4 >= too_large && too_large * 4 >= fine,
+        "{fine} programs without a type that is too large and {too_large} with one"
     );
 }
 

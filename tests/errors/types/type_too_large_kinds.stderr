@@ -1,0 +1,65 @@
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_kinds.tarn:23:18
+   |
+23 |   let a_struct = Both(a: q, b: q)
+   |                  ^^^^^^^^^^^^^^^^ 12875 parts, and a type may have 10000
+note: it is `Both[A, A]`, where `A` stands for a type of 6437 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_kinds.tarn:24:27
+   |
+24 |   let an_enum = if left { Left(q) } else { Right(q) }
+   |                           ^^^^^^^ 12875 parts, and a type may have 10000
+note: a part of the type that was not known becomes known here
+  --> tests/errors/types/type_too_large_kinds.tarn:24:50
+   |
+24 |   let an_enum = if left { Left(q) } else { Right(q) }
+   |                                                  ^
+note: it is `Either[A, A]`, where `A` stands for a type of 6437 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_kinds.tarn:25:28
+   |
+25 |   let a_result = if left { Err(q) } else { Ok(q) }
+   |                            ^^^^^^ 12875 parts, and a type may have 10000
+note: a part of the type that was not known becomes known here
+  --> tests/errors/types/type_too_large_kinds.tarn:25:47
+   |
+25 |   let a_result = if left { Err(q) } else { Ok(q) }
+   |                                               ^
+note: it is `Result[A, A]`, where `A` stands for a type of 6437 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_kinds.tarn:26:15
+   |
+26 |   let a_map = [q: q]
+   |               ^^^^^^ 12875 parts, and a type may have 10000
+note: it is `Map[A, A]`, where `A` stands for a type of 6437 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_kinds.tarn:27:20
+   |
+27 |   let a_function = between(q, q)
+   |                    ^^^^^^^^^^^^^ 12875 parts, and a type may have 10000
+note: it is `fn(A) -> A`, where `A` stands for a type of 6437 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_kinds.tarn:28:24
+   |
+28 |   let an_option = Some((q, q))
+   |                        ^^^^^^ 12875 parts, and a type may have 10000
+note: it is `(A, A)`, where `A` stands for a type of 6437 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_kinds.tarn:29:17
+   |
+29 |   let a_list = [(q, q)]
+   |                 ^^^^^^ 12875 parts, and a type may have 10000
+note: it is `(A, A)`, where `A` stands for a type of 6437 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`

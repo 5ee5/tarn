@@ -1052,7 +1052,7 @@ operand about every later one, 21 s for that string; it is one pass now.
 
 **D95. What a second reader found in the licence and CI commit and in `tarn run`, and
 what was done about each.** D78's commit had no second reader until now (the one of
-the benchmark commit read it too; what it found in the Lox programs is D96).
+the benchmark commit read it too; what it found in the Lox programs is D97).
 
 - *The cases the `aetheros` suite leaves out were printed where nobody sees them*: with
   `println!` inside a passing test, which `cargo test` keeps to itself, in CI too. D78
@@ -1097,3 +1097,29 @@ matches `grammar.js` are not checked by CI (they need the tree-sitter tool, D67)
 with standard output and standard error in one file, where the error line lands among
 200,000 lines of output differs between the backends (their buffers differ; each
 stream by itself is the same).
+
+**D96. A type has at most 10,000 parts, wherever it comes from.** Thirty bindings that
+each pair the one before make a type of 2^31 parts without any recursion, and the
+checker, which holds a type as a tree, built it until the memory was gone: 22 such
+bindings took 19 s and 4.3 GB, 24 did not end in 16 GB. Now every written type, the
+type of every expression, binding, lambda parameter and result, and of what a pattern
+matches is counted when it is checked, and more than 10,000 parts is a compile error
+at that place, the same for `check`, `run` and `build` (SPEC 16). The number is the one
+the type arguments of an instance already had, so that there is one size for a type.
+An unknown counts as one part until it is known; the types that still have unknowns
+are watched, each with its number of parts and each unknown with the types it is in
+and how many times, so that a binding adds to the numbers without going through any
+type, and the place whose type gets too large is named with the place that made it so.
+The unknown is given up as an error type, which ends the growth and the messages after
+it: one error for a place. A declared type with type arguments in place is not built
+where it would be too large (unknowns bound to the arguments stand in), and a message
+shows 240 characters of a type and its size. The same number holds for the types
+inside an instance, which are those of the generic declaration with the arguments in
+place: a function that pairs its parameter 9,000 times passed the checker and ran on
+the interpreter while the machine code took 11 GB and died. Considered: counting only
+at the end of a body (the tree is built by then); going through the watched types
+again at every binding (tried: cubic, 89 s where it was 12); a larger limit for the
+types inside instances (two numbers, and the machine code pays by the same count); a
+limit on all the parts of a program together (it would end the quadratic cases that
+are left, and is a rule that ordinary programs would have to know). Checking
+`apps/lox/lox.tarn` takes 1.5 to 2% longer (0.4 ms of 22).

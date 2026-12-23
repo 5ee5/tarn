@@ -1,0 +1,10 @@
+error: expected `(((((Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, ...`, found `Int`
+  --> tests/errors/types/type_too_large_expected.tarn:11:26
+   |
+11 |   w.out.print("{both(a4, 5)}")
+   |                          ^ this argument is `Int`
+note: `both` is declared here
+  --> tests/errors/types/type_too_large_expected.tarn:3:4
+   |
+ 3 | fn both[T](x: T, y: (T, T, T, T, T, T, T, T)) -> Int => 0
+   |    ^^^^

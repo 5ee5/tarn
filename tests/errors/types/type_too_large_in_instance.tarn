@@ -1,0 +1,17 @@
+// `spread` is checked once, with `T` as one part, and nothing in it is
+// large. In the instance that `main` needs, `T` is a type of 585 parts and
+// `c` one of 42193 (SPEC 16).
+fn spread[T](x: T) -> Int {
+  let a = (x, x, x, x, x, x, x, x)
+  let b = (a, a, a)
+  let c = (b, b, b)
+  0
+}
+
+fn main(w: World) {
+  let a0 = 1
+  let a1 = (a0, a0, a0, a0, a0, a0, a0, a0)
+  let a2 = (a1, a1, a1, a1, a1, a1, a1, a1)
+  let a3 = (a2, a2, a2, a2, a2, a2, a2, a2)
+  w.out.print("{spread(1) + spread(a3)}")
+}

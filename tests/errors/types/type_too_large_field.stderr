@@ -1,0 +1,7 @@
+error: the type of a field gets too large here
+ --> tests/errors/types/type_too_large_field.tarn:5:3
+  |
+5 |   Many(List[((T, T, T, T), (T, T, T, T), (T, T, T, T), (T, T, T, T))])
+  |   ^^^^ 74902 parts where `T` has 4681, and a type may have 10000
+note: `main` needs `Seen[...]`, in which the type is this large
+help: the code of a generic function and the fields of a generic type are checked once and used with every list of type arguments, each time with the arguments in place of the type parameters; use it with a smaller type, or hold the values in a type that does not grow, such as a `List`

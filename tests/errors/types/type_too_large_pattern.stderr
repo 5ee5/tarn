@@ -1,0 +1,7 @@
+error: the type of what this pattern matches is too large
+  --> tests/errors/types/type_too_large_pattern.tarn:15:18
+   |
+15 |             More(next, _) => match next() {
+   |                  ^^^^ 37451 parts, and a type may have 10000
+note: it is `fn() -> Step[(A, A, A, A, A, A, A, A)]`, where `A` stands for a type of 4681 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`

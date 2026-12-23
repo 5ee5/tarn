@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod generic;
+pub mod large;
 pub mod programs;
 pub mod skip;
 pub mod typed;
@@ -247,6 +248,18 @@ pub fn verify(program: &mut tarn::hir::Program) -> Result<(), String> {
         }
     }
 
+    // No type has more parts than a type may have (SPEC 16), also where
+    // nothing in the source has that type.
+    fn parts(t: &Ty) -> usize {
+        1 + match t {
+            Ty::List(t) => parts(t),
+            Ty::Tuple(ts) | Ty::Adt(_, _, ts) => ts.iter().map(parts).sum(),
+            Ty::Fn(ps, r) => ps.iter().map(parts).sum::<usize>() + parts(r),
+            _ => 0,
+        }
+    }
+    let fits = |t: &Ty| parts(t) <= large::MAX_PARTS;
+
     let shapes: Vec<(usize, usize, bool)> = program
         .fns
         .iter()
@@ -266,6 +279,9 @@ pub fn verify(program: &mut tarn::hir::Program) -> Result<(), String> {
         if !f.param_types.iter().all(known) || !known(&f.ret) {
             bad("unknown type in the signature".to_string());
         }
+        if !f.param_types.iter().all(fits) || !fits(&f.ret) {
+            bad("a type in the signature is too large".to_string());
+        }
         // A function without a body is built into the backends and has no
         // locals at all.
         if f.body.is_some()
@@ -277,12 +293,25 @@ pub fn verify(program: &mut tarn::hir::Program) -> Result<(), String> {
             if !known(&l.ty) {
                 bad(format!("local `{}` has the type `{}`", l.name, l.ty));
             }
+            if !fits(&l.ty) {
+                bad(format!(
+                    "local `{}` has a type of {} parts",
+                    l.name,
+                    parts(&l.ty)
+                ));
+            }
         }
         let locals = f.locals.len() as u32;
         if let Some(body) = &mut f.body {
             body.walk_mut(&mut |e| {
                 if !known(&e.ty) {
                     bad(format!("an expression has the type `{}`", e.ty));
+                }
+                if !fits(&e.ty) {
+                    bad(format!(
+                        "an expression has a type of {} parts",
+                        parts(&e.ty)
+                    ));
                 }
                 let mut local = |id: tarn::hir::LocalId| {
                     if id.0 >= locals {

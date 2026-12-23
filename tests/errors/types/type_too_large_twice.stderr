@@ -1,0 +1,15 @@
+error: the type of this expression is too large
+ --> tests/errors/types/type_too_large_twice.tarn:9:12
+  |
+9 |   let a5 = (a4, a4, a4, a4, a4, a4, a4, a4)
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 37449 parts, and a type may have 10000
+note: it is `(A, A, A, A, A, A, A, A)`, where `A` stands for a type of 4681 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large_twice.tarn:12:11
+   |
+12 |   let d = (a4, a4, a4)
+   |           ^^^^^^^^^^^^ 14044 parts, and a type may have 10000
+note: it is `(A, A, A)`, where `A` stands for a type of 4681 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`

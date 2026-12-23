@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use super::exhaust::Space;
 use super::infer::Infer;
+use super::large::{Large, is_leaf, text};
 use super::{Checker, TypeDef};
 use crate::ast::{self, BinOp, ExprKind, StmtKind};
 use crate::diag::Diagnostic;
@@ -74,6 +75,11 @@ pub(super) struct Body<'c, 'a> {
     /// Whether the last pattern checked had an error of its own.
     pub pat_bad: bool,
     hovers: Vec<(Span, FnId, LocalId)>,
+    /// The places whose types still had unknowns in them when they were
+    /// found to be within the limit (SPEC 16): `inf` watches them.
+    places: Vec<(Span, Large)>,
+    /// Where a type was reported as too large, or made one too large.
+    too_large: Vec<Span>,
 }
 
 pub(super) fn check_function(
@@ -115,6 +121,8 @@ impl<'c, 'a> Body<'c, 'a> {
             deferred: Vec::new(),
             pat_bad: false,
             hovers: Vec::new(),
+            places: Vec::new(),
+            too_large: Vec::new(),
         }
     }
 
@@ -139,7 +147,93 @@ impl<'c, 'a> Body<'c, 'a> {
 
     /// A type as it is shown in messages.
     pub fn show(&self, ty: &Ty) -> String {
-        self.inf.zonk(ty).to_string()
+        self.inf.text(ty)
+    }
+
+    // ---- The size of types (SPEC 16) ----
+
+    /// The type of a place of the program, as it may be used: `ty` if it
+    /// has no more parts than a type may have, and `Ty::Error` after an
+    /// error if it has. A type with unknowns in it is watched from here
+    /// on, since it grows when they are bound.
+    #[inline]
+    pub fn fit(&mut self, ty: Ty, span: Span, what: Large) -> Ty {
+        if is_leaf(&ty) {
+            return ty;
+        }
+        self.fit_parts(ty, span, what)
+    }
+
+    fn fit_parts(&mut self, ty: Ty, span: Span, what: Large) -> Ty {
+        let (parts, open) = self.inf.measure(&ty);
+        if parts > super::instances::MAX_PARTS {
+            // A type with something in it that has had its message is
+            // not reported for its size as well.
+            let size = self.inf.size(&ty);
+            if !size.broken && !self.said_too_large(span) {
+                let d = self.cx.too_large(span, what, &size);
+                self.cx.err(d);
+                self.too_large.push(span);
+            }
+            return Ty::Error;
+        }
+        if !open.is_empty() {
+            self.places.push((span, what));
+            self.inf
+                .watch(ty.clone(), parts, &open, self.places.len() as u32 - 1);
+        }
+        ty
+    }
+
+    /// Whether a type was reported as too large at `span` or around it.
+    /// One place gets one error: where the calls of `pair(pair(pair(...`
+    /// make a type too large, they do so at one depth and again at
+    /// another, and each of those is inside the other.
+    fn said_too_large(&self, span: Span) -> bool {
+        self.too_large
+            .iter()
+            .any(|s| s.file == span.file && s.lo <= span.lo && span.hi <= s.hi)
+    }
+
+    /// Reports the types that got too large when unknowns were bound in
+    /// the code at `at`.
+    #[inline]
+    pub fn too_large_at(&mut self, at: Span) {
+        if self.inf.has_too_large() {
+            self.report_too_large(at);
+        }
+    }
+
+    #[cold]
+    fn report_too_large(&mut self, at: Span) {
+        for found in self.inf.take_too_large() {
+            if self.said_too_large(at) {
+                continue;
+            }
+            let d = match found.place {
+                Some(place) => {
+                    let (span, what) = self.places[place as usize];
+                    if self.said_too_large(span) {
+                        continue;
+                    }
+                    self.too_large.push(span);
+                    let mut d = self.cx.too_large(span, what, &found.size);
+                    // The note goes before the others.
+                    d.notes.insert(
+                        0,
+                        crate::diag::Note {
+                            span: Some(at),
+                            text: "a part of the type that was not known becomes known here"
+                                .to_string(),
+                        },
+                    );
+                    d
+                }
+                None => self.cx.too_large(at, Large::Inside, &found.size),
+            };
+            self.too_large.push(at);
+            self.cx.err(d);
+        }
     }
 
     pub fn is_never(&self, ty: &Ty) -> bool {
@@ -310,6 +404,9 @@ impl<'c, 'a> Body<'c, 'a> {
     /// Accepts `e` where `expected` is wanted, or reports the mismatch.
     pub fn coerce(&mut self, e: hir::Expr, expected: &Ty, why: Why) -> hir::Expr {
         if self.is_never(&e.ty) || self.inf.unify(expected, &e.ty) {
+            if self.inf.has_too_large() {
+                self.too_large_at(value_span(&e));
+            }
             return e;
         }
         self.mismatch(value_span(&e), expected, &e.ty, why);
@@ -319,17 +416,18 @@ impl<'c, 'a> Body<'c, 'a> {
     /// Gives up on the unknown parts of `ty`, after an error that explains
     /// why they could not be worked out.
     pub fn poison(&mut self, ty: &Ty) {
-        let mut open = Vec::new();
-        self.inf.unbound(ty, &mut open);
-        for v in open {
+        for v in self.inf.open_in(ty) {
             self.inf.bind(v, Ty::Error);
         }
     }
 
     pub fn mismatch(&mut self, span: Span, expected: &Ty, found: &Ty, why: Why) {
-        let (want, got) = (self.inf.zonk(expected), self.inf.zonk(found));
-        let mut d = Diagnostic::error(span, format!("expected `{want}`, found `{got}`"))
-            .label(format!("this is `{got}`"));
+        // What is expected need not be the type of anything, and so it
+        // may be larger than a type can be.
+        let (want, got) = (self.inf.shown(expected), self.inf.shown(found));
+        let (wanted, given) = (text(&want), text(&got));
+        let mut d = Diagnostic::error(span, format!("expected `{wanted}`, found `{given}`"))
+            .label(format!("this is `{given}`"));
         match why {
             Why::None | Why::Index => {}
             Why::Return(Some(s)) => d = d.note_at(s, "the function's return type"),
@@ -344,7 +442,7 @@ impl<'c, 'a> Body<'c, 'a> {
             Why::Return(None) => {}
             Why::Annotation(s) => d = d.note_at(s, "the type written here"),
             Why::Arg { what, def } => {
-                d = d.label(format!("this argument is `{got}`"));
+                d = d.label(format!("this argument is `{given}`"));
                 if let Some(s) = def {
                     d = d.note_at(s, format!("{what} is declared here"));
                 }
@@ -1248,6 +1346,12 @@ impl<'c, 'a> Body<'c, 'a> {
     /// Replaces the solved unknowns everywhere and reports those that are
     /// still open.
     fn finish(mut self) {
+        // Nothing is left over if every unknown was bound in an expression
+        // or a pattern, but nothing may be given up without a message.
+        if let Some(first) = self.done.last() {
+            let span = self.cx.program.fns[first.0 as usize].span;
+            self.too_large_at(span);
+        }
         for (op, ty, span) in std::mem::take(&mut self.deferred) {
             let t = self.inf.zonk(&ty);
             if matches!(t, Ty::Var(_) | Ty::Error) {
@@ -1260,8 +1364,11 @@ impl<'c, 'a> Body<'c, 'a> {
                 DeferredOp::Neg => {
                     if !matches!(t, Ty::Int | Ty::Float) {
                         self.cx.err(
-                            Diagnostic::error(span, format!("`-` cannot be applied to `{t}`"))
-                                .label("not a number"),
+                            Diagnostic::error(
+                                span,
+                                format!("`-` cannot be applied to `{}`", text(&t)),
+                            )
+                            .label("not a number"),
                         );
                     }
                 }

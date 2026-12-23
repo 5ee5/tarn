@@ -1,0 +1,7 @@
+error: a type gets too large here
+ --> tests/errors/types/type_too_large_calls.tarn:9:65
+  |
+9 |     pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(1))))))))))))))),
+  |                                                                 ^^^^^^^^^^^^^^^^^^^ 16383 parts, and a type may have 10000
+note: it is `(A, A)`, where `A` stands for a type of 8191 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`

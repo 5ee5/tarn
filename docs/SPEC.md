@@ -265,7 +265,8 @@ does not copy it. `Str`, tuples and enum values cannot change, so whether they a
 or copied cannot be observed, and an implementation may do either (10.1).
 
 Two types are the same if they have the same constructor and the same arguments. Named
-types are distinct by declaration; there are no type aliases.
+types are distinct by declaration; there are no type aliases. A type may not be
+arbitrarily large (16).
 
 ## 5 Declarations
 
@@ -438,7 +439,7 @@ depth known only when it runs keeps it in a type that stays the same, a list or 
 recursive enum.
 
 Finitely many instances can still be more than can be made. Section 16 limits their
-number and their size.
+number, the size of their type arguments, and the size of the types in them.
 
 ## 6 Statements
 
@@ -666,7 +667,7 @@ body, types are inferred:
 
 Inference never crosses a function boundary and never invents a conversion. If a type is
 still unknown at the end of the function body, the program is rejected with a request for
-an annotation.
+an annotation. A type that is inferred is limited in size like one that is written (16).
 
 Integer literals have type `Int`, float literals `Float`; a literal is never reinterpreted
 to fit its context.
@@ -1343,13 +1344,34 @@ and so cannot be asked for here.
   at most 255 fields, an enum at most 4096 variants. More is a compile error.
 - Expressions, blocks, types and patterns may be nested at most 100 levels deep, counted
   together. Deeper nesting is a compile error. String interpolations nest at most 16 deep.
+- A type may have at most 10,000 *parts*, where each type counts as one part and each
+  type inside it as another: `(Int, List[Str])` has four, and so has `fn(Int, Str) ->
+  Bool`. This holds for every type in a program, written or inferred (9): the type of
+  each expression and each binding, each type argument, and the type of what each
+  pattern is matched against. It takes no recursion to get there: of the bindings `let a1
+  = (a0, a0)`, `let a2 = (a1, a1)` and so on, the thirteenth has a type of 16,383 parts
+  where `a0` is an `Int`. A larger type is a compile error, the same for `check`, `run`
+  and `build`, whether or not the code is ever run. It is reported once, at the
+  expression, the pattern or the written type that has it: what is made of a type that
+  was reported is not reported as well, nor is what lies inside an expression that was.
+  A part of a type that is not known yet counts as one part until it is; where a type
+  gets too large only then, the error is at the expression or pattern whose type it is
+  and names the place that made the part known, or it is at that place, if the type is
+  not that of an expression or a pattern but what a type argument would have to be.
 - A program may need at most 100,000 instances of generic functions and types (5.7), and
-  the type arguments of one instance may have at most 10,000 parts together, where each
-  type counts as one part and each type inside it as another: `(Int, List[Str])` has
-  four. What is counted is what the functions, structs and enums without type parameters
-  use, what that uses, and so on, whether or not `main` reaches it; a generic declaration
-  that nothing uses has no instances. More is a compile error, the same for `check`,
-  `run` and `build`.
+  the type arguments of one instance may have at most 10,000 parts together. What is
+  counted is what the functions, structs and enums without type parameters use, what
+  that uses, and so on, whether or not `main` reaches it; a generic declaration that
+  nothing uses has no instances. More is a compile error, the same for `check`, `run`
+  and `build`.
+- No type of an instance may have more than 10,000 parts either. The body of a generic
+  function and the fields of a generic type are checked once, with each type parameter
+  as one part, and they are used with the type arguments in place of the parameters: in
+  `fn f[T](x: T)` the expression `(x, x)` has a type of three parts, and of seven in the
+  instance `f[(Int, Int)]`. The error is at the expression, the function or the field of
+  the generic declaration, and it names the instance and the way to it. Where the
+  declaration is one of the standard library, the error is at the place in the program
+  that needs the instance.
 - The native stack is finite; deep recursion ends in the `stack overflow` runtime error.
   The depth at which this happens is not specified and differs between backends.
 - On AetherOS (15.5): a program has the memory it was built with and no more, at most 15

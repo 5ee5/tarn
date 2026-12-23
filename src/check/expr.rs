@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use super::body::{Body, DeferredOp, Why};
 use super::exhaust::Space;
+use super::large::{Large, text};
 use super::{Head, plural};
 use crate::ast::{self, BinOp, ExprKind, UnOp};
 use crate::diag::Diagnostic;
@@ -15,6 +16,24 @@ impl Body<'_, '_> {
     /// Checks an expression. `hint` is the type the surroundings expect,
     /// if they expect one; the caller still compares the result with it.
     pub fn expr(&mut self, e: &ast::Expr, hint: Option<&Ty>) -> hir::Expr {
+        let mut h = self.expr_of_kind(e, hint);
+        self.too_large_at(e.span);
+        // A type is at most so large (SPEC 16). Three kinds of expression
+        // have a type that was looked at before: that of what is in the
+        // parentheses, of the last expression of the block, and of the
+        // expression, pattern or parameter that gave the binding its type.
+        let seen = match &e.kind {
+            ExprKind::Paren(_) | ExprKind::Block(_) => true,
+            ExprKind::Name(_) => matches!(h.kind, hir::ExprKind::Local(_)),
+            _ => false,
+        };
+        if !seen {
+            h.ty = self.fit(h.ty, e.span, Large::Expr);
+        }
+        h
+    }
+
+    fn expr_of_kind(&mut self, e: &ast::Expr, hint: Option<&Ty>) -> hir::Expr {
         let span = e.span;
         match &e.kind {
             ExprKind::Error => self.error_expr(span),
@@ -318,12 +337,14 @@ impl Body<'_, '_> {
                     self.is_never(&l.ty) || self.is_never(&r.ty) || self.inf.unify(&l.ty, &r.ty);
                 if !ok {
                     let (a, b) = (self.inf.zonk(&l.ty), self.inf.zonk(&r.ty));
-                    let mut d = Diagnostic::error(span, format!("cannot compare `{a}` with `{b}`"))
-                        .label(format!("`{a}` on the left, `{b}` on the right"))
-                        .note(format!(
-                            "both sides of `{}` must have the same type",
-                            op.symbol()
-                        ));
+                    let (left, right) = (text(&a), text(&b));
+                    let mut d =
+                        Diagnostic::error(span, format!("cannot compare `{left}` with `{right}`"))
+                            .label(format!("`{left}` on the left, `{right}` on the right"))
+                            .note(format!(
+                                "both sides of `{}` must have the same type",
+                                op.symbol()
+                            ));
                     let inner = |t: &Ty| match t {
                         Ty::Adt(id, _, args) if Some(*id) == self.cx.program.lang.option => {
                             args.first().cloned()
@@ -377,7 +398,11 @@ impl Body<'_, '_> {
                 span,
                 format!("`{}` needs two values of the same type", op.symbol()),
             )
-            .label(format!("`{a}` on the left, `{b}` on the right"));
+            .label(format!(
+                "`{}` on the left, `{}` on the right",
+                text(&a),
+                text(&b)
+            ));
             if matches!((&a, &b), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
                 d = d
                     .note("numbers are never converted automatically")
@@ -582,11 +607,14 @@ impl Body<'_, '_> {
             };
             let mut d = Diagnostic::error(
                 q,
-                format!("`?` cannot be used here: the function returns `{r}`"),
+                format!(
+                    "`?` cannot be used here: the function returns `{}`",
+                    text(&r)
+                ),
             );
             d = match (&r, &err_ty) {
                 (Ty::Adt(id, _, args), Some(e)) if *id == result => d
-                    .label(format!("this passes up a `{}`, but the function's error type is `{}`", self.show(e), args[1]))
+                    .label(format!("this passes up a `{}`, but the function's error type is `{}`", self.show(e), text(&args[1])))
                     .help("convert the error first: `.map_err(fn(e) => ...)?`"),
                 (Ty::Adt(id, _, _), None) if *id == result => d
                     .label("this is an option, but the function returns a result")
@@ -677,14 +705,14 @@ impl Body<'_, '_> {
         let no_else = else_.is_none();
         if no_else && !discard {
             // Used as a value: without an `else` there is none.
-            let want = hint.map(|h| self.inf.zonk(h));
+            let want = hint.map(|h| self.inf.shown(h));
             if let Some(want) =
                 want.filter(|w| !matches!(w, Ty::Unit | Ty::Var(_) | Ty::Error | Ty::Never))
             {
                 let head = Span::new(span.file, span.lo as usize, span.lo as usize + 2);
                 self.cx.err(
                     Diagnostic::error(head, "this `if` has no `else`, so it has no value")
-                        .label(format!("a `{want}` is expected here"))
+                        .label(format!("a `{}` is expected here", text(&want)))
                         .help("add an `else` branch that gives the value for the other case"),
                 );
                 let mut h = self.if_expr(e, None, true);
@@ -930,14 +958,15 @@ impl Body<'_, '_> {
         for (i, p) in params.iter().enumerate() {
             ptys.push(match (&p.ty, &expected) {
                 (Some(t), _) => self.ty(t),
-                (None, Some((ps, _))) => ps[i].clone(),
+                // What is expected may be larger than a type may be.
+                (None, Some((ps, _))) => self.fit(ps[i].clone(), p.name.span, Large::Param),
                 (None, None) if wrong_count => Ty::Error,
                 (None, None) => self.inf.fresh(),
             });
         }
         let rty = match (ret, &expected) {
             (Some(t), _) => self.ty(t),
-            (None, Some((_, r))) => r.clone(),
+            (None, Some((_, r))) => self.fit(r.clone(), span, Large::Result),
             (None, None) => self.inf.fresh(),
         };
         let module = self.m;

@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::body::Body;
+use super::large::Large;
 use super::{TypeDef, plural, suggest};
 use crate::ast::{self, PatKind};
 use crate::diag::Diagnostic;
@@ -16,6 +17,7 @@ impl Body<'_, '_> {
         let mut seen = Vec::new();
         let before = self.cx.diags.len();
         let pat = self.pat(p, ty, &mut seen, false);
+        self.too_large_at(p.span);
         self.pat_bad = self.cx.diags.len() > before;
         pat
     }
@@ -190,7 +192,9 @@ impl Body<'_, '_> {
             _ => vec![Ty::Error; self.cx.adt(adt).type_params.len()],
         };
         let decl = &self.cx.adt(adt).variants()[v as usize];
-        let fields: Vec<Ty> = decl.fields.iter().map(|f| f.subst(&targs)).collect();
+        let held = self.inf.held(&targs, &decl.fields);
+        let with = held.as_ref().unwrap_or(&targs);
+        let fields: Vec<Ty> = decl.fields.iter().map(|f| f.subst(with)).collect();
         let decl_span = decl.span;
         self.cx.info.refs.push((name.span, decl_span));
         let given = args.map_or(0, |a| a.len());
@@ -218,7 +222,12 @@ impl Body<'_, '_> {
         }
         let mut sub = Vec::new();
         for (i, a) in args.into_iter().flatten().enumerate() {
-            let t = fields.get(i).cloned().unwrap_or(Ty::Error);
+            // The type of a field can be larger than the type it is a
+            // field of: `Deep[(T, T)]` in a variant of `Deep[T]`.
+            let t = match fields.get(i) {
+                Some(t) => self.fit(t.clone(), a.span, Large::Pattern),
+                None => Ty::Error,
+            };
             let h = self.pat(a, &t, seen, in_or);
             if i < fields.len() {
                 sub.push(h);

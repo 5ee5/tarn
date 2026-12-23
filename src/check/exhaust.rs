@@ -7,6 +7,7 @@
 use std::rc::Rc;
 
 use super::infer::Infer;
+use super::large::is_leaf;
 use crate::hir::{AdtKind, Pat, Program};
 use crate::types::{AdtId, Ty};
 
@@ -77,12 +78,29 @@ impl Space<'_> {
     /// The types of the fields of a constructor of type `ty`.
     fn field_types(&self, ctor: &Ctor, ty: &Ty) -> Vec<Ty> {
         match (ctor, self.infer.shallow(ty)) {
-            (Ctor::Variant(adt, v), Ty::Adt(_, _, args)) => self.program.adts[adt.0 as usize]
-                .variants()[*v as usize]
-                .fields
-                .iter()
-                .map(|f| f.subst(&args))
-                .collect(),
+            (Ctor::Variant(adt, v), Ty::Adt(_, _, args)) => {
+                let sizes = self.infer.sizes(&args);
+                self.program.adts[adt.0 as usize].variants()[*v as usize]
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        // A field can have a larger type than the type it
+                        // is a field of, and that one a larger type again.
+                        // Where a type is too large (SPEC 16) the pattern
+                        // has its error, and nothing is worked out from
+                        // the type, which is not even made.
+                        if Infer::is_wide(f, &sizes) {
+                            return Ty::Error;
+                        }
+                        let t = f.subst(&args);
+                        if !is_leaf(&t) && self.infer.is_too_large(&t) {
+                            Ty::Error
+                        } else {
+                            t
+                        }
+                    })
+                    .collect()
+            }
             (Ctor::Variant(adt, v), _) => vec![
                 Ty::Error;
                 self.program.adts[adt.0 as usize].variants()

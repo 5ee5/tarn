@@ -1,0 +1,14 @@
+// Two places that have nothing to do with each other are two errors. What
+// is made of `a5` afterwards is none: `b` and `c` have no type to speak of.
+fn main(w: World) {
+  let a0 = 1
+  let a1 = (a0, a0, a0, a0, a0, a0, a0, a0)
+  let a2 = (a1, a1, a1, a1, a1, a1, a1, a1)
+  let a3 = (a2, a2, a2, a2, a2, a2, a2, a2)
+  let a4 = (a3, a3, a3, a3, a3, a3, a3, a3)
+  let a5 = (a4, a4, a4, a4, a4, a4, a4, a4)
+  let b = (a5, a5)
+  let c = [b, b]
+  let d = (a4, a4, a4)
+  w.out.print("{c.len()}")
+}

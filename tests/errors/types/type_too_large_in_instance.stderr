@@ -1,0 +1,7 @@
+error: the type of this expression gets too large
+ --> tests/errors/types/type_too_large_in_instance.tarn:7:11
+  |
+7 |   let c = (b, b, b)
+  |           ^^^^^^^^^ 42133 parts where `T` has 585, and a type may have 10000
+note: `main` needs `spread[...]`, in which the type is this large
+help: the code of a generic function and the fields of a generic type are checked once and used with every list of type arguments, each time with the arguments in place of the type parameters; use it with a smaller type, or hold the values in a type that does not grow, such as a `List`

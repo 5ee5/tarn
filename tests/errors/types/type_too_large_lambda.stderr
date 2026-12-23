@@ -1,0 +1,15 @@
+error: the type of the parameter `all` is too large
+  --> tests/errors/types/type_too_large_lambda.tarn:13:24
+   |
+13 |   let n = apply(a4, fn(all) => 0)
+   |                        ^^^ 37451 parts, and a type may have 10000
+note: it is `((A, A, A, A), (A, A, A, A))`, where `A` stands for a type of 4681 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`
+
+error: the type of this lambda's result is too large
+  --> tests/errors/types/type_too_large_lambda.tarn:14:20
+   |
+14 |   let m = make(a4, fn(n) => panic("never"))
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^ 37451 parts, and a type may have 10000
+note: it is `((A, A, A, A), (A, A, A, A))`, where `A` stands for a type of 4681 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`

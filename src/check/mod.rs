@@ -16,6 +16,7 @@ mod exhaust;
 mod expr;
 pub mod infer;
 mod instances;
+mod large;
 mod pat;
 
 use std::collections::HashMap;
@@ -943,33 +944,38 @@ impl<'a> Checker<'a> {
     // ---- Pass 4: signatures ----
 
     /// Turns a written type into a type. `params` are the type parameters
-    /// in scope.
+    /// in scope. A type of too many parts (SPEC 16) is an error here.
     pub fn resolve_type(&mut self, m: usize, t: &ast::TypeExpr, params: &[Rc<str>]) -> Ty {
+        let ty = self.written_type(m, t, params);
+        self.fit_written(ty, t.span)
+    }
+
+    fn written_type(&mut self, m: usize, t: &ast::TypeExpr, params: &[Rc<str>]) -> Ty {
         match &t.kind {
             ast::TypeKind::Error => Ty::Error,
             ast::TypeKind::Tuple(items) if items.is_empty() => Ty::Unit,
             ast::TypeKind::Tuple(items) => Ty::Tuple(
                 items
                     .iter()
-                    .map(|i| self.resolve_type(m, i, params))
+                    .map(|i| self.written_type(m, i, params))
                     .collect(),
             ),
             ast::TypeKind::Fn { params: ps, ret } => {
-                let ps = ps.iter().map(|p| self.resolve_type(m, p, params)).collect();
+                let ps = ps.iter().map(|p| self.written_type(m, p, params)).collect();
                 let ret = ret
                     .as_ref()
-                    .map(|r| self.resolve_type(m, r, params))
+                    .map(|r| self.written_type(m, r, params))
                     .unwrap_or(Ty::Unit);
                 Ty::Fn(ps, Box::new(ret))
             }
             ast::TypeKind::Option(inner) => {
-                let inner = self.resolve_type(m, inner, params);
+                let inner = self.written_type(m, inner, params);
                 self.option_ty(inner)
             }
             ast::TypeKind::Named { path, name, args } => {
                 let args_ty: Vec<Ty> = args
                     .iter()
-                    .map(|a| self.resolve_type(m, a, params))
+                    .map(|a| self.written_type(m, a, params))
                     .collect();
                 let def = if path.is_empty() {
                     if let Some(i) = params.iter().position(|p| **p == *name.name) {

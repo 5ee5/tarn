@@ -1,0 +1,17 @@
+// A variant nobody makes or matches still has its fields in every instance
+// of the enum, and so they have types there.
+enum Seen[T] {
+  One(T)
+  Many(List[((T, T, T, T), (T, T, T, T), (T, T, T, T), (T, T, T, T))])
+}
+
+fn main(w: World) {
+  let a0 = 1
+  let a1 = (a0, a0, a0, a0, a0, a0, a0, a0)
+  let a2 = (a1, a1, a1, a1, a1, a1, a1, a1)
+  let a3 = (a2, a2, a2, a2, a2, a2, a2, a2)
+  let a4 = (a3, a3, a3, a3, a3, a3, a3, a3)
+  let small = One(1)
+  let large = One(a4)
+  w.out.print("{small == small} {large == large}")
+}

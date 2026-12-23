@@ -546,7 +546,7 @@ faults did, and all are mended (D80, SPEC 5.7 and 16).
 
 Known gaps: a type that is large without generics (thirty bindings that each pair the
 one before) still makes the checker itself build 2^30 type nodes; the limit of 10,000
-parts is only looked at for the arguments of instances.
+parts is only looked at for the arguments of instances. (Closed since: D96.)
 
 **A time limit for generated programs (2026-12-23).** `tests/backends.rs` gave a run no
 limit, and the shrinker keeps the watchdog quiet: when the backends really differed, a
@@ -717,3 +717,23 @@ gives up without saying so.
 Known gaps: the changes to the workflow have not run on GitHub; the tree-sitter corpus
 is not run by CI; with both streams in one file the place of an error line differs
 between the backends.
+
+**A type is limited in size wherever it comes from (2026-12-23).** D96. A type of more
+than 10,000 parts is a compile error at the expression, pattern or written type that
+has it (`src/check/large.rs`, `infer.rs`), and so is a type of an instance
+(`instances.rs`). The thirty bindings get one error in 0.07 s and 19 MB; before, 22 of
+them took 19 s and 4.3 GB. Ten error snapshots (`tests/errors/types/type_too_large*`),
+a program of types just under the limit on both backends and under the leak check
+(`tests/run/basic/large_types.tarn`), 52 ways to make a type grow that each get one
+short error (`tests/support/large.rs`, `tests/check.rs`), and a random test that knows
+the size of every type it makes (`tests/fuzz.rs`). `verify` of `tests/support` fails
+on a type of more than 10,000 parts in checked code.
+
+Known gaps: types that grow by one part a line are still copied at every line, so
+4,000 lines of `let b = [a]` take 9 s and 2 GB as before, and 10,000 more memory than
+there is; the cure is to share types instead of copying them, or a limit on all the
+parts of a program. A map of exactly 10,000 parts cannot be written as a literal,
+since the list of its entries is one part more. Where a type gets too large late, the
+place named is one of those that are too large, not always the first. The text of a
+type in the editor's hover is not cut. The checker is 1.5 to 2% slower on
+`apps/lox/lox.tarn`.

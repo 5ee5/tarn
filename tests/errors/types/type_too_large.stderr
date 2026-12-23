@@ -1,0 +1,7 @@
+error: the type of this expression is too large
+  --> tests/errors/types/type_too_large.tarn:18:13
+   |
+18 |   let a13 = (a12, a12)
+   |             ^^^^^^^^^^ 16383 parts, and a type may have 10000
+note: it is `(A, A)`, where `A` stands for a type of 8191 parts
+help: each type counts as one part, and each type inside it as another; build the value from a type that does not grow at every step, such as a `List`

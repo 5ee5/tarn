@@ -354,8 +354,9 @@ impl Body<'_, '_> {
             let adt = self.cx.adt(*id);
             if let Some(i) = adt.fields().iter().position(|f| f.name == name.name) {
                 let f = &adt.fields()[i];
+                let held = self.inf.held(args, [&f.ty]);
                 let (ty, mutable, public, span, owner) = (
-                    f.ty.subst(args),
+                    f.ty.subst(held.as_ref().unwrap_or(args)),
                     f.mutable,
                     f.public,
                     f.span,
@@ -698,6 +699,7 @@ impl Body<'_, '_> {
                     Box::new(ret.clone()),
                 );
                 self.inf.unify(&c.ty, &want);
+                self.too_large_at(c.span);
                 self.mk(
                     hir::ExprKind::CallValue {
                         callee: Box::new(c),
@@ -840,11 +842,15 @@ impl Body<'_, '_> {
             }
         }
         let sig = &self.cx.sigs[f.0 as usize];
+        if let Some(held) = self.inf.held(&targs, sig.params.iter().chain([&sig.ret])) {
+            targs = held;
+        }
         let params: Vec<Ty> = sig.params.iter().map(|p| p.subst(&targs)).collect();
         let ret = sig.ret.subst(&targs);
         if let Some(h) = hint {
             // Only a hint: a mismatch is reported by whoever expects `h`.
             self.inf.unify(&ret, h);
+            self.too_large_at(span);
         }
         let what = format!("`{qual}`");
         let mut hargs = Vec::new();
@@ -1208,9 +1214,12 @@ impl Body<'_, '_> {
         let ty = self.cx.adt_ty(adt, targs.clone());
         if let Some(h) = hint {
             self.inf.unify(&ty, h);
+            self.too_large_at(span);
         }
         let decl = &self.cx.adt(adt).variants()[v as usize];
-        let fields: Vec<Ty> = decl.fields.iter().map(|f| f.subst(&targs)).collect();
+        let held = self.inf.held(&targs, &decl.fields);
+        let with = held.as_ref().unwrap_or(&targs);
+        let fields: Vec<Ty> = decl.fields.iter().map(|f| f.subst(with)).collect();
         let decl_span = decl.span;
         self.cx.info.refs.push((span, decl_span));
         let hargs = match args {
@@ -1287,6 +1296,7 @@ impl Body<'_, '_> {
         let ty = self.cx.adt_ty(id, targs.clone());
         if let Some(h) = hint {
             self.inf.unify(&ty, h);
+            self.too_large_at(span);
         }
         if let Some(private) = fields.iter().find(|f| !self.cx.visible(self.m, owner, f.2)) {
             let module = self.cx.modules[owner].name.clone();
@@ -1355,7 +1365,8 @@ impl Body<'_, '_> {
                 self.expr(&a.value, None);
                 continue;
             }
-            let want = fields[i].1.subst(&targs);
+            let held = self.inf.held(&targs, [&fields[i].1]);
+            let want = fields[i].1.subst(held.as_ref().unwrap_or(&targs));
             let v = self.check(&a.value, &want, Why::Field(fields[i].3));
             out.push((i as u32, v));
         }
