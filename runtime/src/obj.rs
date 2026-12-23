@@ -204,8 +204,8 @@ pub const ENUM_FIELDS: usize = 24;
 pub static LIVE: Global<i64> = Global::new(0);
 /// Set by `TARN_LEAKS=1`: freed objects are kept and marked, so that any
 /// later use of one is caught. A use that counts stops the program; one
-/// that only reads finds a string of `~` or an empty list, which shows in
-/// what the program prints.
+/// that only reads finds what `keep` left there, which shows in what the
+/// program prints.
 pub static CHECKING: Global<bool> = Global::new(false);
 
 /// A new object of `size` bytes with one reference.
@@ -426,19 +426,37 @@ unsafe fn release(first: *mut Header) {
             }
             LIVE.set(LIVE.get() - 1);
             if CHECKING.get() {
-                if desc.is_null() {
-                    let s = o as *mut Str;
-                    core::ptr::write_bytes(s.add(1) as *mut u8, b'~', (*s).len);
-                } else if (*desc).kind == LIST {
-                    let list = o as *mut List;
-                    (*list).len = 0;
-                    (*list).cap = 0;
-                    (*list).items = core::ptr::null_mut();
-                }
-                (*o).rc = FREED;
+                keep(o);
             } else {
                 alloc::free(o as *mut u8);
             }
         }
+    }
+}
+
+/// What becomes of a freed object when checking is on: it stays, marked,
+/// and reads as a string of `~`, as an empty list, or as fields that are
+/// all `~~~~~~~~` (no number a program is likely to print, no variant, and
+/// an address that nothing is at). Out of line: this is not what `release`
+/// is there for, and `release` is where a program that allocates spends
+/// its time.
+#[cold]
+#[inline(never)]
+unsafe fn keep(o: *mut Header) {
+    unsafe {
+        let desc = (*o).desc;
+        if desc.is_null() {
+            let s = o as *mut Str;
+            core::ptr::write_bytes(s.add(1) as *mut u8, b'~', (*s).len);
+        } else if (*desc).kind == LIST {
+            let list = o as *mut List;
+            (*list).len = 0;
+            (*list).cap = 0;
+            (*list).items = core::ptr::null_mut();
+        } else {
+            let size = alloc::capacity(o as *mut u8);
+            core::ptr::write_bytes((o as *mut u8).add(FIELDS), b'~', size - FIELDS);
+        }
+        (*o).rc = FREED;
     }
 }

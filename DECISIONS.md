@@ -876,9 +876,12 @@ its count in Tarn, as before and with the same message, and calls `List.copies`,
 intrinsic that is not public: the interpreter makes the vector in one piece, the
 runtime allocates the elements once, writes the value `n` times and adds `n` to the
 count of each object in it once. A count for which there is no memory (`1 << 61`) is
-`runtime error: out of memory` with the position of the call on both backends; the
+`runtime error: out of memory` on both backends, with the position of the call in the
+interpreter and without one in native code, as SPEC 15.3 has it for memory (the commit
+that made the change says "with the position on both backends", which is wrong); the
 interpreter asks for the memory with `try_reserve_exact` so that it can say so instead
-of stopping inside Rust. Considered: `filled` itself as the intrinsic (the check of
+of stopping inside Rust. Which counts are too large differs between the backends: an
+element is 8 bytes in native code and more in the interpreter. Considered: `filled` itself as the intrinsic (the check of
 the count and its message would be written twice, in Rust, for two backends); a
 `List.with_capacity` and the loop of `push` kept (one allocation, but still a call
 and a count for every element).
@@ -916,8 +919,10 @@ unchanged: it has no counts.
 **D89. The leak check shows a read of a freed object, and the generator aims at one.**
 `TARN_LEAKS=1` caught a freed object only when it was counted again; code that takes
 no reference where it should then only *reads* the object, which was kept as it was,
-and the program printed the right text. A freed string is now filled with `~` and a
-freed list is empty (SPEC 11). The program generator had the same blind spot from the
+and the program printed the right text. A freed string is now filled with `~`, a
+freed list is empty, and the fields of any other freed object are overwritten with
+`~~~~~~~~` (SPEC 11); this is done out of line, because code added to the function
+that frees made `trees` 5% slower. The program generator had the same blind spot from the
 other side: its strings were literals, which are never freed. `clip` now always makes
 a new string, every generated `main` begins with three reads of values that only a
 list or a struct holds, each followed by code that may take the value away, and the
@@ -929,3 +934,14 @@ generator learnt to start from a `var`, the fourth after). Before these changes:
 300 for the first, the only one tried. The four switches were temporary and are not
 in the code.
 
+The second reader (D88 had one: 78 programs written by hand and 32,000 from a
+generator of their own, no difference found) planted seven faults of their own and
+showed what the generator here could not write: a read through several objects with
+one link in the middle taken away, a value that is itself an object, another name for
+the same object, a disturbance inside a later statement or in the value of the block,
+a callee that takes its own argument away. Every `main` now also builds a struct of
+lists of structs and of lists and does one such read (`deep` in `typed.rs`). Of 400
+programs, with the reviewer's switches: operands borrowed whatever follows, 138; a
+field store does not disturb, 117; `truncate` does not let go, 78; the value of a
+block not looked at, 77; a call of a function value is quiet, 50; borrowing from a
+`var`, 16; every callee quiet for its arguments, 11; no fault, 0.

@@ -746,8 +746,9 @@ reference counting. When it exits normally it writes one line to standard error,
 `TARN_LEAKS: N objects alive at exit`; N is 0 unless the program made a cycle. In this
 mode freed objects are kept and marked, and using one again stops the program with an
 `internal error` message and status 102: that would be a mistake of the compiler, not of
-the program. A freed string is filled with `~` and a freed list is empty, so that a use
-that only reads one shows in what the program prints.
+the program. A freed string is filled with `~`, a freed list is empty and the fields of
+any other freed object are overwritten, so that a use that only reads one shows in what
+the program prints or stops the program.
 
 ## 12 Runtime errors
 

@@ -1469,7 +1469,12 @@ impl<'a, 'p> Cx<'a, 'p> {
                 let subject_ty = self.ty(&scrutinee.ty);
                 let mark = self.temps.len();
                 // The patterns look at the value at once and take
-                // references to what they bind.
+                // references to what they bind. Binding a local lets go
+                // of what it held the last time round a loop. That takes
+                // nothing from this value: the locals of a pattern are
+                // its own, so none is the local the read starts from, and
+                // every object on the way from that local to the value is
+                // held by the one before it.
                 let mut subject = self.peek(scrutinee);
                 // A guard may change the local the value was read from.
                 if !subject.owned && arms.iter().any(|a| a.guard.is_some()) {
@@ -1870,7 +1875,11 @@ impl<'a, 'p> Cx<'a, 'p> {
     /// temporaries if it waits there, a new reference if it is borrowed.
     fn stored(&mut self, val: &Val, ty: &Ty) -> Words {
         if val.owned {
-            self.temps.pop();
+            let top = self.temps.pop();
+            debug_assert!(
+                top.is_some_and(|(w, _)| w == val.w),
+                "the value to store is not the last temporary"
+            );
         } else {
             self.incref(&val.w, ty);
         }

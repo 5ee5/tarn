@@ -595,8 +595,24 @@ where the code shows that nothing can take the value away meanwhile
 - Tests: `tests/run/refs/list_filled.tarn`, `tests/run/refs/borrowed_reads.tarn`; the
   generator of `tests/support/typed.rs` (D89).
 
+A second reader tried to break the reads (78 programs by hand, 32,000 generated, seven
+planted faults to see what their checks catch) and found no program that behaves
+differently; what they found missing in the leak check and in the generator here is
+D89. The comparison of generated programs the task asks for, on the code as it is
+after that: `TARN_FUZZ=250 cargo test --test backends generated_programs_run`, 10,000
+programs on the interpreter and as native code with `TARN_LEAKS=1`, no difference, 33
+minutes. (A first run, on the code before the review, stopped at program 7,410 with a
+time-out while the machine was busy with the reviewer's own runs; the 7,409 before it
+were the same, and that one is when run alone.)
+
 Known gaps: a `let` borrows only if the whole rest of its block is quiet, so one
-call of a function value or one store of a string anywhere after it keeps the count; a `let` with a pattern (`let (a, b) = xs[i]`) and a `for x in xs` always count;
+call of a function value or one store of a string anywhere after it keeps the count,
+and so does a call of a library function that does either inside (`Option.map`,
+`List.each`, `Int.to_hex`, `Map.set`: `src/native/quiet.rs` has a test that names
+some); a `let` with a pattern (`let (a, b) = xs[i]`) and a `for x in xs` always count;
 `a` in `let a = xs[i]` is counted when `xs` is a `var`, even if it is never assigned
-after the read.
+after the read. `List.filled` with a count in the billions can run out of memory in
+the interpreter and not in native code, whose elements are smaller. Not of this work,
+met during it: `tarn run --native` leaves the compiled program running when `tarn`
+itself is killed.
 

@@ -167,6 +167,29 @@ fn put_hold(h: Hold) -> Str {
 
 fn join2(a: Str, b: Str) -> Str => a + b
 
+struct Deep {
+  var holds: List[Hold]
+  var rows: List[List[Str]]
+}
+
+fn wipe(d: Deep) -> Int {
+  d.holds = []
+  d.rows = []
+  0
+}
+
+fn wiped(d: Deep) -> Str {
+  d.holds.clear()
+  d.rows.clear()
+  \"+\"
+}
+
+// Takes its argument away from where the caller read it, then uses it.
+fn taken(s: Str, d: Deep) -> List[Str] {
+  wipe(d)
+  [s]
+}
+
 fn twice(x: Int) -> Int => x * 2
 
 fn ok(n: Int) -> Result[Int, Str] => Ok(n)
@@ -1148,6 +1171,149 @@ impl Typed {
         }
     }
 
+    /// A struct that holds lists of structs and of lists, a read through
+    /// several of these, and something that takes away one link of the
+    /// chain: the leaf, an object in the middle, or the list at the top;
+    /// by a store, through another name for the same object, through a
+    /// lambda or a function; right after the read, inside a later
+    /// statement, or in the value of the block.
+    fn deep(&mut self, pad: &str) -> String {
+        let d = self.name("d");
+        let hold = |g: &mut Self| {
+            format!(
+                "Hold(pair: {}, opt: {}, res: {}, trio: {})",
+                g.counted(Pair),
+                g.counted(OptStr),
+                g.counted(Res),
+                g.counted(Trio)
+            )
+        };
+        let mut out = format!(
+            "{pad}let {d}: Deep = Deep(holds: [{}, {}], rows: [[{}, {}], [{}]])\n",
+            hold(self),
+            hold(self),
+            self.counted(Str),
+            self.counted(Str),
+            self.counted(Str)
+        );
+        let i = self.rng.below(2);
+        // What is read, its type, and the stores that replace each link
+        // below the top one.
+        let (read, ty, links): (String, &str, Vec<String>) = match self.rng.below(6) {
+            0 => (
+                format!("{d}.holds[{i}].pair.1"),
+                "Str",
+                vec![
+                    format!("{d}.holds[{i}].pair = {}", self.counted(Pair)),
+                    format!("{d}.holds[{i}] = {}", hold(self)),
+                ],
+            ),
+            1 => (
+                format!("{d}.holds[{i}].trio.0"),
+                "Str",
+                vec![
+                    format!("{d}.holds[{i}].trio = {}", self.counted(Trio)),
+                    format!("{d}.holds[{i}] = {}", hold(self)),
+                ],
+            ),
+            2 => (
+                format!("{d}.holds[{i}].opt"),
+                "Str?",
+                vec![
+                    format!("{d}.holds[{i}].opt = None"),
+                    format!("{d}.holds[{i}] = {}", hold(self)),
+                ],
+            ),
+            3 => (
+                format!("{d}.rows[{i}][0]"),
+                "Str",
+                vec![
+                    format!("{d}.rows[{i}][0] = {}", self.counted(Str)),
+                    format!("{d}.rows[{i}] = [{}]", self.counted(Str)),
+                    format!("{d}.rows[{i}].clear()"),
+                ],
+            ),
+            4 => (
+                format!("{d}.rows[{i}]"),
+                "List[Str]",
+                vec![format!("{d}.rows[{i}] = [{}]", self.counted(Str))],
+            ),
+            _ => (
+                format!("{d}.holds[{i}]"),
+                "Hold",
+                vec![format!("{d}.holds[{i}] = {}", hold(self))],
+            ),
+        };
+        let inner = format!("{pad}  ");
+        let v = self.name("v");
+        // The value as an operand, with a later operand that empties the
+        // lists.
+        if ty == "Str" && self.rng.chance(20) {
+            let line = match self.rng.below(5) {
+                0 => format!("debug({read} + wiped({d}))"),
+                4 => format!("debug(taken({read}, {d}))"),
+                1 => format!("debug(join2({read}, wiped({d})))"),
+                2 => format!("debug(\"{{{read}}}{{wiped({d})}}\")"),
+                _ => format!("{d}.rows[{i}][wipe({d})] = {read}"),
+            };
+            return out + &format!("{pad}{line}\n");
+        }
+        // The disturbance: one link by a store, or the top by another
+        // route.
+        let mut before = String::new();
+        let disturb = match self.rng.below(8) {
+            0..=2 => links[self.rng.below(links.len())].clone(),
+            3 => format!("{d}.holds = []\n{inner}{d}.rows = []"),
+            4 => {
+                let other = self.name("v");
+                before = format!("{inner}let {other} = {d}\n");
+                format!("{other}.holds.clear()\n{inner}{other}.rows.clear()")
+            }
+            5 => {
+                let f = self.name("f");
+                before = format!("{inner}let {f} = fn() => wipe({d})\n");
+                format!("debug({f}())")
+            }
+            6 => format!("debug(wipe({d}))"),
+            _ => String::new(),
+        };
+        // Where it stands.
+        let placed = match self.rng.below(5) {
+            _ if disturb.is_empty() => String::new(),
+            0 => format!("{inner}if {d}.holds.len() >= 0 {{\n{inner}  {disturb}\n{inner}}}\n")
+                .replace(
+                    &format!("\n{inner}{d}.rows"),
+                    &format!("\n{inner}  {d}.rows"),
+                ),
+            1 => format!("{inner}for _ in 0..1 {{\n{inner}  {disturb}\n{inner}}}\n"),
+            _ => format!("{inner}{disturb}\n"),
+        };
+        // Sometimes the read goes through a local that is itself read
+        // from the struct.
+        let (first, second) = match read.find("].") {
+            Some(at) if self.rng.chance(40) => {
+                let mid = self.name("v");
+                (
+                    format!("{inner}let {mid} = {}\n", &read[..=at]),
+                    format!("{mid}{}", &read[at + 1..]),
+                )
+            }
+            _ => (String::new(), read.clone()),
+        };
+        if self.rng.chance(25) {
+            // The read, and then the value of the block, which disturbs
+            // before it uses what was read.
+            let n = self.name("v");
+            out += &format!("{pad}let {n}: Int = if true {{\n{before}{first}");
+            out += &format!("{inner}let {v}: {ty} = {second}\n");
+            out += &format!("{inner}wipe({d}) + [{v}].len()\n{pad}}} else {{\n{inner}0\n{pad}}}\n");
+            return out + &format!("{pad}debug({n})\n");
+        }
+        out += &format!("{pad}if true {{\n{before}{first}");
+        out += &format!("{inner}let {v}: {ty} = {second}\n{placed}");
+        out + &format!("{inner}debug([{v}])\n{pad}}}\n")
+    }
+
     /// A value with a string in it that is counted and that nothing else
     /// holds.
     fn counted(&mut self, ty: T) -> String {
@@ -1642,6 +1808,7 @@ impl Typed {
             self.declare(&name, from, mutable);
             body += &self.read_from("  ", from, &name);
         }
+        body += &self.deep("  ");
         for _ in 0..self.rng.range(4, 14) {
             body += &self.stmt(1, 3);
         }

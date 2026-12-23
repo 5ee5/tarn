@@ -166,3 +166,58 @@ fn counted(program: &Program, ty: &Ty, depth: usize) -> bool {
         _ => true,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::check;
+    use crate::source::SourceMap;
+
+    /// If an edit to `std/` makes one of the functions behind `==`, text
+    /// and hashing of a map disturb, nothing is quiet any more and native
+    /// code counts every read again, without any program behaving
+    /// differently. This is what would notice.
+    #[test]
+    fn the_library_is_quiet_where_it_has_to_be() {
+        let mut map = SourceMap::new();
+        let checked = check::check(&mut map, "p.tarn", "fn main(w: World) {}\n", &|_| None);
+        assert!(!checked.has_errors());
+        let program = &checked.program;
+        let quiet = super::functions(program);
+        let lang = &program.lang;
+        for hook in [lang.map_eq, lang.map_text, lang.map_hash] {
+            let hook = hook.expect("the library has the hooks of a map");
+            let name = &program.fns[hook.0 as usize].name;
+            assert!(quiet[hook.0 as usize], "`{name}` is not quiet");
+        }
+        let is = |name: &str| {
+            let at = program.fns.iter().position(|f| f.name == name);
+            quiet[at.unwrap_or_else(|| panic!("the library has no `{name}`"))]
+        };
+        // What reads, builds and grows.
+        for name in [
+            "List.len",
+            "List.push",
+            "List.get",
+            "Map.get",
+            "Map.has",
+            "Str.slice",
+        ] {
+            assert!(is(name), "`{name}` is not quiet");
+        }
+        // What takes a value out of an object, itself or through a callee.
+        for name in [
+            "List.pop",
+            "List.clear",
+            "List.remove",
+            "List.sort",
+            "Map.set",
+            "Map.remove",
+        ] {
+            assert!(!is(name), "`{name}` is quiet");
+        }
+        // What calls a function it was given.
+        for name in ["List.map", "List.each", "Option.map"] {
+            assert!(!is(name), "`{name}` is quiet");
+        }
+    }
+}
