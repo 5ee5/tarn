@@ -241,6 +241,20 @@ pub extern "C" fn tarn_incref(v: u64) {
     }
 }
 
+/// `n` more references to the object, if the word is one.
+pub fn add_refs(v: u64, n: i64) {
+    if v < FIRST_POINTER {
+        return;
+    }
+    let p = v as *mut Header;
+    unsafe {
+        if CHECKING.get() && (*p).rc <= 0 {
+            misuse(b"internal error: a freed object was used again");
+        }
+        (*p).rc += n;
+    }
+}
+
 /// One more reference to every counted part of the flat value at `at`:
 /// for the types whose compiled code would be a test for each variant.
 #[unsafe(no_mangle)]

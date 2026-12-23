@@ -26,6 +26,42 @@ pub extern "C" fn tarn_list_new(desc: *const Desc, cap: usize) -> *mut List {
     list
 }
 
+/// A new list of `count` elements, each of them the value at `item`: one
+/// block, filled once, and `count` references to each counted part of the
+/// value taken in one step.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tarn_list_copies(
+    desc: *const Desc,
+    count: usize,
+    item: *const u64,
+) -> *mut List {
+    unsafe {
+        let elem = (*desc).elem();
+        let words = elem.words;
+        // A count that no memory could hold must not wrap to a small one.
+        if count > isize::MAX as usize / (8 * words) {
+            fail::out_of_memory();
+        }
+        let list = tarn_list_new(desc, count);
+        let items = (*list).items as *mut u64;
+        if words == 1 {
+            let v = *item;
+            for i in 0..count {
+                *items.add(i) = v;
+            }
+        } else {
+            for i in 0..count {
+                core::ptr::copy_nonoverlapping(item, items.add(i * words), words);
+            }
+        }
+        if count != 0 {
+            each_ref(elem, item, &mut |v| obj::add_refs(v, count as i64));
+        }
+        (*list).len = count;
+        list
+    }
+}
+
 fn counted(list: &List) -> bool {
     unsafe { (*list.head.desc).elem().counted() }
 }

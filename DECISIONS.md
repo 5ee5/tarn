@@ -868,3 +868,17 @@ way: a pattern for a type without values counts as reachable. Considered: treati
 such types as having no values in both checks, so that the arm may be left out (a
 rule about which types are empty, through tuples, generics and recursion, for a
 feature nobody asked for).
+
+**D87. `List.filled` is one allocation, through an intrinsic of the prelude.**
+`List.filled(n, x)` was a loop of `push`: for a million elements, twenty allocations
+and as many copies while the list grew, and a million count operations. It now checks
+its count in Tarn, as before and with the same message, and calls `List.copies`, an
+intrinsic that is not public: the interpreter makes the vector in one piece, the
+runtime allocates the elements once, writes the value `n` times and adds `n` to the
+count of each object in it once. A count for which there is no memory (`1 << 61`) is
+`runtime error: out of memory` with the position of the call on both backends; the
+interpreter asks for the memory with `try_reserve_exact` so that it can say so instead
+of stopping inside Rust. Considered: `filled` itself as the intrinsic (the check of
+the count and its message would be written twice, in Rust, for two backends); a
+`List.with_capacity` and the loop of `push` kept (one allocation, but still a call
+and a count for every element).

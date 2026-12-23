@@ -1395,6 +1395,17 @@ impl<'p> Interp<'p> {
                     }
                 }
             }
+            Intrinsic::ListCopies => {
+                let mut args = args;
+                let item = args.pop().unwrap_or(Value::Unit);
+                let count = args[0].int().max(0) as usize;
+                let mut items = Vec::new();
+                if items.try_reserve_exact(count).is_err() {
+                    return Err(self.error(at, "out of memory"));
+                }
+                items.resize(count, item);
+                Value::list(items)
+            }
             Intrinsic::ListTruncate => {
                 let len = args[1].int().max(0) as usize;
                 // The removed elements are dropped after the borrow ends.

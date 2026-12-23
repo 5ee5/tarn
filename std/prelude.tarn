@@ -690,16 +690,16 @@ pub fn List[T].slice(self, start: Int, end: Int) -> List[T] {
 
 pub fn List[T].copy(self) -> List[T] => self.slice(0, self.len())
 
+// A new list of `count` elements, each of them `item`, made in one piece;
+// `count` is not negative.
+fn List[T].copies(count: Int, item: T) -> List[T]
+
 // A list of `count` elements, each of them `item`.
 pub fn List[T].filled(count: Int, item: T) -> List[T] {
   if count < 0 {
     panic("`filled` needs a count that is not negative, got {count}")
   }
-  let out: List[T] = []
-  for _ in 0..count {
-    out.push(item)
-  }
-  out
+  List.copies(count, item)
 }
 
 pub fn List[T].index_of(self, item: T) -> Int? {

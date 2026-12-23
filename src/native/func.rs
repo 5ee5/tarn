@@ -2023,6 +2023,13 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.store(len, a[0], LIST_LEN);
                 self.iconst(0)
             }
+            ListCopies => {
+                // The runtime reads the item where it lies, whatever its
+                // size, and takes the list's references to it.
+                let desc = self.desc(&Ty::List(Box::new(targs[0].clone())));
+                let at = self.spill(0, &args[1]);
+                self.rt("tarn_list_copies", &[desc, a[0], at])
+            }
             ListTakeLast if flat => {
                 let n = self.size(&targs[0]);
                 let at = self.rt("tarn_list_drop_last", &[a[0]]);

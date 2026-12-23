@@ -1,0 +1,48 @@
+// `List.filled` with every kind of element: the list is made in one piece
+// and takes all its references to the item at once.
+
+struct P {
+  var n: Int
+}
+
+enum V {
+  N
+  T(Str)
+  B(Int, Str)
+}
+
+fn make[T](n: Int, x: T) -> List[T] => List.filled(n, x)
+
+fn main(w: World) {
+  let a = List.filled(5, 7)
+  let b = List.filled(3, "s{a.len()}")
+  let p = P(n: 1)
+  let c = List.filled(4, p)
+  c[0].n = 9
+  let d = List.filled(3, (1, "t{p.n}"))
+  let e: List[Str?] = List.filled(2, None)
+  let f = List.filled(3, Some(B(1, "x{p.n}")))
+  let g = List.filled(0, "none")
+  let h = List.filled(2, [p, p])
+  let big = (1, "five", 2.5, "words", [p])
+  let i = List.filled(3, big)
+  w.out.print("{a} {b} {c} {d} {e} {f} {g} {h} {i}")
+  w.out.print("{same(c[1], c[3])} {same(h[0], h[1])} {same(i[0].4, i[2].4)}")
+  b.push("more")
+  d[1] = (2, "other")
+  f.pop()
+  f[0] = None
+  c.clear()
+  w.out.print("{b} {d} {f} {c} {g.len()} {p}")
+  let fill = fn(n: Int, s: Str) => List.filled(n, s)
+  w.out.print("{fill(2, "v")} {make(2, 1.5)} {make(1, big)} {make(2, T("t"))} {make(3, ())}")
+  let m = List.filled(1000000, false)
+  m[999999] = true
+  var count = 0
+  for x in m {
+    if x {
+      count += 1
+    }
+  }
+  w.out.print("{m.len()} {count}")
+}
