@@ -1,0 +1,26 @@
+nil no 0.5 three v4 3 items nil yes 
+Text("v3") Truth(true) Both(4, "v4") Items([Num(1.0), Text("v5"), Nil]) Full("v2", "v3") Range(2, 4) Everything
+Cell(value: Both(4, "v4"), name: First("v1"), span: Point(1), next: Right(Anonymous))
+Cell(value: Text("v5"), name: Anonymous, span: Point(1), next: Left(Both(4, "v4"))) true true
+[Text("v3"), Num(0.5), Text("v3"), Both(4, "v4")] Some(Items([Text("v3"), Num(0.5), Text("v3"), Both(4, "v4")])) 4
+[Anonymous, Anonymous, First("v1"), First("v4"), Full("v2", "v3")] true Some(3)
+[Range(2, 4), Everything, Range(2, 4)] true true
+5 Some(Items([Num(1.0), Text("v5"), Nil])) None Some(Text("v3"))
+Some([Full("v2", "v3"), Anonymous]) None true
+Both(4, "v4") Full("v2", "v3") Range(2, 4) Nil
+Both(4, "v4") Full("v2", "v3") Range(2, 4) Text("v3")
+Num(0.5) (Items([Num(1.0), Text("v5"), Nil]), Range(5, 10)) Left(First("v1")) Right(Num(0.5)) First("v1")
+Text("v3") [Nil]
+6 Node(Node(Node(Leaf(Text("v3")), Point(1), Leaf(Truth(false))), Range(2, 4), Leaf(Num(0.5))), Everything, Leaf(Text("v3")))
+4 Link(Anonymous, Some(Link(Full("v2", "v3"), Some(Link(First("v1"), Some(Link(Anonymous, Some(End))))))))
+[Five(1, "v1", 2, "v2", 3), Narrow(2), Five(3, "v3", 4, "v4", 5)] true true
+(Five(1, "v1", 2, "v2", 3), Both(4, "v4"), Leaf(Text("v3"))) Both(4, "v4") true
+true true true true true
+false true
+true false true true
+true false false
+true false true true
+Right("r") Left(7) false true Left("r") true
+(Both(4, "v4"), Point(4)) true true
+Ok((Full("v2", "v3"), 2)) Err(Text("v3")) Ok("Anonymous0;Full(\"v2\", \"v3\")2;First(\"v4\")4;") Err(Text("v3"))
+Nil Text("zero") Items([Both(1, "fine"), Num(1.0), Text("First(\"v1\")")]) Both(60, "fine")

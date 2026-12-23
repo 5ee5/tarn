@@ -1,0 +1,305 @@
+// Enums of the program's own in every place a value can be. Small ones that
+// do not contain themselves lie in a few words like options and results
+// (docs/VALUES.md); recursive ones and large ones are objects, and either
+// kind may be a part of the other.
+
+// A number in one variant and a string in another, in the same word.
+enum Value {
+  Nil
+  Truth(Bool)
+  Num(Float)
+  Text(Str)
+  Both(Int, Str)
+  Items(List[Value])
+}
+
+// A string or nothing in each word.
+enum Name {
+  Anonymous
+  First(Str)
+  Full(Str, Str)
+}
+
+// Only numbers.
+enum Span {
+  Point(Int)
+  Range(Int, Int)
+  Everything
+}
+
+// Contains itself: an object.
+enum Tree {
+  Leaf(Value)
+  Node(Tree, Span, Tree)
+}
+
+// Contains itself through an option.
+enum Chain {
+  End
+  Link(Name, Chain?)
+}
+
+// Too many words to lie flat.
+enum Wide {
+  Narrow(Int)
+  Five(Int, Str, Int, Str, Int)
+}
+
+// A small enum with a type parameter.
+enum Either[A, B] {
+  Left(A)
+  Right(B)
+}
+
+struct Cell {
+  var value: Value
+  var name: Name
+  span: Span
+  var next: Either[Value, Name]
+}
+
+fn label(n: Int) -> Str => "v{n}"
+
+fn value(n: Int) -> Value {
+  match n % 6 {
+    0 => Nil
+    1 => Truth(n > 3)
+    2 => Num(n.to_float() / 4.0)
+    3 => Text(label(n))
+    4 => Both(n, label(n))
+    _ => Items([Num(1.0), Text(label(n)), Nil])
+  }
+}
+
+fn name(n: Int) -> Name {
+  match n % 3 {
+    0 => Anonymous
+    1 => First(label(n))
+    _ => Full(label(n), label(n + 1))
+  }
+}
+
+fn span(n: Int) -> Span {
+  match n % 3 {
+    0 => Everything
+    1 => Point(n)
+    _ => Range(n, n * 2)
+  }
+}
+
+fn show(v: Value) -> Str {
+  match v {
+    Nil => "nil"
+    Truth(true) => "yes"
+    Truth(false) => "no"
+    Num(x) if x > 1.0 => "large {x}"
+    Num(x) => "{x}"
+    Text("v3") => "three"
+    Text(s) => s
+    Both(1 | 2 | 3, _) | Both(_, "v10") => "a small one"
+    Both(_, s) => s
+    Items(items) => "{items.len()} items"
+  }
+}
+
+fn either(n: Int) -> Either[Value, Name] => if n % 2 == 0 { Left(value(n)) } else { Right(name(n)) }
+
+fn flip[A, B](e: Either[A, B]) -> Either[B, A] {
+  match e {
+    Left(a) => Right(a)
+    Right(b) => Left(b)
+  }
+}
+
+fn tree(depth: Int) -> Tree {
+  if depth == 0 {
+    Leaf(value(depth + 3))
+  } else {
+    Node(tree(depth - 1), span(depth), Leaf(value(depth)))
+  }
+}
+
+fn leaves(t: Tree) -> Int {
+  match t {
+    Leaf(Nil) => 0
+    Leaf(_) => 1
+    Node(left, Range(a, b), right) => leaves(left) + leaves(right) + b - a
+    Node(left, _, right) => leaves(left) + leaves(right)
+  }
+}
+
+fn chain(n: Int) -> Chain {
+  var c = End
+  for i in 0..n {
+    c = Link(name(i), Some(c))
+  }
+  c
+}
+
+fn length(c: Chain) -> Int {
+  match c {
+    End | Link(_, None) => 0
+    Link(_, Some(rest)) => 1 + length(rest)
+  }
+}
+
+fn wide(n: Int) -> Wide =>
+  if n % 2 == 0 { Narrow(n) } else { Five(n, label(n), n + 1, label(n + 1), n + 2) }
+
+// A result of more words than come back in registers.
+fn three(n: Int) -> (Value, Span) => (value(n), span(n))
+
+fn maybe(n: Int) -> Result[(Name, Int), Value] {
+  if n % 2 == 0 {
+    Ok((name(n), n))
+  } else {
+    Err(value(n))
+  }
+}
+
+fn unwrap_all(ns: List[Int]) -> Result[Str, Value] {
+  var out = ""
+  for n in ns {
+    let (who, i) = maybe(n)?
+    out = "{out}{who}{i};"
+  }
+  Ok(out)
+}
+
+fn places(w: World) {
+  var v = value(3)
+  let kept = v
+  var log = ""
+  for i in 0..8 {
+    v = value(i)
+    log = "{log}{show(v)} "
+  }
+  w.out.print(log)
+  w.out.print("{kept} {v} {value(4)} {value(5)} {name(2)} {span(2)} {span(0)}")
+  let cell = Cell(value: value(4), name: name(1), span: span(1), next: either(3))
+  w.out.print("{cell}")
+  cell.value = value(5)
+  cell.name = Anonymous
+  cell.next = flip(flip(either(4)))
+  cell.value = match cell.value {
+    Items(items) => items[1]
+    other => other
+  }
+  w.out.print("{cell} {cell.span == Point(1)} {cell.name == Anonymous}")
+  let values = [value(1), value(2), value(3)]
+  values.push(value(4))
+  values.push(Items(values))
+  values[0] = values[2]
+  let last = values.pop()
+  w.out.print("{values} {last} {values.len()}")
+  let names: List[Name] = []
+  for i in 0..5 {
+    names.push(name(i))
+  }
+  names.sort()
+  w.out.print("{names} {names.contains(Full("v2", "v3"))} {names.index_of(First("v4"))}")
+  let spans = List.filled(3, span(2))
+  spans[1] = Everything
+  w.out.print("{spans} {spans[0] < spans[1]} {spans[0] == spans[2]}")
+  let by: Map[Name, Value] = Map.new()
+  for i in 0..6 {
+    by.set(name(i), value(i))
+  }
+  w.out.print("{by.len()} {by.get(Full("v5", "v6"))} {by.get(First("none"))} {by.get(Anonymous)}")
+  let at: Map[Span, List[Name]] = Map.new()
+  at.set(Point(1), [name(1)])
+  at.set(Range(1, 2), [name(2), name(0)])
+  w.out.print("{at.get(Range(1, 2))} {at.get(Point(2))} {at.has(Point(1))}")
+}
+
+fn closures(w: World) {
+  let v = value(4)
+  let n = name(2)
+  let s = span(2)
+  let all = fn(extra: Value) => "{v} {n} {s} {extra}"
+  w.out.print(all(Nil))
+  w.out.print(all(value(3)))
+  let make: fn(Int) -> Value = value
+  let pick: fn(Int) -> (Value, Span) = three
+  let turn: fn(Either[Value, Name]) -> Either[Name, Value] = flip
+  let text: fn(Name) -> Str = str
+  w.out.print("{make(2)} {pick(5)} {turn(either(1))} {turn(either(2))} {text(name(1))}")
+  let state = [value(0)]
+  let step = fn(next: Value) -> Value {
+    let before = state[0]
+    state[0] = next
+    before
+  }
+  step(value(1))
+  step(value(3))
+  w.out.print("{step(Nil)} {state}")
+}
+
+fn objects(w: World) {
+  let t = tree(3)
+  w.out.print("{leaves(t)} {t}")
+  let c = chain(4)
+  w.out.print("{length(c)} {c}")
+  let wides = [wide(1), wide(2), wide(3)]
+  w.out.print("{wides} {wides[0] == wide(1)} {wides[1] < wides[0]}")
+  let both = (wide(1), value(4), tree(0))
+  w.out.print("{both} {both.1} {both.0 == wide(1)}")
+}
+
+fn universal(w: World) {
+  let a = value(4)
+  let b = value(4)
+  let items = [1]
+  w.out.print("{a == b} {a != value(3)} {same(a, b)} {a < value(5)} {value(2) < value(3)}")
+  w.out.print("{same(Items([]), Items([]))} {Items([]) == Items([])}")
+  let l: Either[List[Int], Str] = Left(items)
+  let r: Either[Str, List[Int]] = Right(items)
+  w.out.print("{same(l, flip(r))} {same(l, Left([1]))} {l == Left([1])} {same(name(2), name(2))}")
+  w.out.print(
+    "{Num(0.0) == Num(-0.0)} {same(Num(0.0), Num(-0.0))} {Num(0.0 / 0.0) == Num(0.0 / 0.0)}",
+  )
+  w.out.print(
+    "{span(1) == Point(1)} {span(2) != Range(2, 4)} {Point(3) < Range(0, 0)} {Everything > Range(9, 9)}",
+  )
+  let e: Either[Int, Str] = Right("r")
+  let f: Either[Int, Str] = Left(7)
+  w.out.print("{e} {f} {e == f} {f < e} {flip(e)} {flip(f) == Right(7)}")
+  w.out.print("{three(4)} {three(4) == three(4)} {three(2) < three(3)}")
+  w.out.print("{maybe(2)} {maybe(3)} {unwrap_all([0, 2, 4])} {unwrap_all([0, 3, 4])}")
+}
+
+// Values of these types where nothing is ever made.
+fn never(n: Int) -> Value {
+  if n < 0 {
+    return Nil
+  }
+  if n == 0 {
+    return Text("zero")
+  }
+  // On the ways out above, these were never bound.
+  let made = Both(n, panic_if(n > 100))
+  let other: Either[Str, Int] = if n > 50 {
+    Left(if n > 55 {
+      return made
+    } else {
+      panic("between")
+    })
+  } else {
+    Right(n)
+  }
+  let pair: (Value, Name) = (made, if n > 40 { panic("forty") } else { name(n) })
+  match other {
+    Left(s) => Text(s)
+    Right(m) => Items([pair.0, Num(m.to_float()), Text("{pair.1}")])
+  }
+}
+
+fn panic_if(bad: Bool) -> Str => if bad { panic("too large") } else { "fine" }
+
+fn main(w: World) {
+  places(w)
+  closures(w)
+  objects(w)
+  universal(w)
+  w.out.print("{never(-1)} {never(0)} {never(1)} {never(60)}")
+}

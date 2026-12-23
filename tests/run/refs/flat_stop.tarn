@@ -1,0 +1,27 @@
+// A program that stops while values of several words are being made: what
+// is compiled after the place that never finishes still has to fit.
+
+enum Value {
+  Nil
+  Num(Float)
+  Both(Int, Str)
+}
+
+fn fail(text: Str) -> Never => panic(text)
+
+fn build(n: Int) -> Result[(Value, Str), Value] {
+  let first: (Value, Str?) = (Both(n, "b{n}"), if n > 2 { fail("more than two") } else { None })
+  let second: Value? = Some(if n > 1 {
+    return Err(first.0)
+  } else {
+    Num(1.5)
+  })
+  Ok((first.0, "{second}"))
+}
+
+fn main(w: World) {
+  w.out.print("{build(1)} {build(2)}")
+  let all = [build(1), build(2)]
+  all.push(build(3))
+  w.out.print("{all}")
+}

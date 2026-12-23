@@ -88,21 +88,6 @@ type Instance = (FnId, Vec<Ty>);
 /// The most words a value can be; `MAX_WORDS` of the runtime.
 const MAX_WORDS: usize = 4;
 
-/// Which types are laid flat when they are small enough.
-struct Policy {
-    tuples: bool,
-    /// `Option` and `Result`.
-    lang: bool,
-    /// Every other enum that does not contain itself.
-    enums: bool,
-}
-
-const POLICY: Policy = Policy {
-    tuples: true,
-    lang: true,
-    enums: false,
-};
-
 /// How a value of a type lies in its words.
 enum Shape {
     /// One word.
@@ -141,7 +126,10 @@ struct Layout {
 /// The enums that are laid flat if they are small: those with a variant
 /// that has fields, which do not contain themselves. "Contain" follows the
 /// fields through tuples and the type arguments of enums; lists, structs
-/// and functions are addresses.
+/// and functions are addresses. `Option` and `Result` are two of them.
+/// This is a property of the declaration, so that all instances of an enum
+/// are represented in the same way; whether one is small enough depends
+/// on its type arguments (`Gen::layout`).
 fn flat_adts(program: &Program) -> Vec<bool> {
     fn inline(ty: &Ty, program: &Program, out: &mut Vec<usize>) {
         match ty {
@@ -179,19 +167,11 @@ fn flat_adts(program: &Program) -> Vec<bool> {
         }
         false
     };
-    let lang = [program.lang.option, program.lang.result];
     program
         .adts
         .iter()
         .enumerate()
-        .map(|(i, adt)| {
-            let wanted = if lang.contains(&Some(crate::types::AdtId(i as u32))) {
-                POLICY.lang
-            } else {
-                POLICY.enums
-            };
-            wanted && adt.variants().iter().any(|v| !v.fields.is_empty()) && !contains_itself(i)
-        })
+        .map(|(i, adt)| adt.variants().iter().any(|v| !v.fields.is_empty()) && !contains_itself(i))
         .collect()
 }
 
@@ -394,7 +374,7 @@ impl<'p> Gen<'p> {
     /// How a value of the type lies in its words.
     fn layout(&mut self, ty: &Ty) -> Rc<Layout> {
         let may_be_flat = match ty {
-            Ty::Tuple(_) => POLICY.tuples,
+            Ty::Tuple(_) => true,
             Ty::Adt(id, ..) => self.flat_adts[id.0 as usize],
             _ => false,
         };

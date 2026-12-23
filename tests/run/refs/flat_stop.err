@@ -1,0 +1,2 @@
+runtime error: more than two
+  at tests/run/refs/flat_stop.tarn:10:32
