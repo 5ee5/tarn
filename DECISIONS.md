@@ -1154,3 +1154,15 @@ that cannot be read and the output that cannot be written are cases of
 AetherOS with a stack of 8 MiB, where the Tarn program needs 4 to 8 times what the C
 program needs, so a script that was too deep for the C version cannot run there.
 (D90 says `bench/` holds programs of 20 to 60 lines; the Tarn files are 13 to 137.)
+
+**D98. The runtime frees an object's fields by descriptor in a function of its own.**
+`trees` got 3 to 5% slower with D85 (D91 accepted it): the loop that frees objects
+gained a second way to find the references in an object, one descriptor per field,
+for the few objects whose fields do not fit the bits of a mask. That way is now
+`by_descriptors`, never inlined, and `tarn_decref` is 1,602 bytes instead of 2,158.
+Measured with the same compiler and the two runtimes linked in turn, 25 runs each,
+three rounds, fastest and median: before D85 0.401 to 0.405 s and 0.411 to 0.413 s;
+with D85 0.419 to 0.425 and 0.429 to 0.434; now 0.405 to 0.416 and 0.420 to 0.424.
+About half of the loss is back. `lox`, `words`, `sieve`, `nbody` and `fib` are within
+1% either way (21 runs each). The table of `docs/BENCHMARKS.md` was not measured
+again.

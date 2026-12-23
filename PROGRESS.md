@@ -776,3 +776,8 @@ none (comment and entry above corrected); and "the same bytes" of D94 is true of
 executables, not of object files, in which the code now comes after the data. Not
 looked at: a function that becomes deep only on its second compiling, frames near
 1 GiB, what the runtime's deepest paths write on AetherOS.
+
+**`trees`, half won back (2026-12-23).** D98. The rare loop over descriptors is out of
+the loop that frees: `trees` is 2 to 3% slower than before the small values instead
+of 4 to 5%, the other five programs are unchanged. One attempt; the other half was
+not looked for.

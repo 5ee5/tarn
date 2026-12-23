@@ -341,13 +341,29 @@ unsafe fn children(
     n: usize,
     descs: *const usize,
     step: usize,
-    mut at: *const u64,
-    mut head: *mut Header,
+    at: *const u64,
+    head: *mut Header,
 ) -> *mut Header {
     unsafe {
         if mask != SLOW {
             return masked(mask, at, head);
         }
+        by_descriptors(n, descs, step, at, head)
+    }
+}
+
+/// The fields one by one, where the bits cannot say which are references.
+/// Not part of the loop that frees: that loop is run for every object of a
+/// program, and most have a mask.
+#[inline(never)]
+unsafe fn by_descriptors(
+    n: usize,
+    descs: *const usize,
+    step: usize,
+    mut at: *const u64,
+    mut head: *mut Header,
+) -> *mut Header {
+    unsafe {
         for i in 0..n {
             let desc = &*(*descs.add(i * step) as *const Desc);
             if desc.words == 1 {
