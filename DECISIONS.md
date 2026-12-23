@@ -783,3 +783,28 @@ behind a function type or a tag. It agrees with the pass on 12,000 families, and
 either way of getting the new rule wrong (arguments always gone into, or never) fails
 within 16.
 
+**D81. Small values are several words, wherever they are; tuples and enum values have
+no identity.** `docs/VALUES.md` compares four ways to stop allocating for `Option`,
+`Result` and small tuples, with three prototypes and a census of eight programs, and
+chooses the fourth: a value of such a type is its words (the variant's index and the
+payload, or the parts of the tuple) in registers, in fields, in closures and in the
+elements of a list, up to four words; larger ones stay objects. This replaces "every
+value is one word" (D53) for native code. Considered and rejected, with numbers there:
+cheaper boxes (the objects are still made, and most of the gain is not the allocator's
+time); tagging the word (leaves `Int?`, `Result[Int, Str]` and all tuples boxed);
+several words in registers and a box at every store (can allocate more than today: 27
+times the tuples in `bench/words`, and two representations of every type).
+
+It costs the language one thing, whichever of the three unboxed designs is taken:
+`same` on two tuples or two enum values with fields can no longer ask whether they are
+one object. SPEC 10.1 now says that values that cannot change have no identity, and
+`same` compares them part by part, as it always did for strings. Before, `same((1, 2),
+(1, 2))` was false and `same(p, p)` true; now both are true. Considered: keeping
+identity for the types that stay boxed (then `same` would depend on a size limit of
+the compiler); making `same` on these types a compile error (`same[T]` is generic, so
+a generic function that calls it would become an error for some of its instances
+only). Three assertions of `tests/std/values.tarn` stated the old rule (`not
+same(Some(1), Some(1))`, `not same((1, 2), (1, 2))`, `same(pair, pair)`); the first two
+now say the opposite, the third stays, and a test of twenty-one assertions on the new rule
+is added. That is a change of the specification, not a test weakened to pass.
+
