@@ -478,16 +478,7 @@ impl<'c, 'a> Body<'c, 'a> {
             }
             ast::FnBody::Expr(e) if unit => {
                 let h = self.stmt_expr(e);
-                if matches!(self.shallow(&h.ty), Ty::Unit | Ty::Never) {
-                    h
-                } else {
-                    let span = h.span;
-                    self.mk(
-                        hir::ExprKind::Block(vec![hir::Stmt::Expr(h)], None),
-                        Ty::Unit,
-                        span,
-                    )
-                }
+                self.without_value(h)
             }
             ast::FnBody::Expr(e) => self.check(e, ret, Why::Return(ret_span)),
         }
@@ -517,6 +508,22 @@ impl<'c, 'a> Body<'c, 'a> {
             None => Ty::Unit,
         };
         self.mk(hir::ExprKind::Block(stmts, tail), ty, b.span)
+    }
+
+    /// The expression as one of type `()`: its value, if it has one, is
+    /// dropped. An arm of a `match` that is a statement and the body of a
+    /// function without a result are such places; what stands there may
+    /// be `n + 1`, and the `match` or the function must not hand that on.
+    pub fn without_value(&mut self, h: hir::Expr) -> hir::Expr {
+        if matches!(self.shallow(&h.ty), Ty::Unit | Ty::Never) {
+            return h;
+        }
+        let span = h.span;
+        self.mk(
+            hir::ExprKind::Block(vec![hir::Stmt::Expr(h)], None),
+            Ty::Unit,
+            span,
+        )
     }
 
     /// An expression whose value is not used.

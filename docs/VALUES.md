@@ -2,11 +2,12 @@
 
 How Tarn's native code represents `Option`, `Result` and small tuples: what was
 compared, what was measured, what was chosen, and how the chosen design treats generics,
-closures, lists, maps, pattern matching and reference counting. Written before the
-implementation; the last section records how the implementation went.
+closures, lists, maps, pattern matching and reference counting. Sections 1 to 7 were
+written before the implementation and are left as they were; the last section records
+how the implementation went.
 
-**State: chosen, not yet implemented.** Sections 1 to 4 are measured, 5 is the choice,
-6 the design, 7 the steps. Section 8 is filled in as the steps land.
+**State: implemented.** Sections 1 to 4 are measured, 5 is the choice, 6 the design,
+7 the steps, 8 what the steps turned out to be.
 
 ## 1 The problem
 
@@ -381,4 +382,169 @@ Every test green after each, and each its own commit:
 
 ## 8 How it went
 
-To be written when the steps are done.
+All five steps are in, each its own commit with every test passing, and the design of
+section 6 is what was built. What follows is what the document could not know.
+
+### 8.1 What it gave
+
+Objects made in one run (counted with a counter in the allocator that is not part of
+the runtime):
+
+| | before | tuples, `Option`, `Result` flat | every small enum flat |
+|---|---|---|---|
+| Lox interpreter, `bench.lox` | 23,244,300 | 7,608,676 | 3,396,103 |
+| jsonfmt, a 20 MB document | 5,862,266 | 4,732,681 | 4,382,900 |
+| `bench/words` | 2,371,168 | 2,341,595 | 2,341,595 |
+
+What Lox still makes are its environments (1.1 million), lists of values (1.3
+million), lists of numbers and strings (0.6 million), and its functions, instances and
+maps: structs and lists, which are objects by section 6.1. Section 5 expected 33% of the objects
+to remain in Lox after `Option`, `Result` and tuples; it is 33%, and 15% with `Value`.
+
+Seconds, the fastest of seven runs, for the eight programs of section 4, built by the
+compiler before the work and after each step (the last column includes what the
+review of 8.6 changed):
+
+| | before | step 1: one word | step 2: tuples | step 3: `Option`, `Result` | step 4: every small enum |
+|---|---|---|---|---|---|
+| fib | 0.078 | 0.093 | 0.080 | 0.075 | 0.070 |
+| sieve | 0.284 | 0.282 | 0.281 | 0.273 | 0.281 |
+| nbody | 0.146 | 0.148 | 0.143 | 0.147 | 0.147 |
+| trees | 0.419 | 0.405 | 0.390 | 0.392 | 0.438 |
+| words | 0.423 | 0.424 | 0.428 | 0.425 | 0.422 |
+| Lox | 1.219 | 1.224 | 1.196 | 0.983 | 0.976 |
+| jsonfmt | 0.489 | 0.476 | 0.478 | 0.450 | 0.454 |
+| grep | 1.015 | 0.985 | 0.990 | 0.988 | 1.002 |
+
+Lox is a fifth faster and jsonfmt 7%; peak memory is the same or a little less
+(jsonfmt 170 MiB for 178). The programs that have none of these values in their loops
+do not move, with two exceptions that are not what they look like:
+
+- **fib, step 1: 0.093 s.** It did not repeat: 0.071 to 0.080 s in three other
+  measurements of the same executable. A run that was disturbed.
+- **trees, last column: 0.438 s, 5% slower than before the work** and 12% slower
+  than the step before it. This one repeats (0.426 and 0.443 s in two more rounds of
+  fifteen runs, against 0.396 and 0.401 s for step 4 before the review's changes).
+  The machine code of everything `trees` runs in its loop is the same in both
+  executables, instruction for instruction: `build`, `count`, the allocator and
+  `tarn_decref`. What differs is `main`, which became shorter, and with it the address
+  of everything behind it. So the time of `trees` depends on where its code happens to
+  lie, by a tenth, and a change that touches none of it can move it either way. That is
+  a weakness of the measurement and perhaps of the code generator (functions are not
+  aligned); it is open, and `docs/BENCHMARKS.md` is where it is followed up.
+
+Against the bounds of section 4: the registers-only prototype (C) ran Lox in 1.015 s,
+this in 0.976 s. The Lox interpreter rewritten by hand so that it makes none of these
+values ran in 0.731 s: not making a value is still cheaper than carrying it in three
+words. Where the difference goes was not measured.
+
+### 8.2 Step 1 was not free at first
+
+Step 1 teaches the compiler and the runtime values of several words while every type
+is still one, and was to change nothing. It made three programs slower: `trees` by
+10%, `sieve` by 4%, `grep` by 3%. Three causes, all in the runtime, all mended in the
+same step:
+
+- Freeing an object walked its fields through a closure that kept the list of objects
+  still to free in memory. The walk now returns it, and the path for a field of
+  several words is a function of its own that the common path does not pay for.
+- The walk read two words of the type's description for each field. A description now
+  has a **mask**, one bit per word that is a reference; each variant of an enum has its
+  own. Descriptions without one (a reference beyond the 63rd word, or a flat enum
+  inside with a word that is a number under one index and a reference under another)
+  take the slow walk.
+- `List.push` in the runtime carried the code that grows the list in its fast path
+  (121 instructions where there were 46). Growing is a function of its own again.
+
+After that, step 1 is as fast as the compiler before it or a little faster (the
+column "one word" below).
+
+### 8.3 Counting a flat enum
+
+Section 6.6 says that counting a `Result[Int, Str]` tests the index first. For an enum
+of the program's own with six variants that was a chain of five tests in front of
+every count operation, and with every small enum flat the Lox interpreter was *slower*
+than with only `Option` and `Result` (1.12 s against 0.97 s). Now each word of the
+value is looked at by itself:
+
+- a reference in every variant that has the word, unused in the others: counted
+  without a test (an unused word is 0);
+- a number in every variant: nothing;
+- a reference in some and a number in others: one test of a bit, in a constant that
+  has a bit per variant, shifted by the index.
+
+Only an enum that has another such enum inside it, whose words mean different things
+under different indexes of both, still takes the chain. With that, flat enums are the
+faster choice in Lox as well.
+
+### 8.4 What differs from section 6
+
+- **Results of three and four words** come back through a piece of the caller's stack
+  whose address Cranelift passes (its setting `enable_multi_ret_implicit_sret`), as
+  section 6.3 said; that is a store and a load for each word and the reason `(Int, Str)?`
+  is not as cheap to return as `Str?`.
+- **Lists of flat elements** are pushed to and popped from by generated code: the
+  runtime only makes room (`tarn_list_reserve`) or lowers the length
+  (`tarn_list_drop_last`), since it has no way to take or return several words.
+- **Universal operations** have two entries each in the runtime, one for a value that
+  is one word and one for an address of several. `==` on a flat value whose words are
+  all numbers that are not floats is compared word by word in generated code and never
+  reaches the runtime.
+- **A place that is never reached** (after `return`, `panic`, a `break`) but is
+  compiled still needs as many words as its type says; the code generator fills them
+  with zeros, where one zero was enough before (`tests/run/refs/flat_stop.tarn`).
+- The bit tests have a width: a flat enum with more than 64 variants is counted by the
+  chain of tests of 8.3, and an object with a reference beyond its 63rd word is freed
+  by the slow walk. Neither occurs in the programs here.
+
+### 8.5 What was not done
+
+- **A tuple literal larger than four words in `match`** is still built to be taken
+  apart: `match (a, b, c)` with three options is seven words and so an object.
+- **Borrowing the parts of a borrowed value.** Reading a part of a flat tuple that is
+  not owned takes a reference to the part, where the box before made it a load.
+- **Returning four words in registers.** Cranelift's `tail` calling convention has
+  more registers for results; not tried.
+- **Cheaper boxes** for what is still an object (design A): it can still be had on top
+  of this, as section 5 said.
+- Structs stay objects, as section 6.1 says, whatever their size.
+
+### 8.6 The review
+
+A second reader, who had not written the code, was given the commits and asked to
+break them. About 850 random programs of its own and forty written by hand found no
+wrong output, no leak and no object freed twice in any program that compiled. It found
+three faults that the series had made, all mended, each with a test:
+
+- **An expression that never finishes where a flat value is expected**
+  (`let found: Str? = todo()`, `c.pair = panic("stop")`) made the compiler itself stop
+  with an internal error: such an expression is one word, the place wanted two. Every
+  expression now yields as many words as its type says
+  (`tests/run/refs/flat_never.tarn`). `flat_stop.tarn` had only tried it inside a
+  tuple and a variant.
+- **A value passed to the runtime by its address** got a piece of the stack of its
+  own each time, so a function with thousands of comparisons of flat values had a
+  frame larger than the room the stack check leaves, and ran into the end of the stack
+  where it should have said `stack overflow`. A function now has three such pieces,
+  whatever its length. This also mends the one place the old compiler had the same
+  fault (a string of three or more pieces, thousands of times in one function).
+- **The chain of tests of 8.3** is as much code as the enum has variants, at every
+  copy: a program with a 200-variant enum compiled for a minute to 12 MB. Beyond eight
+  tests and count operations, the value is now counted by the runtime from the type's
+  description (`tarn_incref_at`, `tarn_decref_at`; `tests/run/refs/flat_many.tarn`);
+  that program compiles in a quarter of a second to 227 KB, as before the series. No
+  type of the programs measured here comes near the limit (the most is 5, for
+  `Result[Flow, Failure]` in the Lox interpreter).
+
+What it costs, measured by the same reader's programs: an enum of more than 64
+variants with a number in some and a string in others is copied 20 million times in
+0.37 s, where a box took 0.12 s; with 64 variants or fewer, 0.10 s.
+
+It also found two faults that were there before, in the checker, mended with the others
+(D86): a function without a result whose body is `=> match ...` returned the value
+of the arm (SPEC 5.1 says `()`), and a `match` on a `Result[Int, Void]` both asked for
+its `Err(_)` arm and refused it.
+
+Left as they are: a function with 700 locals of several words each compiles three times
+slower than before (20 s against 7 s), because each word is a variable of the code
+generator; a `match` of 4,096 arms takes five minutes to compile, before and after.

@@ -1,0 +1,30 @@
+// An enum without variants has no values. A `match` still names the variant
+// that would hold one, and that arm is an arm like any other (SPEC 8).
+
+enum Void {}
+
+fn get(r: Result[Int, Void]) -> Int {
+  match r {
+    Ok(n) => n
+    Err(_) => panic("a value of a type that has none")
+  }
+}
+
+fn count(items: List[Void?]) -> Int {
+  var n = 0
+  for item in items {
+    match item {
+      Some(_) => panic("a value of a type that has none")
+      None => {
+        n += 1
+      }
+    }
+  }
+  n
+}
+
+fn main(w: World) {
+  let nothing: Void? = None
+  let none: List[Void] = []
+  w.out.print("{get(Ok(1))} {count([nothing, None])} {nothing} {none}")
+}

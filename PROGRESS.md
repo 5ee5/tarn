@@ -554,3 +554,31 @@ it. A run now has 10 seconds, after which the whole process group is stopped (th
 compiled program is a child of `tarn run --native`) and the run counts as a failure of
 another kind, which the shrinker does not follow.
 `a_program_that_never_ends_is_stopped` tries it on both backends.
+
+**Small values without the heap (2026-12-23).** D81 to D86, `docs/VALUES.md`. In native
+code a tuple, an `Option`, a `Result` and every other enum that does not contain itself
+is up to four words wherever it is, not an object. Five commits, each with every test
+passing: `same` without identity for values that cannot change (SPEC 10.1); values of
+several words in the code generator and the runtime with every type still one; tuples;
+`Option` and `Result`; all small enums.
+
+- The Lox interpreter makes 3.4 million objects on its benchmark script where it made
+  23.2 million; the timings are in `docs/VALUES.md` 8.1.
+- Tests: `tests/run/refs/small_values.tarn`, `flat_enums.tarn`, `flat_stop.tarn`,
+  `flat_never.tarn`, `flat_many.tarn`; the program generator of `tests/support/typed.rs`
+  has pairs, triples, options and results of them, and a struct that holds them.
+- A second reader tried to break it (`docs/VALUES.md` 8.6): three faults of the series
+  (a compiler stop on `let x: Str? = todo()`, stack frames that grew with every
+  comparison, code as long as an enum has variants at every copy) and two older ones of
+  the checker (D86) are mended.
+
+Known gaps: a function with hundreds of locals of several words compiles about three
+times slower than before; a `match` with thousands of arms compiles slowly (five
+minutes for 4,096), as it did before; an enum with more than 64 variants that has a
+number and a reference in the same word is copied about three times slower than as a
+box; `match (a, b, c)` on a tuple of more than four words still builds the tuple; the
+program generator does not write expressions that never finish at typed places (the
+hand-written `flat_never.tarn` does). A frame larger than the 256 KB the stack check
+leaves free can still run past the end of the stack: nothing in the code generator
+makes one any more, but nothing forbids one either (a function with tens of thousands
+of values alive at once).

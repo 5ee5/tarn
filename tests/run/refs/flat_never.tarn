@@ -1,0 +1,87 @@
+// Expressions that never finish where a value of several words is expected.
+// None of them runs, all of them are compiled: with a type written at the
+// `let`, the expression has that type, and a store has the type of its place.
+
+enum V {
+  N
+  T(Str)
+  B(Int, Str)
+}
+
+struct Cell {
+  var pair: (Str, Str)
+  var opt: Str?
+  var v: V
+}
+
+fn todo() -> Never => panic("not written yet")
+
+fn boom(text: Str) -> Never => panic(text)
+
+fn name(n: Int) -> Str? {
+  if n > 0 {
+    return Some("n{n}")
+  }
+  let found: Str? = todo()
+  found
+}
+
+fn value(n: Int) -> V {
+  if n > 0 {
+    return B(n, "b")
+  }
+  let v: V = boom("no value")
+  let w: (V, Int?) = if n < -5 {
+    return N
+  } else {
+    boom("neither")
+  }
+  match w {
+    (first, Some(_)) => first
+    (_, None) => v
+  }
+}
+
+fn pair(n: Int) -> (Str, Int) {
+  let (a, b): (Str, Int) = if n > 0 { ("a", n) } else { boom("never") }
+  if n > 1 {
+    return (a, b)
+  }
+  let Some((c, d)): (Str, Int)? = if n > 0 { Some(("c", 2)) } else { boom("x") } else {
+    return (a, b)
+  }
+  (a + c, b + d)
+}
+
+fn stores(w: World, never: Bool) {
+  let stop: fn(Str) -> Never = panic
+  let c = Cell(pair: ("a", "b"), opt: Some("o"), v: T("t"))
+  let xs = [Some("a")]
+  let vs = [B(1, "one"), N]
+  let ps = [("p", 1)]
+  if never {
+    var p: (Str, Int) = stop("never")
+    p = ("a", 1)
+    let (x, y): (V, Int) = boom("never")
+    c.pair = panic("stop")
+    c.opt = todo()
+    c.v = boom("stop")
+    xs[0] = panic("stop")
+    vs[1] = if xs.len() > 1 {
+      return
+    } else {
+      boom("stop")
+    }
+    ps[0] = match xs[0] {
+      Some(text) => stop(text)
+      None => boom("nothing")
+    }
+    w.out.print("{p} {x} {y}")
+  }
+  w.out.print("{c} {xs} {vs} {ps}")
+}
+
+fn main(w: World) {
+  w.out.print("{name(1)} {value(2)} {pair(1)} {pair(2)}")
+  stores(w, w.args.len() > 5)
+}

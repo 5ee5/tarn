@@ -647,7 +647,9 @@ names. A name may be bound only once in a pattern. Float literals are not patter
 
 Exhaustiveness (7.5, 6.2) is decided on the types alone: `Bool` is covered by `true` and
 `false`; an enum by all of its variants; a tuple when all combinations are covered; `Int`
-and `Str` only by a pattern that matches anything.
+and `Str` only by a pattern that matches anything. An enum without variants (`enum Void {}`)
+has no values and gets no special treatment: a `match` on a `Result[Int, Void]` needs its
+`Err(_)` arm like any other, and that arm counts as one that can be reached.
 
 ## 9 Type inference
 

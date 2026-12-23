@@ -47,6 +47,9 @@ const LIST_ITEMS: i32 = 32;
 const CLOSURE_CODE: i32 = 16;
 const CLOSURE_FIELDS: i32 = 24;
 const FIRST_POINTER: i64 = 4096;
+/// The most tests and count operations that copying or dropping one value
+/// of a flat enum may take in line; beyond it, the runtime does it.
+const INLINE_COUNTS: usize = 8;
 
 /// The words of a value.
 type Words = Vec<ir::Value>;
@@ -84,6 +87,8 @@ struct Cx<'a, 'p> {
     local_tys: Vec<Ty>,
     /// Owned values that are waiting, with their types.
     temps: Vec<(Words, Ty)>,
+    /// The pieces of the stack that `spill` writes to.
+    spills: [Option<ir::StackSlot>; 3],
     loops: Vec<Loop>,
     exit: Block,
 }
@@ -204,6 +209,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             vars: Vec::new(),
             local_tys,
             temps: Vec::new(),
+            spills: [None; 3],
             loops: Vec::new(),
             exit: Block::from_u32(0),
         }
@@ -382,13 +388,29 @@ impl<'a, 'p> Cx<'a, 'p> {
     }
 
     /// The address of a piece of the stack that holds the words: how the
-    /// runtime is given a value of several words.
-    fn spill(&mut self, w: &[ir::Value]) -> ir::Value {
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            8 * w.len() as u32,
-            3,
-        ));
+    /// runtime is given a value of several words. The call that reads them
+    /// follows at once, so a function has one such piece for the first value
+    /// of a call, one for the second and one for a value that is counted
+    /// (`which`), each as large as the largest value that lay there: its
+    /// frame does not grow with the number of comparisons in it.
+    fn spill(&mut self, which: usize, w: &[ir::Value]) -> ir::Value {
+        let size = 8 * w.len() as u32;
+        let slot = match self.spills[which] {
+            Some(slot) => {
+                let data = &mut self.b.func.sized_stack_slots[slot];
+                data.size = data.size.max(size);
+                slot
+            }
+            None => {
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    size,
+                    3,
+                ));
+                self.spills[which] = Some(slot);
+                slot
+            }
+        };
         for (i, v) in w.iter().enumerate() {
             self.b.ins().stack_store(I64, *v, slot, 8 * i as i32);
         }
@@ -555,6 +577,25 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                     return;
                 }
+                // What is left: more variants than a word has bits, or a
+                // variant with a flat enum inside whose words depend on
+                // its own index. A test of the index for each variant is
+                // fine for a few; for many, every copy of a value would be
+                // that much code, so the runtime does it from the type's
+                // description.
+                if self.count_sites(ty) > INLINE_COUNTS {
+                    let desc = self.desc(ty);
+                    let at = self.spill(2, w);
+                    self.rt(
+                        if up {
+                            "tarn_incref_at"
+                        } else {
+                            "tarn_decref_at"
+                        },
+                        &[desc, at],
+                    );
+                    return;
+                }
                 let done = self.b.create_block();
                 for (index, fields) in variants.iter().enumerate() {
                     if !fields.iter().any(|t| self.refs(t)) {
@@ -575,6 +616,37 @@ impl<'a, 'p> Cx<'a, 'p> {
                 }
                 self.jump(done, &[]);
                 self.b.switch_to_block(done);
+            }
+        }
+    }
+
+    /// How many tests and count operations `count_val` writes for a value
+    /// of this type when it does everything in line.
+    fn count_sites(&mut self, ty: &Ty) -> usize {
+        let layout = self.g.layout(ty);
+        if !layout.refs {
+            return 0;
+        }
+        match &layout.shape {
+            Shape::One => 1,
+            Shape::Tuple(fields) => fields.iter().map(|t| self.count_sites(t)).sum(),
+            Shape::Enum(variants) => {
+                let pointers = |c: &&Class| **c != Class::Plain;
+                let simple = variants.len() <= 64
+                    && variants
+                        .iter()
+                        .flatten()
+                        .all(|t| !self.g.layout(t).classes.contains(&Class::Mixed));
+                if simple || !layout.classes.contains(&Class::Mixed) {
+                    return layout.classes.iter().filter(pointers).count();
+                }
+                variants
+                    .iter()
+                    .map(|fields| {
+                        let inside: usize = fields.iter().map(|t| self.count_sites(t)).sum();
+                        if inside == 0 { 0 } else { 1 + inside }
+                    })
+                    .sum()
             }
         }
     }
@@ -822,7 +894,27 @@ impl<'a, 'p> Cx<'a, 'p> {
 
     // ---- Expressions ----
 
+    /// The value of an expression: as many words as its type says.
     fn expr(&mut self, e: &'p Expr) -> Val {
+        let val = self.expr_of_kind(e);
+        // A call that never returns, a `return`, a `break`: one word, of
+        // which nothing is used. Where a type is written (`let x: Str? =
+        // todo()`), the checker gives such an expression that type, and
+        // what is compiled after it expects its words.
+        if val.w.len() == 1 && matches!(e.ty, Ty::Tuple(_) | Ty::Adt(..) | Ty::Param(..)) {
+            let ty = self.ty(&e.ty);
+            let n = self.size(&ty);
+            if n != 1 {
+                return Val {
+                    w: self.zeros(n),
+                    owned: false,
+                };
+            }
+        }
+        val
+    }
+
+    fn expr_of_kind(&mut self, e: &'p Expr) -> Val {
         match &e.kind {
             ExprKind::Int(n) => self.plain(*n),
             ExprKind::Float(x) => self.plain(x.to_bits() as i64),
@@ -1128,7 +1220,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     }
                     [a, b] => self.rt("tarn_str_concat", &[*a, *b]),
                     _ => {
-                        let parts = self.spill(&values);
+                        let parts = self.spill(0, &values);
                         let n = self.iconst(values.len() as i64);
                         self.rt("tarn_str_concat_n", &[parts, n])
                     }
@@ -1521,8 +1613,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                     let mark = self.temps.len();
                     let values = self.operand_vals(&[object, value]);
                     let target = values[0].v();
-                    let new = self.stored(&values[1], &ty);
-                    let new = self.fit(new, n);
+                    let new = self.stored_as(&values[1], &ty);
                     let offset = FIELDS + 8 * offsets.get(index).copied().unwrap_or(0) as i32;
                     let old = self.load_words(target, offset, n);
                     self.store_words(&new, target, offset);
@@ -1544,8 +1635,7 @@ impl<'a, 'p> Cx<'a, 'p> {
                         let what = cx.iconst(0);
                         vec![cx.pos(list.span), i, len, what]
                     });
-                    let new = self.stored(&values[2], &ty);
-                    let new = self.fit(new, n);
+                    let new = self.stored_as(&values[2], &ty);
                     let at = self.element(target, i, n);
                     let old = self.load_words(at, 0, n);
                     self.store_words(&new, at, 0);
@@ -1565,6 +1655,18 @@ impl<'a, 'p> Cx<'a, 'p> {
             self.incref(&val.w, ty);
         }
         val.w.clone()
+    }
+
+    /// As `stored`, for a place of the given type. A value that never
+    /// comes to be (`c.pair = panic("stop")`) has one word whatever the
+    /// place holds; nothing of it is stored or counted.
+    fn stored_as(&mut self, val: &Val, ty: &Ty) -> Words {
+        let n = self.size(ty);
+        if val.w.len() == n {
+            self.stored(val, ty)
+        } else {
+            self.zeros(n)
+        }
     }
 
     // ---- Patterns ----
@@ -1808,7 +1910,7 @@ impl<'a, 'p> Cx<'a, 'p> {
             }
             let desc = self.desc(ty);
             let here = self.pos(span);
-            let (x, y) = (self.spill(x), self.spill(y));
+            let (x, y) = (self.spill(0, x), self.spill(1, y));
             let flag = if equality {
                 let same = self.rt("tarn_eq_at", &[desc, x, y, here]);
                 let want = i64::from(op == BinOp::Eq);
@@ -1893,20 +1995,20 @@ impl<'a, 'p> Cx<'a, 'p> {
             // several words: the runtime is given its address.
             Str | Repr if flat => {
                 let desc = self.desc(&targs[0]);
-                let at = self.spill(&args[0]);
+                let at = self.spill(0, &args[0]);
                 let quoted = self.iconst(i64::from(which == Repr));
                 let here = pos(self);
                 self.rt("tarn_text_at", &[desc, at, quoted, here])
             }
             Same if flat => {
                 let desc = self.desc(&targs[0]);
-                let (x, y) = (self.spill(&args[0]), self.spill(&args[1]));
+                let (x, y) = (self.spill(0, &args[0]), self.spill(1, &args[1]));
                 let here = pos(self);
                 self.rt("tarn_same_at", &[desc, x, y, here])
             }
             Hash if flat => {
                 let desc = self.desc(&targs[0]);
-                let at = self.spill(&args[0]);
+                let at = self.spill(0, &args[0]);
                 let here = pos(self);
                 self.rt("tarn_hash_at", &[desc, at, here])
             }

@@ -145,17 +145,29 @@ pub unsafe fn each_ref(desc: &Desc, at: *const u64, f: &mut dyn FnMut(u64)) {
             }
             return;
         }
-        let (n, mut part) = if desc.kind == ENUM {
-            (desc.variant(*at as usize).n as usize, at.add(1))
-        } else {
-            (desc.n as usize, at)
-        };
-        for i in 0..n {
-            let field = if desc.kind == ENUM {
-                desc.variant(*at as usize).field(i)
-            } else {
-                desc.field(i)
-            };
+        if desc.kind == ENUM {
+            // The index says which fields there are; most variants can
+            // say with a mask of their own which of them are references.
+            let variant = desc.variant(*at as usize);
+            let mut part = at.add(1);
+            if variant.mask != SLOW {
+                let mut mask = variant.mask;
+                while mask != 0 {
+                    f(*part.add(mask.trailing_zeros() as usize));
+                    mask &= mask - 1;
+                }
+                return;
+            }
+            for i in 0..variant.n as usize {
+                let field = variant.field(i);
+                each_ref(field, part, f);
+                part = part.add(field.words);
+            }
+            return;
+        }
+        let mut part = at;
+        for i in 0..desc.n as usize {
+            let field = desc.field(i);
             each_ref(field, part, f);
             part = part.add(field.words);
         }
@@ -227,6 +239,19 @@ pub extern "C" fn tarn_incref(v: u64) {
         }
         (*p).rc += 1;
     }
+}
+
+/// One more reference to every counted part of the flat value at `at`:
+/// for the types whose compiled code would be a test for each variant.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tarn_incref_at(desc: &Desc, at: *const u64) {
+    unsafe { each_ref(desc, at, &mut |v| tarn_incref(v)) }
+}
+
+/// One reference fewer to every counted part of the flat value at `at`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tarn_decref_at(desc: &Desc, at: *const u64) {
+    unsafe { each_ref(desc, at, &mut |v| tarn_decref(v)) }
 }
 
 #[unsafe(no_mangle)]

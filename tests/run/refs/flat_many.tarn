@@ -1,0 +1,175 @@
+// Enums whose values are counted by the runtime from the type's description,
+// not by code at each copy: one with more variants than a word has bits and
+// a number or a string in the same word, and one whose variants hold another
+// such enum each (docs/VALUES.md 8.3).
+
+enum Many {
+  M0(Int)
+  M1(Str)
+  M2
+  M3(Str, Int)
+  M4(Int)
+  M5(Str)
+  M6
+  M7(Str, Int)
+  M8(Int)
+  M9(Str)
+  M10
+  M11(Str, Int)
+  M12(Int)
+  M13(Str)
+  M14
+  M15(Str, Int)
+  M16(Int)
+  M17(Str)
+  M18
+  M19(Str, Int)
+  M20(Int)
+  M21(Str)
+  M22
+  M23(Str, Int)
+  M24(Int)
+  M25(Str)
+  M26
+  M27(Str, Int)
+  M28(Int)
+  M29(Str)
+  M30
+  M31(Str, Int)
+  M32(Int)
+  M33(Str)
+  M34
+  M35(Str, Int)
+  M36(Int)
+  M37(Str)
+  M38
+  M39(Str, Int)
+  M40(Int)
+  M41(Str)
+  M42
+  M43(Str, Int)
+  M44(Int)
+  M45(Str)
+  M46
+  M47(Str, Int)
+  M48(Int)
+  M49(Str)
+  M50
+  M51(Str, Int)
+  M52(Int)
+  M53(Str)
+  M54
+  M55(Str, Int)
+  M56(Int)
+  M57(Str)
+  M58
+  M59(Str, Int)
+  M60(Int)
+  M61(Str)
+  M62
+  M63(Str, Int)
+  M64(Int)
+  M65(Str)
+  M66
+  M67(Str, Int)
+  M68(Int)
+  M69(Str)
+}
+
+enum Inner {
+  I(Int)
+  S(Str)
+}
+
+enum Outer {
+  A(Inner)
+  B(Inner, Int)
+  C(Str)
+  D(Int, Inner)
+  E(Inner)
+  F
+  G(Inner, Str)
+  H(Float)
+}
+
+struct Hold {
+  var m: Many
+  var o: Outer
+  var both: (Many, Outer)?
+}
+
+fn many(n: Int) -> Many {
+  match n % 8 {
+    0 => M0(n)
+    1 => M1("one{n}")
+    2 => M2
+    3 => M3("three", n)
+    4 => M64(n)
+    5 => M65("sixty-five{n}")
+    6 => M67("sixty-seven", n)
+    _ => M69("last{n}")
+  }
+}
+
+fn inner(n: Int) -> Inner => if n % 2 == 0 { I(n) } else { S("s{n}") }
+
+fn outer(n: Int) -> Outer {
+  match n % 8 {
+    0 => A(inner(n))
+    1 => B(inner(n), n)
+    2 => C("c{n}")
+    3 => D(n, inner(n + 1))
+    4 => E(inner(n + 1))
+    5 => F
+    6 => G(inner(n), "g{n}")
+    _ => H(n.to_float())
+  }
+}
+
+fn pick(xs: List[Many], os: List[Outer], n: Int) -> (Many, Outer) {
+  if n < 0 {
+    return (M2, F)
+  }
+  let m = xs[n % xs.len()]
+  let o = os[n % os.len()]
+  (m, o)
+}
+
+fn main(w: World) {
+  let xs: List[Many] = []
+  let os: List[Outer] = []
+  for i in 0..10 {
+    xs.push(many(i))
+    os.push(outer(i))
+  }
+  let h = Hold(m: many(1), o: outer(3), both: None)
+  var cur = xs[0]
+  var last = os[0]
+  var seen = 0
+  for i in 0..40 {
+    cur = xs[i % 10]
+    h.m = cur
+    xs[(i + 3) % 10] = h.m
+    last = os[(i * 3) % 10]
+    h.o = last
+    os[(i + 1) % 10] = h.o
+    h.both = if i % 3 == 0 { None } else { Some(pick(xs, os, i)) }
+    if cur == many(i) or last == outer(i) {
+      seen += 1
+    }
+  }
+  w.out.print("{seen} {cur} {last}")
+  w.out.print("{h}")
+  w.out.print("{xs}")
+  w.out.print("{os}")
+  let (m, o) = (cur, last)
+  let keep = fn() => (m, o, h.both)
+  xs.clear()
+  os.pop()
+  w.out.print("{keep()} {pick(xs, os, -1)} {os.len()}")
+  let by: Map[Outer, Many] = Map.new()
+  for i in 0..12 {
+    by.set(outer(i), many(i))
+  }
+  w.out.print("{by.len()} {by.get(outer(3))} {by.get(outer(6))} {by.get(C("none"))}")
+}

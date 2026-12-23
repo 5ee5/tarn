@@ -1,0 +1,6 @@
+4 M0(0) A(I(0))
+Hold(m: M0(0), o: A(I(0)), both: None)
+[M1("one1"), M2, M0(0), M0(0), M1("one1"), M2, M0(0), M1("one1"), M2, M0(0)]
+[A(I(0)), A(I(8)), G(I(6), "g6"), D(3, I(4)), B(S("s9"), 9), G(I(6), "g6"), G(I(6), "g6"), A(I(0)), A(I(8)), B(S("s9"), 9)]
+(M0(0), A(I(0)), None) (M2, F) 9
+12 Some(M3("three", 3)) Some(M67("sixty-seven", 6)) None

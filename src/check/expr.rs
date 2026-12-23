@@ -806,7 +806,8 @@ impl Body<'_, '_> {
                 .as_ref()
                 .map(|g| self.check(g, &Ty::Bool, Why::Cond("a guard")));
             let body = if discard {
-                self.stmt_expr(&arm.body)
+                let b = self.stmt_expr(&arm.body);
+                self.without_value(b)
             } else {
                 let b = self.expr(&arm.body, Some(&result));
                 self.coerce(b, &result, Why::Arm(first))

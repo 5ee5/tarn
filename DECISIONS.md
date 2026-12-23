@@ -808,3 +808,63 @@ same(Some(1), Some(1))`, `not same((1, 2), (1, 2))`, `same(pair, pair)`); the fi
 now say the opposite, the third stays, and a test of twenty-one assertions on the new rule
 is added. That is a change of the specification, not a test weakened to pass.
 
+
+**D82. Every small enum that does not contain itself is laid flat, not only `Option`
+and `Result`.** The task names `Option`, `Result` and small tuples; `docs/VALUES.md`
+kept the enums of a program's own as a last step to be measured by itself. Measured
+(section 8): the Lox interpreter makes 3.4 million objects where `Option`, `Result`
+and tuples alone leave 7.6 million (of 23.2), jsonfmt 4.4 where they leave 4.7, and no
+program is slower. So it stays. The rule is one of the declaration (a variant with
+fields; does not contain itself through tuples and type arguments of enums), so
+`Option` and `Result` need no rule of their own, and the limit of four words decides
+for each instance. Considered: stopping at the two library types (a `Value` or a
+`Json` is made and taken apart as often as an `Option`, and a rule by name would make
+a program's own `Maybe[T]` slower than the library's for no reason a reader could
+see).
+
+**D83. Type descriptions say which words are references with a bit mask; a flat enum
+is counted with one bit test per word.** Two things were slower than the one-word
+representation until they were done, both measured in `docs/VALUES.md` 8.2 and 8.3.
+Freeing an object by reading a description per field cost `trees` 10%; a mask of the
+words that are references (per object, and per variant of an enum) brings it back,
+and the slow walk remains for what a mask cannot say. Counting a flat enum by a chain
+of tests of its index made the Lox interpreter slower with flat enums than without;
+testing one bit of a constant, shifted by the index, for each word that is a number
+under one index and a reference under another, makes it faster. Considered: calling
+the runtime to count a flat value (a call where there was an increment); sorting the
+variants' fields so that references share words (changes nothing for `Result[Int,
+Str]`, where there is one word and it is both).
+
+**D84. Three and four result words go through the caller's stack, by Cranelift's own
+rule.** The System V convention returns two words in registers. For more, Cranelift's
+setting `enable_multi_ret_implicit_sret` passes a hidden address; the alternative was
+a convention of Tarn's own (results in an area the caller passes explicitly, or
+Cranelift's `tail` convention, which has more result registers). The setting is one
+setting and keeps one convention for every function, including the ones the runtime
+calls; the `tail` convention is noted in `docs/VALUES.md` 8.5 as not tried.
+
+**D85. A flat enum that would take more than eight tests and count operations to copy
+is counted by the runtime.** Found by the review of small values (`docs/VALUES.md`
+8.6): the chain of tests of D83's last case is written at every copy and every drop,
+and its length is the number of variants, so an enum of 200 variants made a program
+of 12 MB that took a minute to compile. Beyond the limit, generated code puts the
+value on the stack and calls `tarn_incref_at` or `tarn_decref_at`, which read the
+variant's mask from the type's description. Eight, because the types of the programs
+at hand need at most five (`Result[Flow, Failure]`) and would lose their speed to a
+call. Considered: a function of its own per type, compiled once (as fast as the code
+in line, but a second kind of function in the code generator, for enums nobody has
+shown to matter); a table of masks indexed by the variant (no call, but only for the
+enums without another flat enum inside).
+
+**D86. Two faults of the checker that the same review met.** (1) The arms of a `match`
+that is used as a statement keep no value: the body of `fn m(n: Int) => match n { 1 =>
+n + 10, _ => n + 20 }` was a `match` of type `()` whose arms were numbers, and both
+backends handed the number on (the interpreter then stopped with an internal error at
+`m(1) == ()`). An arm with a value is now wrapped so that the value is dropped there,
+as `if` already did. (2) An enum without variants: `Err(_)` of a `Result[Int, Void]`
+was "an arm that can never be reached" and, when left out, "not matched". The second
+is the rule of SPEC 8 (coverage is decided on the types alone), so the first gives
+way: a pattern for a type without values counts as reachable. Considered: treating
+such types as having no values in both checks, so that the arm may be left out (a
+rule about which types are empty, through tuples, generics and recursion, for a
+feature nobody asked for).

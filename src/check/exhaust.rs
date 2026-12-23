@@ -262,7 +262,13 @@ impl Space<'_> {
         }
         let used = self.used_ctors(&rows);
         match self.all_ctors(&tys[0], &used) {
-            Some(all) if all.iter().all(|c| used.contains(c)) => all.iter().any(with),
+            // An enum without variants has no value, so no arm for one is
+            // ever taken; but `find_missing` asks for `Err(_)` of a
+            // `Result[T, Void]`, and the arm that is asked for cannot be
+            // the arm that is refused. Such a pattern counts as reachable.
+            Some(all) if !all.is_empty() && all.iter().all(|c| used.contains(c)) => {
+                all.iter().any(with)
+            }
             _ => self.is_useful(&self.default_rows(&rows), &v[1..], &tys[1..]),
         }
     }
