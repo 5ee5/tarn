@@ -21,7 +21,12 @@
 //! checkout itself is only read. The sources are looked for in
 //! `TARN_AETHEROS`, then in `../aetheros`, and the firmware in `OVMF_CODE`,
 //! then in the usual places. Where the sources, the firmware or a tool is
-//! missing, the test says so and passes without having tested anything.
+//! missing, the test says so (`support/skip.rs`: a `SKIPPED` line in the
+//! output, or a failure if `TARN_MUST_RUN` names `aetheros`) and passes
+//! without having tested anything.
+
+#[path = "support/skip.rs"]
+mod skip;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -581,7 +586,7 @@ const QEMU_SUCCESS: i32 = 0x21;
 #[test]
 fn programs_run_on_aetheros_in_qemu() {
     if let Some(what) = missing() {
-        println!("skipped: this test needs {what}");
+        skip::skip("aetheros", "programs_run_on_aetheros_in_qemu", &what);
         return;
     }
     let sources = sources().expect("checked above");

@@ -473,3 +473,29 @@ working (D77). The directory of a restricted file system is found by name at eac
 operation, so someone who can rename it from outside can change what it means. The
 AetherOS build was checked by the `aetheros` suite only as far as that suite uses `sub`
 (`tests/aetheros/cases/files.tarn`).
+
+**Licence, CI and the oldest Rust (2026-12-23).** D78.
+
+- `LICENSE` (MIT) and `license` in both manifests.
+- `rust-version = "1.98.0"` in both manifests. Checked with that version: everything
+  builds and all tests pass, the AetherOS and editor suites included. 1.97.0 is refused
+  by Cranelift's manifest; forced past that, it builds and passes too, so the bound is
+  the dependency's.
+- `.github/workflows/ci.yml`: formatting, Clippy with `-D warnings` (compiler and
+  runtime, the runtime for both systems), `cargo test`, `tarn fmt --check` and the
+  standard library's tests on both backends; on stable Rust and on `rust-version`. It
+  installs Neovim 0.12.6 (checksum in the file), QEMU, OVMF and the tools that build
+  AetherOS, and checks AetherOS out beside the project at a named commit.
+- `tests/support/skip.rs`: a test that cannot run writes a `SKIPPED` line that `cargo
+  test` shows, and fails where `TARN_MUST_RUN` says it must run, as in CI. The three
+  places that used to skip in silence use it (`editors`, `aetheros`, one test of `cli`).
+- Rehearsed: the workflow's steps were run in order in a fresh `ubuntu:24.04` container
+  for both toolchains; every step passed and "No test was skipped" was the summary.
+  Taking Neovim off the `PATH` gives the two `SKIPPED` lines, and a failure with
+  `TARN_MUST_RUN`.
+
+Known gaps: the workflow has not run on GitHub yet (nothing is pushed); what the
+rehearsal could not cover are the two checkout steps and the udev rule that opens
+`/dev/kvm` (copied from AetherOS's own workflow, where it works). Without KVM the
+AetherOS suite still runs, more slowly, on QEMU's own processor. `actions/checkout` is
+named by its major version, not pinned to a commit.

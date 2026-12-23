@@ -2,7 +2,11 @@
 name = "tarn"
 version = "0.1.0"
 edition = "2024"
+# The oldest Rust that builds this and passes its tests; CI runs them with
+# exactly this version. It is the version Cranelift asks for (DECISIONS D78).
+rust-version = "1.98.0"
 description = "The Tarn programming language: compiler, interpreter and tools"
+license = "MIT"
 
 [lib]
 name = "tarn"

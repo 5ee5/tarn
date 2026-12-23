@@ -34,7 +34,7 @@ a message and the line.
 ## Using it
 
 ```
-cargo build --release          # needs Rust 1.100; the binary is target/release/tarn
+cargo build --release          # needs Rust 1.98 or later; the binary is target/release/tarn
 
 tarn run   examples/hello.tarn  # interpret
 tarn build examples/hello.tarn  # compile: a static x86-64 Linux executable, ./hello
@@ -79,6 +79,20 @@ messages, formatter round trips, fuzzing of the parser, checker, formatter and l
 server, generated programs compared between the backends, and the standard library's
 own tests (`tarn test tests/std`).
 
-Two tests use other programs and say so when they are missing, instead of failing: the
-editor test runs Neovim, and the AetherOS test builds that system from a copy of its
-sources and boots 129 Tarn programs on it in QEMU.
+Four tests use other programs: two run Neovim, and two need the sources of AetherOS,
+one of which builds that system from a copy of them and boots 129 Tarn programs on it
+in QEMU. Where a program they need is missing they do not fail, and they do not pass in
+silence either: `cargo test` shows a line for each,
+
+```
+SKIPPED editors::neovim_colours_checks_and_formats_a_file: it needs `nvim` (0.11 or later) and `cc`
+```
+
+and with `TARN_MUST_RUN=all` (or a list of suites, `editors,aetheros,cli`) such a test
+fails instead. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) installs
+Neovim, QEMU and the AetherOS sources and sets it, so there every test really runs: on
+stable Rust, and on the oldest Rust that works (`rust-version` in `Cargo.toml`).
+
+## License
+
+MIT: see [LICENSE](LICENSE).

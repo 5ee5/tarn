@@ -1,8 +1,9 @@
 //! The editor support in `editors/`, tried in a real editor.
 //!
 //! These tests need a C compiler and Neovim 0.11 or later. Where one of them
-//! is missing they say so on standard error and pass: the grammar and the
-//! Neovim setup cannot be checked there. Everything about the language
+//! is missing they say so (`support/skip.rs`: a `SKIPPED` line in the output,
+//! or a failure if `TARN_MUST_RUN` names `editors`) and pass: the grammar and
+//! the Neovim setup cannot be checked there. Everything about the language
 //! server that needs no editor is in `tests/lsp.rs`.
 
 mod support;
@@ -26,9 +27,9 @@ fn have(program: &str, flag: &str) -> bool {
 /// A scratch directory laid out as a Neovim runtime directory: the parser
 /// built from the generated C, the queries, and the plugin. `None` if the
 /// tools to build it are not here.
-fn site(name: &str) -> Option<PathBuf> {
+fn site(name: &str, test: &str) -> Option<PathBuf> {
     if !have("nvim", "--version") || !have("cc", "--version") {
-        eprintln!("skipped: this test needs `nvim` and `cc`");
+        support::skip::skip("editors", test, "`nvim` (0.11 or later) and `cc`");
         return None;
     }
     let site = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -121,7 +122,10 @@ fn occurrences(text: &str, word: &str, after: &str) -> usize {
 /// the other does not changes the number of statements.
 #[test]
 fn the_grammar_and_the_compiler_see_the_same_programs() {
-    let Some(site) = site("grammar") else {
+    let Some(site) = site(
+        "grammar",
+        "the_grammar_and_the_compiler_see_the_same_programs",
+    ) else {
         return;
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -249,7 +253,7 @@ fn the_grammar_and_the_compiler_see_the_same_programs() {
 /// server reports, explains, finds and formats.
 #[test]
 fn neovim_colours_checks_and_formats_a_file() {
-    let Some(site) = site("session") else {
+    let Some(site) = site("session", "neovim_colours_checks_and_formats_a_file") else {
         return;
     };
     let file = site.join("home/main.tarn");

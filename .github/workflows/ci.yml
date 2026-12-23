@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # A test that cannot run for want of a tool passes with a `SKIPPED` line on
+  # a developer's machine (tests/support/skip.rs). Here every tool is
+  # installed below, so a test that would skip is a failure.
+  TARN_MUST_RUN: all
+  # Where such a test would write its line; shown at the end of the job.
+  TARN_SKIPPED: ${{ github.workspace }}/skipped.txt
+  # The Neovim that the editor tests run in (they need 0.11 or later).
+  NVIM_VERSION: 0.12.6
+  NVIM_SHA256: 474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
+  # The commit of AetherOS that the `aetheros` suite builds and boots.
+  AETHEROS_COMMIT: 9e3a5cc0638295bf7143b19ddec80313c76af1cd
+
+jobs:
+  test:
+    # `msrv` is the `rust-version` of Cargo.toml: the oldest Rust that works.
+    name: test (${{ matrix.rust }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: [stable, msrv]
+    defaults:
+      run:
+        working-directory: tarn
+    steps:
+      # The two checkouts lie side by side, as on a developer's machine: the
+      # tests look for AetherOS in ../aetheros.
+      - uses: actions/checkout@v5
+        with:
+          path: tarn
+      - name: AetherOS sources
+        uses: actions/checkout@v5
+        with:
+          repository: 5ee5/aetheros
+          ref: ${{ env.AETHEROS_COMMIT }}
+          path: aetheros
+
+      - name: Rust
+        run: |
+          version=${{ matrix.rust }}
+          if [ "$version" = msrv ]; then
+            version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+            test -n "$version"
+          fi
+          rustup toolchain install "$version" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$version"
+          rustc --version
+          cargo --version
+      - name: Rust for AetherOS
+        # Its own version and targets, from its rust-toolchain.toml.
+        working-directory: aetheros
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Neovim
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nvim.tar.gz" \
+            "https://github.com/neovim/neovim/releases/download/v$NVIM_VERSION/nvim-linux-x86_64.tar.gz"
+          echo "$NVIM_SHA256  $RUNNER_TEMP/nvim.tar.gz" | sha256sum --check -
+          sudo tar -xzf "$RUNNER_TEMP/nvim.tar.gz" -C /opt
+          echo /opt/nvim-linux-x86_64/bin >> "$GITHUB_PATH"
+          /opt/nvim-linux-x86_64/bin/nvim --version | head -n 1
+      - name: QEMU, firmware and the tools that build AetherOS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf e2fsprogs nasm gcc binutils
+      - name: Let QEMU use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: cargo fmt
+        if: matrix.rust == 'stable'
+        run: |
+          cargo fmt --check
+          (cd runtime && cargo fmt --check)
+      - name: cargo clippy
+        if: matrix.rust == 'stable'
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          (cd runtime && cargo clippy -- -D warnings && cargo clippy --features aetheros -- -D warnings)
+      - name: cargo test
+        run: cargo test
+      - name: tarn fmt --check
+        run: target/debug/tarn fmt --check examples std tests/std tests/run tests/aetheros apps bench
+      - name: tarn test
+        run: |
+          target/debug/tarn test tests/std
+          target/debug/tarn test --native tests/std
+
+      - name: Skipped tests
+        if: always()
+        run: |
+          if [ -s "$TARN_SKIPPED" ]; then
+            echo "::warning title=Skipped tests::$(wc -l < "$TARN_SKIPPED") test(s) did not run"
+            { echo "### Skipped tests"; echo; sed 's/^/- /' "$TARN_SKIPPED"; } >> "$GITHUB_STEP_SUMMARY"
+            cat "$TARN_SKIPPED"
+          else
+            echo "No test was skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

@@ -634,3 +634,52 @@ What follows from it:
   at the top and removed the directory below it): the name is not in the directory.
 - *AetherOS* has no symbolic links (its file system has none, and the system calls take
   whole paths), so there the directories and the path are joined to one path.
+
+**D78. MIT licence; CI that cannot skip; `rust-version` 1.98.0.** Three things asked
+for together.
+
+*Licence.* MIT, in `LICENSE`, with the holder named as on the sibling project AetherOS
+("5ee5"), and `license = "MIT"` in both manifests.
+
+*A skipped test must be seen.* Four tests need programs that do not come with Rust
+(Neovim; QEMU and the AetherOS sources). Without them they used to print "skipped" and
+pass, and `cargo test` hides what a passing test prints: a machine without Neovim
+looked exactly like one where the editor tests had passed. Considered:
+
+- *Fail when a tool is missing.* Then `cargo test` fails on most machines for a reason
+  that is not a bug.
+- *`#[ignore]`.* Decided when the test is compiled, not when it runs, and an ignored
+  test is one that nobody runs anywhere.
+- *Say it where it is seen, and let a machine promise that it has the tools.* Chosen:
+  `tests/support/skip.rs`. A test that gives up writes `SKIPPED suite::test: it needs
+  ...` straight to standard error, which the harness does not capture, so the line is
+  in the ordinary output. `TARN_SKIPPED` names a file that collects these lines.
+  `TARN_MUST_RUN` (suites, or `all`) turns a skip into a failure. CI installs
+  everything and sets `TARN_MUST_RUN=all`: there a test either ran or the job is red,
+  and a last step prints the list of skipped tests, which is therefore empty.
+
+The cases that the AetherOS suite leaves out by design (`SKIPPED` in
+`tests/aetheros.rs`: programs about Linux, each with the reason and the case that
+stands in for it) are not skips in this sense and are listed as before.
+
+*CI* (`.github/workflows/ci.yml`): one job, twice: on stable Rust and on the
+`rust-version` of `Cargo.toml`. Formatting and Clippy run on stable only, since lints
+change between versions; everything else runs on both: `cargo test`, `tarn fmt
+--check`, and the standard library's tests on both backends. Neovim is the release
+archive of a named version with its checksum in the workflow, because the Neovim of
+Ubuntu 24.04 (0.9) is older than the 0.11 the tests need. The AetherOS sources are a
+second checkout beside the first, at a commit named in the workflow, so that a change
+over there cannot turn this project red; the commit is moved by hand. KVM is switched
+on as AetherOS's own CI does it. The steps were rehearsed before the first push by
+running the `run:` blocks of the workflow, in order, in a fresh `ubuntu:24.04`
+container (what is not rehearsed: the two checkout actions and the udev rule).
+
+*`rust-version`.* The edition needs 1.85 and the code uses nothing newer than what
+Cranelift 0.139 already requires, which is 1.98.0. Measured, not read off: with 1.98.0
+everything builds and every test passes, AetherOS and editors included. With 1.97.0
+`cargo build` stops, because Cranelift's manifest says 1.98.0; told to ignore that
+(`--ignore-rust-version`, with the two `rust-version` lines of this project taken out)
+1.97.0 builds it and passes the tests too. So the bound is Cranelift's promise and not
+anything in this code, and 1.98.0 is the oldest version with which the ordinary
+commands work. The runtime's manifest says the same, since the build script builds it
+with the same Rust. Older would need an older Cranelift.

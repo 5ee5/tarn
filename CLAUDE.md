@@ -52,8 +52,10 @@ target/debug/tarn check tests/errors/types/NAME.tarn                    # one er
 - `TARN_FUZZ=N` multiplies the rounds of the randomised tests (`fuzz`, `backends`);
   `TARN_SEED=n` replays a failing seed.
 - The `editors` suite (Neovim, a C compiler) and the `aetheros` suite (AetherOS sources
-  in `../aetheros` or `TARN_AETHEROS`, QEMU, OVMF, `nasm`, `gcc`, `debugfs`) pass with a
-  message when their tools are missing: read their output (`-- --nocapture`).
+  in `../aetheros` or `TARN_AETHEROS`, QEMU, OVMF, `nasm`, `gcc`, `debugfs`) pass when
+  their tools are missing, with a `SKIPPED suite::test: it needs ...` line in the
+  output of `cargo test` (`tests/support/skip.rs`). `TARN_MUST_RUN=all` makes that a
+  failure; CI sets it.
 - `python3 bench/run.py` times `bench/` against C and Python (`docs/BENCHMARKS.md`).
 
 ## Architecture

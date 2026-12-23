@@ -1,6 +1,9 @@
 //! Tests of the `tarn` binary itself: exit codes, what goes to which stream,
 //! and what happens to the files.
 
+#[path = "support/skip.rs"]
+mod skip;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -485,7 +488,11 @@ fn a_program_for_aetheros_is_a_static_executable_with_its_memory() {
             .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(tool).is_file()))
     });
     if !sources.join("user/libc/src/crt0.asm").is_file() || !tools {
-        println!("skipped: this test needs the AetherOS sources, `gcc`, `nasm`, `ar` and `ld`");
+        skip::skip(
+            "cli",
+            "a_program_for_aetheros_is_a_static_executable_with_its_memory",
+            "the AetherOS sources (TARN_AETHEROS, or ../aetheros), `gcc`, `nasm`, `ar` and `ld`",
+        );
         return;
     }
     let dir = scratch("build-aetheros");

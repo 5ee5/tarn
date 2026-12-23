@@ -3,6 +3,7 @@
 
 pub mod generic;
 pub mod programs;
+pub mod skip;
 pub mod typed;
 
 use std::path::{Path, PathBuf};
