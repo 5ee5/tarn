@@ -57,6 +57,10 @@ const SKIPPED: &[(&str, &str)] = &[
         "finds its directory in the environment; tests/aetheros/cases/files.tarn does the same work",
     ),
     (
+        "tests/run/basic/fs_jail.tarn",
+        "is about symbolic links, which AetherOS does not have, and makes them with ln",
+    ),
+    (
         "tests/run/basic/proc.tarn",
         "runs Linux programs; tests/aetheros/cases/programs.tarn runs the ones of AetherOS",
     ),

@@ -543,3 +543,141 @@ fn a_program_for_aetheros_is_a_static_executable_with_its_memory() {
         assert!(memory_size < (memory + 1) << 20, "and little else");
     }
 }
+
+/// What `a_restricted_file_system_cannot_be_raced_out_of_its_directory`
+/// runs: every operation of a file system made by `Fs.sub`, again and again,
+/// on names that are being changed under it.
+const RACED: &str = r#"fn main(w: World) -> Result[(), Str] {
+  let dir = w.env.get("TARN_SCRATCH").ok_or("TARN_SCRATCH is not set")?
+  let jail = w.fs.sub("{dir}/jail")
+  var inside = 0
+  var refused = 0
+  var escaped = 0
+  var followed = 0
+  for _ in 0..4000 {
+    for name in ["x", "d/f"] {
+      match jail.read(name) {
+        Ok(text) => {
+          if text == "inside" {
+            inside += 1
+          } else {
+            escaped += 1
+          }
+        }
+        Err(_) => {
+          refused += 1
+        }
+      }
+      // The file system that is not restricted follows the links: the
+      // names do lead out while this program runs.
+      if w.fs.read("{dir}/jail/{name}") == Ok("secret") {
+        followed += 1
+      }
+    }
+    let _ = jail.write("w", "written")
+    let _ = jail.append("w", "written")
+    let _ = jail.write("d/new", "written")
+    let _ = jail.append("d/log", "written")
+    let _ = jail.make_dir("d/made")
+    let _ = jail.remove("d/keep")
+    if let Ok(names) = jail.list("d") {
+      if names.contains("keep") {
+        escaped += 1
+      }
+    }
+    if jail.sub("d").read("f") == Ok("secret") {
+      escaped += 1
+    }
+  }
+  w.out.print("escaped {escaped}, inside {inside > 0}, refused {refused > 0}, followed {followed > 0}")
+  Ok(())
+}
+"#;
+
+/// `Fs.sub` does not look at a path and open it afterwards, so there is no
+/// moment in between (SPEC 14.6). While a program works in its directory,
+/// this test keeps replacing names in it: a file by a link to a file
+/// outside, a directory by a link to a directory outside, and nothing by a
+/// link to a name outside. Whatever the program meets, it reads nothing
+/// from outside, and nothing outside is written, made or removed.
+#[test]
+fn a_restricted_file_system_cannot_be_raced_out_of_its_directory() {
+    use std::os::unix::fs::symlink;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    for backend in [&["run"][..], &["run", "--native"]] {
+        let dir = scratch(&format!("race-{}", backend.len()));
+        let program = dir.join("raced.tarn");
+        std::fs::write(&program, RACED).unwrap();
+        let (jail, out) = (dir.join("jail"), dir.join("out"));
+        std::fs::create_dir_all(jail.join("d")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(jail.join("x"), "inside").unwrap();
+        std::fs::write(jail.join("d/f"), "inside").unwrap();
+        std::fs::write(out.join("secret"), "secret").unwrap();
+        std::fs::write(out.join("f"), "secret").unwrap();
+        std::fs::write(out.join("keep"), "kept").unwrap();
+        std::fs::write(out.join("target"), "untouched").unwrap();
+
+        let stop = AtomicBool::new(false);
+        let output = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let tmp = jail.join("tmp");
+                while !stop.load(Ordering::Relaxed) {
+                    // `x`: a link to the secret, then a file again. A rename
+                    // puts the one in the place of the other in one step.
+                    symlink("../out/secret", &tmp).unwrap();
+                    std::fs::rename(&tmp, jail.join("x")).unwrap();
+                    std::fs::write(&tmp, "inside").unwrap();
+                    std::fs::rename(&tmp, jail.join("x")).unwrap();
+                    // `d`: a link to the directory outside, then the
+                    // directory again.
+                    std::fs::rename(jail.join("d"), jail.join("d.real")).unwrap();
+                    symlink("../out", jail.join("d")).unwrap();
+                    std::thread::yield_now();
+                    std::fs::remove_file(jail.join("d")).unwrap();
+                    std::fs::rename(jail.join("d.real"), jail.join("d")).unwrap();
+                    // `w`: a link to a file outside, then whatever the
+                    // program writes there.
+                    symlink("../out/target", &tmp).unwrap();
+                    std::fs::rename(&tmp, jail.join("w")).unwrap();
+                    std::thread::yield_now();
+                    std::fs::remove_file(jail.join("w")).unwrap();
+                }
+            });
+            let output = Command::new(env!("CARGO_BIN_EXE_tarn"))
+                .args(backend)
+                .arg(&program)
+                .env("TARN_SCRATCH", &dir)
+                .output()
+                .expect("run tarn");
+            stop.store(true, Ordering::Relaxed);
+            output
+        });
+
+        assert_eq!(text(&output.stderr), "", "{backend:?}");
+        assert_eq!(
+            text(&output.stdout),
+            "escaped 0, inside true, refused true, followed true\n",
+            "{backend:?}"
+        );
+        let mut names: Vec<String> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["f", "keep", "secret", "target"], "{backend:?}");
+        for (name, content) in [
+            ("f", "secret"),
+            ("keep", "kept"),
+            ("secret", "secret"),
+            ("target", "untouched"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(out.join(name)).unwrap(),
+                content,
+                "{name}, {backend:?}"
+            );
+        }
+    }
+}

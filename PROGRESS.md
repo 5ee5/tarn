@@ -447,3 +447,29 @@ What the tests found: nothing in the pass; two expectations of mine were wrong (
 function of a ring is named first, and that `tarn test` writes its summary to standard
 output even when the file has errors).
 
+
+**`Fs.sub` and symbolic links (2026-12-23).** A file system made by `Fs.sub` no longer
+follows a link out of its directory, in any operation, on either backend (SPEC 14.6,
+D77).
+
+- `src/beneath.rs`: `openat2` with `RESOLVE_BENEATH`, shared by the interpreter and the
+  runtime. The `fs_*` intrinsics take the directories of the jail and the path; `Fs` in
+  `std/world.tarn` carries the list.
+- `tests/run/basic/fs_jail.tarn`: read, write, append, exists, is_dir, list, make_dir,
+  remove, sub and read_only, each through links that lead out (to a file, to a
+  directory, to a missing name, absolute, through `/proc`, in two steps, a loop; as the
+  last name and as a directory on the way), and through links that stay inside, which
+  work. It ends by listing what is outside: unchanged. Runs on the interpreter, as
+  machine code and under the leak check like every program test.
+- `tests/cli.rs`, `a_restricted_file_system_cannot_be_raced_out_of_its_directory`: a
+  thread swaps files and directories for links to the outside 4,000 rounds long while a
+  program uses them, on both backends. Nothing escapes; with the `RESOLVE` flags taken
+  out of `beneath.rs` the same test counts 1,991 escapes, so it does catch a hole.
+- `tests/std/world.tarn`: the same rules for a sandbox world where they apply (its own
+  directory, a part of a part).
+
+Known gaps: on Linux before 5.6 a restricted file system refuses everything instead of
+working (D77). The directory of a restricted file system is found by name at each
+operation, so someone who can rename it from outside can change what it means. The
+AetherOS build was checked by the `aetheros` suite only as far as that suite uses `sub`
+(`tests/aetheros/cases/files.tarn`).

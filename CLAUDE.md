@@ -71,8 +71,9 @@ target/debug/tarn check tests/errors/types/NAME.tarn                    # one er
 
 Keeping the backends in agreement means changing things in pairs:
 
-- `src/text.rs` (the text of numbers and strings) is compiled into both the compiler
-  and the runtime (`#[path]`), so it uses `core` only.
+- `src/text.rs` (the text of numbers and strings) and `src/beneath.rs` (files beneath
+  the directory of an `Fs.sub`) are compiled into both the compiler and the runtime
+  (`#[path]`), so they use `core` only.
 - `runtime/src/universal.rs` (`==`, `<`, hashing, text) mirrors `equal`, `compare`,
   `hash` and `write_text` of `interp.rs`.
 - A runtime error needs the same message and position from `interp.rs` and from

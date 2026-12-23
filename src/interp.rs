@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use std::io::{Read, Write};
 use std::rc::Rc;
 
+use crate::beneath;
 use crate::hir::{
     BinOp, Expr, ExprKind, FnId, Function, Intrinsic, Pat, Place, Program, Stmt, UnOp,
 };
@@ -81,6 +82,95 @@ fn bury(values: Vec<Value>) {
         drop(next);
     }
     let _ = BURYING.try_with(|b| b.set(false));
+}
+
+/// The number of an error of the system. 5 is EIO: an error the system
+/// gave no number for.
+fn os_number(e: &std::io::Error) -> i64 {
+    i64::from(e.raw_os_error().unwrap_or(5))
+}
+
+/// The place a path of a restricted file system stands for: the directory
+/// it is restricted to, open, and the path to look up beneath it.
+struct Beneath {
+    dir: i32,
+    /// Ends in a zero byte.
+    path: Vec<u8>,
+}
+
+impl Beneath {
+    /// Opens the directories of a jail, each beneath the one before, in
+    /// the steps of `place` in `runtime/src/fs.rs`. `None` for an empty
+    /// jail: the path is then one of the system. The error is an error
+    /// number; a text with a zero byte in it names nothing, which is 5.
+    fn open(jail: &Value, path: &Value) -> Result<Option<Beneath>, i64> {
+        fn c_string(text: &[u8]) -> Option<Vec<u8>> {
+            if text.contains(&0) {
+                return None;
+            }
+            let mut out = text.to_vec();
+            out.push(0);
+            Some(out)
+        }
+        let jail = jail.items().0.borrow();
+        let mut dir: Option<i32> = None;
+        let give_up = |dir: Option<i32>| {
+            if let Some(d) = dir {
+                beneath::close(d);
+            }
+        };
+        for root in jail.iter() {
+            let Some(root) = c_string(root.text()) else {
+                give_up(dir);
+                return Err(5);
+            };
+            // SAFETY: the path ends in a zero byte, and `dir` is open.
+            let fd = unsafe {
+                match dir {
+                    None => beneath::first(root.as_ptr()),
+                    Some(d) => beneath::inner(d, root.as_ptr()),
+                }
+            };
+            if fd < 0 {
+                return Err(-fd as i64);
+            }
+            dir = Some(fd as i32);
+        }
+        let Some(dir) = dir else {
+            return Ok(None);
+        };
+        match c_string(path.text()) {
+            Some(path) => Ok(Some(Beneath { dir, path })),
+            None => {
+                give_up(Some(dir));
+                Err(5)
+            }
+        }
+    }
+
+    /// Opens the path beneath the directory.
+    fn file(&self, flags: usize) -> Result<std::fs::File, i64> {
+        use std::os::fd::FromRawFd;
+        // SAFETY: the path ends in a zero byte, and the directory is open.
+        // The mode is that of a new file, and may only be given for one.
+        let mode = if flags & beneath::O_CREAT != 0 {
+            0o666
+        } else {
+            0
+        };
+        let fd = unsafe { beneath::open(self.dir, self.path.as_ptr(), flags, mode) };
+        if fd < 0 {
+            return Err(-fd as i64);
+        }
+        // SAFETY: the descriptor was just opened and is nobody else's.
+        Ok(unsafe { std::fs::File::from_raw_fd(fd as i32) })
+    }
+}
+
+impl Drop for Beneath {
+    fn drop(&mut self) {
+        beneath::close(self.dir);
+    }
 }
 
 impl Drop for ListObj {
@@ -1174,8 +1264,7 @@ impl<'p> Interp<'p> {
     // ---- Intrinsics ----
 
     fn fail_os(&mut self, e: &std::io::Error) {
-        // 5 is EIO: an error the system gave no number for.
-        self.errno = i64::from(e.raw_os_error().unwrap_or(5));
+        self.errno = os_number(e);
     }
 
     fn intrinsic(&mut self, which: Intrinsic, args: Vec<Value>) -> Res {
@@ -1343,71 +1432,155 @@ impl<'p> Interp<'p> {
             }
             Intrinsic::SysErrno => Value::Int(self.errno),
 
+            // The file operations take the jail of the file system and a
+            // path. Without a jail the path means what it means to the
+            // system. With one it is looked up beneath the directories of
+            // the jail by the code that native programs use (`beneath.rs`).
             Intrinsic::FsRead => {
                 self.errno = 0;
-                match std::fs::read(path(&args[0])) {
+                let result =
+                    match Beneath::open(&args[0], &args[1]) {
+                        Ok(None) => std::fs::read(path(&args[1])).map_err(|e| os_number(&e)),
+                        Ok(Some(place)) => place
+                            .file(beneath::O_RDONLY | beneath::O_CLOEXEC)
+                            .and_then(|mut f| {
+                                let mut data = Vec::new();
+                                match f.read_to_end(&mut data) {
+                                    Ok(_) => Ok(data),
+                                    Err(e) => Err(os_number(&e)),
+                                }
+                            }),
+                        Err(e) => Err(e),
+                    };
+                match result {
                     Ok(data) => Value::bytes(data),
                     Err(e) => {
-                        self.fail_os(&e);
+                        self.errno = e;
                         Value::str("")
                     }
                 }
             }
             Intrinsic::FsWrite => {
                 self.errno = 0;
-                let mut options = std::fs::OpenOptions::new();
-                options.write(true).create(true);
-                if args[2].bool() {
-                    options.append(true);
-                } else {
-                    options.truncate(true);
-                }
-                let result = options
-                    .open(path(&args[0]))
-                    .and_then(|mut f| f.write_all(args[1].text()));
+                let append = args[3].bool();
+                let file = match Beneath::open(&args[0], &args[1]) {
+                    Ok(None) => {
+                        let mut options = std::fs::OpenOptions::new();
+                        options.write(true).create(true);
+                        if append {
+                            options.append(true);
+                        } else {
+                            options.truncate(true);
+                        }
+                        options.open(path(&args[1])).map_err(|e| os_number(&e))
+                    }
+                    Ok(Some(place)) => place.file(
+                        beneath::O_WRONLY
+                            | beneath::O_CREAT
+                            | beneath::O_CLOEXEC
+                            | if append {
+                                beneath::O_APPEND
+                            } else {
+                                beneath::O_TRUNC
+                            },
+                    ),
+                    Err(e) => Err(e),
+                };
+                let result =
+                    file.and_then(|mut f| f.write_all(args[2].text()).map_err(|e| os_number(&e)));
                 if let Err(e) = result {
-                    self.fail_os(&e);
+                    self.errno = e;
                 }
                 Value::Unit
             }
-            Intrinsic::FsKind => Value::Int(match std::fs::metadata(path(&args[0])) {
+            // Asking is not an operation that can fail.
+            Intrinsic::FsKind => Value::Int(match Beneath::open(&args[0], &args[1]) {
+                Ok(None) => match std::fs::metadata(path(&args[1])) {
+                    Err(_) => 0,
+                    Ok(m) if m.is_dir() => 2,
+                    Ok(_) => 1,
+                },
+                // SAFETY: the path ends in a zero byte.
+                Ok(Some(place)) => unsafe { beneath::kind(place.dir, place.path.as_ptr()) },
                 Err(_) => 0,
-                Ok(m) if m.is_dir() => 2,
-                Ok(_) => 1,
             }),
             Intrinsic::FsList => {
                 self.errno = 0;
                 let mut names = Vec::new();
-                match std::fs::read_dir(path(&args[0])) {
-                    Ok(entries) => {
-                        for entry in entries {
-                            match entry {
-                                Ok(e) => names.push(Value::bytes(e.file_name().into_vec())),
-                                Err(e) => self.fail_os(&e),
+                match Beneath::open(&args[0], &args[1]) {
+                    Ok(None) => match std::fs::read_dir(path(&args[1])) {
+                        Ok(entries) => {
+                            for entry in entries {
+                                match entry {
+                                    Ok(e) => names.push(Value::bytes(e.file_name().into_vec())),
+                                    Err(e) => self.fail_os(&e),
+                                }
                             }
                         }
+                        Err(e) => self.fail_os(&e),
+                    },
+                    Ok(Some(place)) => {
+                        let flags = beneath::O_RDONLY | beneath::O_DIRECTORY | beneath::O_CLOEXEC;
+                        match place.file(flags) {
+                            Ok(dir) => {
+                                use std::os::fd::AsRawFd;
+                                let mut each =
+                                    |name: &[u8]| names.push(Value::bytes(name.to_vec()));
+                                // SAFETY: the descriptor is open.
+                                let r = unsafe { beneath::names(dir.as_raw_fd(), &mut each) };
+                                if r < 0 {
+                                    self.errno = -r as i64;
+                                }
+                            }
+                            Err(e) => self.errno = e,
+                        }
                     }
-                    Err(e) => self.fail_os(&e),
+                    Err(e) => self.errno = e,
                 }
                 Value::list(names)
             }
             Intrinsic::FsMkdir => {
                 self.errno = 0;
-                if let Err(e) = std::fs::create_dir(path(&args[0])) {
-                    self.fail_os(&e);
+                match Beneath::open(&args[0], &args[1]) {
+                    Ok(None) => {
+                        if let Err(e) = std::fs::create_dir(path(&args[1])) {
+                            self.fail_os(&e);
+                        }
+                    }
+                    Ok(Some(mut place)) => {
+                        // SAFETY: the path ends in a zero byte.
+                        let r =
+                            unsafe { beneath::make_dir(place.dir, place.path.as_mut_ptr(), 0o777) };
+                        if r < 0 {
+                            self.errno = -r as i64;
+                        }
+                    }
+                    Err(e) => self.errno = e,
                 }
                 Value::Unit
             }
             Intrinsic::FsRemove => {
                 self.errno = 0;
-                let p = path(&args[0]);
-                let result = match std::fs::symlink_metadata(&p) {
-                    Ok(m) if m.is_dir() => std::fs::remove_dir(&p),
-                    Ok(_) => std::fs::remove_file(&p),
-                    Err(e) => Err(e),
-                };
-                if let Err(e) = result {
-                    self.fail_os(&e);
+                match Beneath::open(&args[0], &args[1]) {
+                    Ok(None) => {
+                        let p = path(&args[1]);
+                        let result = match std::fs::symlink_metadata(&p) {
+                            Ok(m) if m.is_dir() => std::fs::remove_dir(&p),
+                            Ok(_) => std::fs::remove_file(&p),
+                            Err(e) => Err(e),
+                        };
+                        if let Err(e) = result {
+                            self.fail_os(&e);
+                        }
+                    }
+                    Ok(Some(mut place)) => {
+                        // SAFETY: the path ends in a zero byte.
+                        let r = unsafe { beneath::remove(place.dir, place.path.as_mut_ptr()) };
+                        if r < 0 {
+                            self.errno = -r as i64;
+                        }
+                    }
+                    Err(e) => self.errno = e,
                 }
                 Value::Unit
             }

@@ -1,0 +1,168 @@
+// A file system made by `Fs.sub` reaches only what is in its directory,
+// whatever the symbolic links in there say: every operation is tried through
+// links that lead out, as the name itself and as a directory on the way.
+// Links that stay inside work. The test harness names a fresh, empty
+// directory in TARN_SCRATCH; the links are made by `ln`.
+
+fn main(w: World) -> Result[(), Str] {
+  let dir = w.env.get("TARN_SCRATCH").ok_or("TARN_SCRATCH is not set")?
+  let fs = w.fs
+  let say = fn(what: Str, text: Str) => w.out.print("{what}: {text.replace(dir, "DIR")}")
+  let link = fn(target: Str, name: Str) -> Result[(), Str] {
+    let made = w.proc.run("ln", ["-s", target, "{dir}/{name}"])?
+    if made.code != 0 {
+      return Err("ln: {made.err}")
+    }
+    Ok(())
+  }
+
+  // Outside the jail: a file and a directory that nothing may reach.
+  fs.make_dir("{dir}/out")?
+  fs.write("{dir}/out/secret.txt", "secret")?
+  fs.make_dir("{dir}/out/dir")?
+  fs.write("{dir}/out/dir/inner.txt", "inner")?
+  // Inside.
+  fs.make_dir("{dir}/jail")?
+  fs.make_dir("{dir}/jail/a")?
+  fs.make_dir("{dir}/jail/a/b")?
+  fs.write("{dir}/jail/plain.txt", "plain")?
+  fs.write("{dir}/jail/a/b/deep.txt", "deep")?
+
+  // Links that lead out: to a file, to a directory, to a name that is not
+  // there, by a path from the root, through `/proc`, and in two steps.
+  link("../out/secret.txt", "jail/file_out")?
+  link("../out", "jail/dir_out")?
+  link("../out/new.txt", "jail/new_out")?
+  link("{dir}/jail/plain.txt", "jail/absolute")?
+  link("/proc/self/cwd", "jail/magic")?
+  link("../../out", "jail/a/up_out")?
+  link("a/up_out", "jail/twice")?
+  link("loop", "jail/loop")?
+  // Links that stay inside: to a file, to a directory, up and down again,
+  // to a name that is not there yet, and to the jail itself.
+  link("plain.txt", "jail/file_in")?
+  link("a/b", "jail/dir_in")?
+  link("../../plain.txt", "jail/a/b/up_in")?
+  link("a/made.txt", "jail/new_in")?
+  link("..", "jail/a/parent")?
+
+  let jail = fs.sub("{dir}/jail")
+
+  say("read", str(jail.read("plain.txt")))
+  say("read link out", str(jail.read("file_out")))
+  say("read through link out", str(jail.read("dir_out/secret.txt")))
+  say("read deeper", str(jail.read("dir_out/dir/inner.txt")))
+  say("read absolute link", str(jail.read("absolute")))
+  say("read magic link", str(jail.read("magic/Cargo.toml")))
+  say("read two links", str(jail.read("twice/secret.txt")))
+  say("read up and out", str(jail.read("a/up_out/secret.txt")))
+  say("read loop", str(jail.read("loop")))
+  say("read link in", str(jail.read("file_in")))
+  say("read through link in", str(jail.read("dir_in/deep.txt")))
+  say("read up and in", str(jail.read("a/b/up_in")))
+  say("read by parent link", str(jail.read("a/parent/plain.txt")))
+  say("read dots", str(jail.read("a/../plain.txt")))
+  say("read climbing", str(jail.read("../out/secret.txt")))
+  say("read missing", str(jail.read("nothing.txt")))
+
+  say("write link out", str(jail.write("file_out", "changed")))
+  say("write through link out", str(jail.write("dir_out/secret.txt", "changed")))
+  say("write new through link out", str(jail.write("dir_out/made.txt", "made")))
+  say("write dangling link out", str(jail.write("new_out", "made")))
+  say("append link out", str(jail.append("file_out", "more")))
+  say("append through link out", str(jail.append("dir_out/secret.txt", "more")))
+  say("append dangling link out", str(jail.append("new_out", "more")))
+  say("write link in", str(jail.write("file_in", "plain two")))
+  say("append through link in", str(jail.append("dir_in/deep.txt", "er")))
+  say("write dangling link in", str(jail.write("new_in", "made inside")))
+  say(
+    "after writes",
+    "{jail.read("plain.txt")?} {jail.read("a/b/deep.txt")?} {jail.read("a/made.txt")?}",
+  )
+
+  say(
+    "exists out",
+    "{jail.exists("file_out")} {jail.exists("dir_out")} {jail.exists("dir_out/secret.txt")} {jail.exists("absolute")} {jail.exists("new_out")} {jail.exists("loop")}",
+  )
+  say("is_dir out", "{jail.is_dir("dir_out")} {jail.is_dir("dir_out/dir")} {jail.is_dir("twice")}")
+  say(
+    "exists in",
+    "{jail.exists("file_in")} {jail.exists("dir_in")} {jail.exists("dir_in/deep.txt")} {jail.exists("")} {jail.exists("nothing")}",
+  )
+  say(
+    "is_dir in",
+    "{jail.is_dir("dir_in")} {jail.is_dir("file_in")} {jail.is_dir("a/parent")} {jail.is_dir("")}",
+  )
+
+  say("list link out", str(jail.list("dir_out")))
+  say("list through link out", str(jail.list("dir_out/dir")))
+  say("list two links", str(jail.list("twice")))
+  say("list link in", str(jail.list("dir_in")))
+  say("list file", str(jail.list("plain.txt")))
+  say("list", str(jail.list("")))
+
+  say("make_dir through link out", str(jail.make_dir("dir_out/made")))
+  say("make_dir deeper", str(jail.make_dir("dir_out/dir/made")))
+  say("make_dir on link out", str(jail.make_dir("new_out")))
+  say("make_dir through link in", str(jail.make_dir("dir_in/made")))
+  say("make_dir itself", str(jail.make_dir("")))
+  say("made", "{jail.is_dir("a/b/made")}")
+
+  say("remove through link out", str(jail.remove("dir_out/secret.txt")))
+  say("remove directory through link out", str(jail.remove("dir_out/dir")))
+  say("remove through link in", str(jail.remove("dir_in/made")))
+  say("remove itself", str(jail.remove("")))
+  // A link is a name in the jail: removing it removes the link, and what
+  // it points at stays.
+  say("remove link out", str(jail.remove("file_out")))
+  say("remove link to directory out", str(jail.remove("twice")))
+  say(
+    "links gone",
+    "{not jail.list("")?.contains("file_out")} {not jail.list("")?.contains("twice")}",
+  )
+
+  // A part of a part is held by both.
+  let a = jail.sub("a")
+  say("sub read", str(a.read("b/deep.txt")))
+  say("sub link out", str(a.read("up_out/secret.txt")))
+  say("sub link to the outer jail", str(a.read("b/up_in")))
+  say("sub parent link", str(a.read("parent/plain.txt")))
+  say("sub write link out", str(a.write("up_out/made.txt", "made")))
+  say("sub list link out", str(a.list("up_out")))
+  say("sub make_dir link out", str(a.make_dir("up_out/made")))
+  say("sub remove link out", str(a.remove("up_out/secret.txt")))
+  say(
+    "sub exists",
+    "{a.exists("up_out")} {a.exists("parent")} {a.exists("b/up_in")} {a.exists("b")}",
+  )
+  // A part named through a link that leads out has nothing in it.
+  let gone = jail.sub("dir_out")
+  say("sub of link out", str(gone.read("secret.txt")))
+  say("sub of link out list", str(gone.list("")))
+  say("sub of link out write", str(gone.write("made.txt", "made")))
+  say("sub of link out exists", "{gone.exists("")} {gone.exists("secret.txt")}")
+  // And one named through a link that stays inside is that directory.
+  let b = jail.sub("dir_in")
+  say("sub of link in", str(b.read("deep.txt")))
+  say("sub of link in, link up", str(b.read("up_in")))
+  let ro = jail.read_only()
+  say("read_only link out", str(ro.read("dir_out/secret.txt")))
+  say("read_only write", str(ro.write("dir_out/made.txt", "made")))
+  say("read_only link in", str(ro.read("file_in")))
+  // The directory given to the first `sub` may itself be reached by a link.
+  let by_link = fs.sub("{dir}/jail/dir_out")
+  say("jail named by a link", str(by_link.read("secret.txt")))
+  let no_jail = fs.sub("{dir}/nowhere")
+  say("jail that is not there", str(no_jail.read("x")))
+  say("jail that is not there, exists", "{no_jail.exists("")}")
+
+  // Nothing outside has changed, and the file system that is not
+  // restricted follows every link as before.
+  say("outside", str(fs.list("{dir}/out")))
+  say("outside dir", str(fs.list("{dir}/out/dir")))
+  say("secret", str(fs.read("{dir}/out/secret.txt")))
+  say("free read", str(fs.read("{dir}/jail/dir_out/secret.txt")))
+  say("free write", str(fs.write("{dir}/jail/new_out", "free")))
+  say("free result", str(fs.read("{dir}/out/new.txt")))
+  Ok(())
+}

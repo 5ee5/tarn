@@ -107,6 +107,45 @@ test "a sub file system cannot be left" {
   assert not data.exists("../secret.txt")
 }
 
+test "a sub file system cannot remove its own directory" {
+  let box = Sandbox.new()
+  let fs = box.world.fs
+  assert fs.make_dir("data") == Ok(())
+  assert fs.make_dir("data/inner") == Ok(())
+  let data = fs.sub("data")
+  // The name of the directory is in the directory above, which is outside.
+  assert data.remove("") == Err(": permission denied")
+  assert data.remove("/") == Err("/: permission denied")
+  assert data.remove("inner/..") == Err("inner/..: permission denied")
+  assert data.make_dir("") == Err(": already exists")
+  assert data.remove("inner") == Ok(())
+  assert data.remove("") == Err(": permission denied")
+  assert fs.remove("") == Err(": permission denied")
+  assert fs.is_dir("data")
+  assert fs.remove("data") == Ok(())
+  // The directory is looked up at each operation: now there is none.
+  assert not data.exists("")
+  assert data.write("x", "y") == Err("x: no such file or directory")
+}
+
+test "a sub file system of a sub file system is held by both" {
+  let box = Sandbox.new()
+  let fs = box.world.fs
+  assert fs.make_dir("a") == Ok(())
+  assert fs.make_dir("a/b") == Ok(())
+  assert fs.write("a/top.txt", "top") == Ok(())
+  assert fs.write("a/b/in.txt", "in") == Ok(())
+  let b = fs.sub("a").sub("b")
+  assert b.read("in.txt") == Ok("in")
+  assert b.read("../top.txt") == Err("../top.txt: path leaves the sandbox")
+  assert b.list("") == Ok(["in.txt"])
+  // A directory outside gives a file system with nothing in it.
+  let none = fs.sub("a").sub("../..")
+  assert none.list("") == Ok([])
+  assert none.write("x", "y") == Err("x: read-only file system")
+  assert none.read("x") == Err("x: no such file or directory")
+}
+
 test "a read-only file system refuses writes" {
   let box = Sandbox.new()
   let fs = box.world.fs

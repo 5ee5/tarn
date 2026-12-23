@@ -302,6 +302,36 @@ pub fn init() {
 
 // ---- Files ----
 
+/// On Linux: files beneath an open directory, for the file systems that
+/// `Fs.sub` makes. AetherOS has no symbolic links, so a path that stays in
+/// a directory as it is written stays in it, and no directory is ever
+/// opened for this (`fs::place`). Nothing reaches these.
+pub mod within {
+    const ENOSYS: isize = 38;
+
+    pub unsafe fn open(_dir: i32, _path: *const u8, _flags: usize, _mode: usize) -> isize {
+        -ENOSYS
+    }
+
+    pub unsafe fn kind(_dir: i32, _path: *const u8) -> i64 {
+        0
+    }
+
+    pub unsafe fn names(_fd: i32, _each: &mut dyn FnMut(&[u8])) -> isize {
+        -ENOSYS
+    }
+
+    pub unsafe fn make_dir(_dir: i32, _path: *mut u8, _mode: usize) -> isize {
+        -ENOSYS
+    }
+
+    pub unsafe fn remove(_dir: i32, _path: *mut u8) -> isize {
+        -ENOSYS
+    }
+
+    pub fn close(_fd: i32) {}
+}
+
 /// The mode of a path as Linux's `st_mode` has it, or the negated error
 /// number as the system gives it.
 fn stat(path: *const u8) -> isize {

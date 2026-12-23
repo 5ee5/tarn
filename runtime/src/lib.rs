@@ -23,6 +23,12 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod alloc;
+// Shared with the interpreter, which uses all of it; the flags of `open`
+// are written out in `fs.rs`, for both systems.
+#[cfg(not(feature = "aetheros"))]
+#[allow(dead_code)]
+#[path = "../../src/beneath.rs"]
+mod beneath;
 mod fail;
 mod fs;
 mod global;

@@ -1,6 +1,7 @@
 //! The Tarn toolchain as a library. The `tarn` binary is a thin wrapper.
 
 pub mod ast;
+pub mod beneath;
 pub mod check;
 pub mod diag;
 pub mod fmt;

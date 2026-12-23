@@ -102,6 +102,8 @@ No special rule in the type checker. Three ordinary rules do the work:
 So the only way to get an `Fs` is to be given one, and the only code that can reach the
 operating system is the code inside those types' methods. `Fs.sub(dir)` and
 `Fs.read_only()` return weaker versions of a capability to hand to code you trust less.
+A restricted file system stays restricted whatever is in its directory: the system
+itself refuses a symbolic link that leads out (SPEC 14.6).
 
 One deliberate hole: `debug(x)` writes to standard error from anywhere, and `panic` and
 failed checks report there too. They are for diagnosing a program, not for its output.

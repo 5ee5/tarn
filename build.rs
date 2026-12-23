@@ -11,6 +11,7 @@ fn main() {
         "runtime/Cargo.toml",
         "runtime/Cargo.lock",
         "src/text.rs",
+        "src/beneath.rs",
         "build.rs",
     ] {
         println!("cargo:rerun-if-changed={path}");

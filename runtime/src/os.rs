@@ -5,6 +5,10 @@ use crate::alloc::Buf;
 use crate::io;
 use core::arch::asm;
 
+/// Files beneath a directory that no symbolic link leads out of: for the
+/// file systems that `Fs.sub` makes.
+pub(crate) use crate::beneath as within;
+
 #[inline]
 unsafe fn syscall6(nr: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
     let ret: isize;
@@ -146,10 +150,6 @@ pub fn mode_of(path: *const u8, follow: bool) -> isize {
     (st[3] & 0xffff_ffff) as isize
 }
 
-fn getdents(fd: i32, buf: &mut [u8]) -> isize {
-    unsafe { syscall3(217, fd as usize, buf.as_mut_ptr() as usize, buf.len()) }
-}
-
 /// Calls `each` with every name in a directory, in the order the system
 /// gives them. Returns 0, or the negated error number.
 pub fn list(path: *const u8, each: &mut dyn FnMut(&[u8])) -> isize {
@@ -158,26 +158,7 @@ pub fn list(path: *const u8, each: &mut dyn FnMut(&[u8])) -> isize {
     if fd < 0 {
         return fd;
     }
-    let mut buf = [0u8; 8192];
-    let result = loop {
-        let n = getdents(fd as i32, &mut buf);
-        if n <= 0 {
-            break n;
-        }
-        let mut at = 0usize;
-        while at < n as usize {
-            unsafe {
-                // struct linux_dirent64: ino 8, off 8, reclen 2, type 1, name
-                let entry = buf.as_ptr().add(at);
-                let reclen = (entry.add(16) as *const u16).read_unaligned() as usize;
-                let name = io::c_bytes(entry.add(19));
-                if name != b"." && name != b".." {
-                    each(name);
-                }
-                at += reclen;
-            }
-        }
-    };
+    let result = unsafe { within::names(fd as i32, each) };
     close(fd as i32);
     result
 }

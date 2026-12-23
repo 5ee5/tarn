@@ -580,3 +580,57 @@ instances until a type is deeper than a finite family could make it. Checker and
 instances agreed on 12,000 families, and replacing "grows" by a wrong test in the
 checker fails at the 24th.
 
+
+**D77. `Fs.sub` is held by the kernel, with `openat2` and `RESOLVE_BENEATH`; no file
+descriptor is kept, and nothing weaker is tried.** D38 had settled for restricting the
+path as written, and SPEC said so: a symbolic link in the directory that pointed outside
+was followed. A capability that anything in the directory can widen is not one. This
+replaces that part of D38. Considered:
+
+- *Resolve the path first (`realpath`, or a walk with `lstat`), compare, then open.*
+  Works on every system and is wrong: between the look and the open a link can be put in
+  place. The request names this race.
+- *Walk it myself, one `openat(O_NOFOLLOW)` per part, reading links and restarting.* No
+  race, and it runs on old kernels, but it is two hundred lines that reimplement path
+  resolution (link counts, `..` against a moving tree) twice over, once per backend, to
+  be wrong in ways I would not find.
+- *`openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)`.* The kernel refuses the step
+  that leaves the directory, whatever it is: a link as the last name, a link on the way,
+  a `..` after a rename, a link through `/proc`. Chosen. It needs Linux 5.6 (2020).
+  Before that, or where a filter refuses the call, it fails with `ENOSYS`, and every
+  operation of a restricted file system then fails with `not supported by this system`:
+  failing closed is the only honest fallback for a sandbox. The file system `main` is
+  given does not use it and works as before.
+
+What follows from it:
+
+- *One implementation.* `src/beneath.rs` uses `core` and raw system calls only, and is
+  compiled into the interpreter and into the runtime (`#[path]`, like `src/text.rs`), so
+  the two backends cannot differ in what they refuse.
+- *The intrinsics take the jail.* Every `fs_*` gets the list of directories given to
+  `sub`, outermost first, and the path. The first is opened as it is written (it was
+  named by a file system that may go anywhere), each further one beneath the one before,
+  the path beneath the last. So `fs.sub(a).sub(b)` cannot be turned into `a` by a link
+  in `b`, which joining the two to one path would allow.
+- *Nothing is kept open.* An `Fs` could hold the descriptor of its directory, which
+  would also pin the directory against being renamed. Tarn has no finalisers, so the
+  descriptor would never be closed, and a value that is copied freely would own a
+  resource. The directories are opened at each operation instead (two more system calls)
+  and closed after it. The cost: the directory is found by name each time, so replacing
+  the directory itself, from outside, changes what the file system means. That needs
+  write access to the directory above, which is outside the sandbox; what is inside
+  cannot do it.
+- *Absolute links are refused even when they point inside.* That is what
+  `RESOLVE_BENEATH` does (`RESOLVE_IN_ROOT` would read them as relative to the
+  directory, which changes what an existing link means). Said in SPEC 14.6.
+- *`..` is still taken out of the path as written*, before anything is looked up, as in
+  a sandbox world: `a/../b` is `b` even if `a` is a link. One rule for both kinds of file
+  system, and "path leaves the sandbox" stays an error of the path alone.
+- *Making and removing* open the directory that holds the name beneath the jail and
+  then use `mkdirat` and `unlinkat` on the name, which follow no link: `remove` takes
+  away a link and never its target.
+- *Its own directory.* `remove("")` on a restricted file system is `permission denied`
+  everywhere, also in a sandbox world (where it used to say `no such file or directory`
+  at the top and removed the directory below it): the name is not in the directory.
+- *AetherOS* has no symbolic links (its file system has none, and the system calls take
+  whole paths), so there the directories and the path are joined to one path.

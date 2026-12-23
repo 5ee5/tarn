@@ -956,7 +956,7 @@ they cannot be constructed outside `std.world` (3.4).
 | `Fs.list(path: Str) -> Result[List[Str], Str]` | entry names, sorted |
 | `Fs.make_dir(path: Str) -> Result[(), Str]` | |
 | `Fs.remove(path: Str) -> Result[(), Str]` | a file or an empty directory |
-| `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`; paths are relative to it and may not leave it. The restriction is on the path as written: a leading `/` means `dir` itself, and a `..` that would climb above `dir` is refused. A symbolic link inside `dir` that points outside is followed |
+| `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`: paths are relative to it and nothing outside it can be reached (see below) |
 | `Fs.read_only() -> Fs` | the same file system without the writing operations |
 | `Proc.run(program: Str, args: List[Str]) -> Result[Output, Str]` | run to completion, capturing output |
 | `Clock.now_ms() -> Int` | milliseconds since the Unix epoch (on AetherOS, which has no clock: since the program started, 15.5) |
@@ -969,7 +969,46 @@ Error strings have the form `path: reason`, where the reason is one of
 `no such file or directory`, `permission denied`, `is a directory`, `not a directory`,
 `already exists`, `directory not empty`, `read-only file system`, `no space left`,
 `name too long`, `argument list too long`, `not a program`,
-`path leaves the sandbox`, or `error N` with the system error number.
+`path leaves the sandbox`, `symbolic link leaves the sandbox`,
+`too many symbolic links`, `not supported by this system`, or `error N` with the system
+error number.
+
+**Restricted file systems.** `fs.sub(dir)` is a file system that reaches what is in
+`dir` and nothing else. This holds for every operation, for every path, and for
+whatever is in the directory, at the time of the operation:
+
+- *The path as written.* A leading `/` means `dir` itself. `.` and empty parts are
+  dropped, and a `..` takes back the part before it; this is done on the text, before
+  anything is looked up. A `..` with nothing left to take back would climb above `dir`:
+  the operation fails with `path leaves the sandbox`, and `exists` and `is_dir` are
+  false.
+- *Symbolic links.* A link is followed while the way stays in `dir`: a link to a file
+  or a directory in `dir`, also one written with `..`, works as it does anywhere. A link
+  that leads out of `dir` is not followed, whether it is the last name of the path or a
+  directory on the way, and whether what it points to exists or not: the operation fails
+  with `symbolic link leaves the sandbox`, and `exists` and `is_dir` are false. So
+  nothing outside is read, listed, written, made or removed, and `write` and `append`
+  create no file outside through a link to a name that is not there yet. A link whose
+  target begins with `/` counts as leading out, even if the target lies in `dir`. A link
+  itself is a name in the directory: `remove` removes the link and never what it points
+  to, and `list` gives its name.
+- *No moment in between.* The path is not examined first and used afterwards. The
+  system itself resolves it from the open directory and refuses the step that would lead
+  out, so a link put in place while the operation runs is refused like one that was
+  there before. On Linux this is `openat2` with `RESOLVE_BENEATH`, which needs Linux
+  5.6; on an older system every operation of a restricted file system fails with `not
+  supported by this system`, and nothing weaker is tried instead.
+- *The directory.* `dir` is named by the file system `sub` is called on. On the file
+  system `main` is given it is an ordinary path, which may itself go through links.
+  `sub` does not look at it: it is looked up at each operation, so a directory that is
+  not there gives `no such file or directory` then. `remove("")` fails with `permission
+  denied`, since the name of the directory is not in the directory.
+- *A part of a part.* `fs.sub(a).sub(b)` is held by both: `b` is looked up in `a` by
+  these rules, and the paths in `b`. If `b` climbs above `a` as written, the result is a
+  file system that is empty and cannot be written.
+
+`read_only` keeps the restriction, and `sub` keeps `read_only`. The file system of a
+`Sandbox` has no links and follows the first and the last two rules.
 
 **Sandbox.** `Sandbox.new()` builds a world that is entirely in memory: an empty file
 system, no arguments, no environment, empty input, a clock that starts at 0 and advances
@@ -1230,7 +1269,8 @@ other. What the system does not have shows in what the world can do:
   is measured against a sleep when `now_ms` is first called, which makes that call take
   about 35 ms, and the result is right to a few percent. `sleep_ms` is the system's.
 - **Files.** All of `Fs` works. A path may be at most 511 bytes, and `Fs.list` gives at
-  most the names that fit in 64 KiB. The system says only that an operation failed; the
+  most the names that fit in 64 KiB. There are no symbolic links, so the path as written
+  is all that `Fs.sub` has to hold (14.6). The system says only that an operation failed; the
   reason in the error string is worked out afterwards from what is there, and is
   `permission denied` where nothing else explains the failure.
 - **Programs.** `Proc.run` looks for a name without `/` in `/bin`. Only the standard

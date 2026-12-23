@@ -1561,15 +1561,17 @@ impl<'a, 'p> Cx<'a, 'p> {
             SysFlush => unit(self, "tarn_sys_flush", &[]),
             SysRead => self.rt("tarn_sys_read", &[]),
             SysErrno => self.rt("tarn_sys_errno", &[]),
-            FsRead => self.rt("tarn_fs_read", &[a[0]]),
-            FsWrite => unit(self, "tarn_fs_write", &[a[0], a[1], a[2]]),
-            FsKind => self.rt("tarn_fs_kind", &[a[0]]),
+            // Each takes the directories the file system is restricted
+            // to and the path (`runtime/src/fs.rs`).
+            FsRead => self.rt("tarn_fs_read", &[a[0], a[1]]),
+            FsWrite => unit(self, "tarn_fs_write", &[a[0], a[1], a[2], a[3]]),
+            FsKind => self.rt("tarn_fs_kind", &[a[0], a[1]]),
             FsList => {
                 let desc = self.desc(&Ty::List(Box::new(Ty::Str)));
-                self.rt("tarn_fs_list", &[desc, a[0]])
+                self.rt("tarn_fs_list", &[desc, a[0], a[1]])
             }
-            FsMkdir => unit(self, "tarn_fs_mkdir", &[a[0]]),
-            FsRemove => unit(self, "tarn_fs_remove", &[a[0]]),
+            FsMkdir => unit(self, "tarn_fs_mkdir", &[a[0], a[1]]),
+            FsRemove => unit(self, "tarn_fs_remove", &[a[0], a[1]]),
             ProcRun => self.rt("tarn_proc_run", &[a[0], a[1]]),
             ProcOut => self.rt("tarn_proc_out", &[]),
             ProcErr => self.rt("tarn_proc_err", &[]),

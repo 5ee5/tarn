@@ -27,18 +27,23 @@ fn sys_errno() -> Int
 // The next piece of standard input; empty at the end.
 fn sys_read() -> Str
 
-fn fs_read(path: Str) -> Str
+// The file operations take a `jail`: the directories a file system was
+// restricted to with `Fs.sub`, outermost first. With an empty jail the path
+// means what it means to the system. Otherwise it is looked up beneath the
+// last directory of the jail, and that beneath the one before: no symbolic
+// link on the way may lead out, or the status is 18.
+fn fs_read(jail: List[Str], path: Str) -> Str
 
-fn fs_write(path: Str, data: Str, append: Bool)
+fn fs_write(jail: List[Str], path: Str, data: Str, append: Bool)
 
-// 0: nothing there, 1: a file, 2: a directory.
-fn fs_kind(path: Str) -> Int
+// 0: nothing there or nothing that may be reached, 1: a file, 2: a directory.
+fn fs_kind(jail: List[Str], path: Str) -> Int
 
-fn fs_list(path: Str) -> List[Str]
+fn fs_list(jail: List[Str], path: Str) -> List[Str]
 
-fn fs_mkdir(path: Str)
+fn fs_mkdir(jail: List[Str], path: Str)
 
-fn fs_remove(path: Str)
+fn fs_remove(jail: List[Str], path: Str)
 
 // Runs a program to its end and returns its exit status.
 fn proc_run(program: Str, args: List[Str]) -> Int
@@ -65,12 +70,15 @@ fn reason(code: Int) -> Str {
     8 => "not a program"
     13 => "permission denied"
     17 => "already exists"
+    18 => "symbolic link leaves the sandbox"
     20 => "not a directory"
     21 => "is a directory"
     28 => "no space left"
     30 => "read-only file system"
     36 => "name too long"
+    38 => "not supported by this system"
     39 => "directory not empty"
+    40 => "too many symbolic links"
     _ => "error {code}"
   }
 }
@@ -182,9 +190,13 @@ pub fn In.lines(self) -> List[Str] => self.read_all().lines()
 pub struct Fs {
   // The files of a sandbox; `None` for the real file system.
   mem: MemFs?
-  // The directory that paths are relative to; empty for none.
+  // In a sandbox: the directory that paths are relative to; empty for none.
   root: Str
-  // Made by `sub` or by a sandbox: paths may not leave `root`.
+  // On the real file system: the directories given to `sub`, outermost
+  // first. Paths are looked up beneath the last, by the system, which lets
+  // no symbolic link lead out of it.
+  jail: List[Str]
+  // Made by `sub` or by a sandbox: paths may not leave the directory.
   jailed: Bool
   writable: Bool
 }
@@ -231,7 +243,8 @@ fn last_part(path: Str) -> Str {
   path.sub(i + 1, path.len())
 }
 
-// The path as the file system below sees it, or why it is refused.
+// The path as the file system below sees it, or why it is refused: a key
+// of the sandbox, or what to look up beneath the jail.
 fn Fs.locate(self, path: Str) -> Result[Str, Str] {
   if not self.jailed {
     return Ok(path)
@@ -252,9 +265,6 @@ fn Fs.locate(self, path: Str) -> Result[Str, Str] {
   }
   let inside = "/".join(parts)
   if self.root.is_empty() {
-    if inside.is_empty() and self.mem.is_none() {
-      return Ok(".")
-    }
     return Ok(inside)
   }
   if inside.is_empty() {
@@ -277,7 +287,7 @@ pub fn Fs.read(self, path: Str) -> Result[Str, Str] {
       }
     }
     None => {
-      let data = fs_read(p)
+      let data = fs_read(self.jail, p)
       let code = sys_errno()
       if code != 0 {
         Err(failure(path, code))
@@ -316,7 +326,7 @@ fn Fs.store(self, path: Str, data: Str, append: Bool) -> Result[(), Str] {
       Ok(())
     }
     None => {
-      fs_write(p, data, append)
+      fs_write(self.jail, p, data, append)
       let code = sys_errno()
       if code != 0 {
         Err(failure(path, code))
@@ -333,7 +343,7 @@ fn Fs.kind(self, path: Str) -> Int {
   }
   match self.mem {
     Some(mem) => if mem.has_dir(p) { 2 } else if mem.files.has(p) { 1 } else { 0 }
-    None => fs_kind(p)
+    None => fs_kind(self.jail, p)
   }
 }
 
@@ -366,7 +376,7 @@ pub fn Fs.list(self, path: Str) -> Result[List[Str], Str] {
       Ok(names)
     }
     None => {
-      let names = fs_list(p)
+      let names = fs_list(self.jail, p)
       let code = sys_errno()
       if code != 0 {
         return Err(failure(path, code))
@@ -397,7 +407,7 @@ pub fn Fs.make_dir(self, path: Str) -> Result[(), Str] {
       Ok(())
     }
     None => {
-      fs_mkdir(p)
+      fs_mkdir(self.jail, p)
       let code = sys_errno()
       if code != 0 {
         Err(failure(path, code))
@@ -415,6 +425,10 @@ pub fn Fs.remove(self, path: Str) -> Result[(), Str] {
   }
   match self.mem {
     Some(mem) => {
+      // The name of the directory itself is not in the directory.
+      if self.jailed and p == self.root {
+        return Err(failure(path, 13))
+      }
       if mem.files.has(p) {
         mem.files.remove(p)
         return Ok(())
@@ -429,7 +443,7 @@ pub fn Fs.remove(self, path: Str) -> Result[(), Str] {
       Ok(())
     }
     None => {
-      fs_remove(p)
+      fs_remove(self.jail, p)
       let code = sys_errno()
       if code != 0 {
         Err(failure(path, code))
@@ -441,15 +455,33 @@ pub fn Fs.remove(self, path: Str) -> Result[(), Str] {
 }
 
 pub fn Fs.sub(self, dir: Str) -> Fs {
-  match self.locate(dir) {
-    Ok(root) => Fs(mem: self.mem, root: root, jailed: true, writable: self.writable)
+  let Ok(inside) = self.locate(dir) else {
     // A directory outside the sandbox gives a file system with nothing in it.
-    Err(_) => Fs(mem: Some(MemFs(files: [:], dirs: [:])), root: "", jailed: true, writable: false)
+    return Fs(
+      mem: Some(MemFs(files: [:], dirs: [:])),
+      root: "",
+      jail: [],
+      jailed: true,
+      writable: false,
+    )
   }
+  if self.mem.is_some() {
+    return Fs(mem: self.mem, root: inside, jail: [], jailed: true, writable: self.writable)
+  }
+  // The first directory is named by a file system that may go anywhere,
+  // and is taken as it is written. Each further one lies beneath the one
+  // before, as a path that is already known not to climb out.
+  let jail = self.jail.copy()
+  if not self.jailed {
+    jail.push(if dir.is_empty() { "." } else { dir })
+  } else if not inside.is_empty() {
+    jail.push(inside)
+  }
+  Fs(mem: None, root: "", jail: jail, jailed: true, writable: self.writable)
 }
 
 pub fn Fs.read_only(self) -> Fs {
-  Fs(mem: self.mem, root: self.root, jailed: self.jailed, writable: false)
+  Fs(mem: self.mem, root: self.root, jail: self.jail, jailed: self.jailed, writable: false)
 }
 
 // ---- Processes, time, environment ----
@@ -533,7 +565,13 @@ pub fn Sandbox.new() -> Sandbox {
       out: Out(fd: 0, buffer: []),
       err: Out(fd: 0, buffer: []),
       input: In(real: false, pending: "", pos: 0, at_end: true),
-      fs: Fs(mem: Some(MemFs(files: [:], dirs: [:])), root: "", jailed: true, writable: true),
+      fs: Fs(
+        mem: Some(MemFs(files: [:], dirs: [:])),
+        root: "",
+        jail: [],
+        jailed: true,
+        writable: true,
+      ),
       proc: Proc(real: false),
       clock: Clock(real: false, now: 0),
     ),
@@ -566,7 +604,7 @@ fn real_world() -> World {
     out: Out(fd: 1, buffer: []),
     err: Out(fd: 2, buffer: []),
     input: In(real: true, pending: "", pos: 0, at_end: false),
-    fs: Fs(mem: None, root: "", jailed: false, writable: true),
+    fs: Fs(mem: None, root: "", jail: [], jailed: false, writable: true),
     proc: Proc(real: true),
     clock: Clock(real: true, now: 0),
   )
