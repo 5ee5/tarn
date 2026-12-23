@@ -977,3 +977,24 @@ functions the code generator emits (tried for the small values, no effect on `tr
 kept out); shortening the path through the freeing function for objects of one-word
 fields (not tried: without a profiler on this machine it would be guessing).
 
+**D92. A compiled program is tied to the `tarn` that runs it, by the kernel.** `tarn
+run --native prog.tarn` is two processes, and killing the first left the second: the
+interpreter is the reference, and there the program is gone with `tarn`. Considered:
+
+- *Replace `tarn` by the program (`exec`).* One process, the exact exit status, nothing
+  to tie. But the executable is a temporary file that `tarn` removes afterwards, and
+  `tarn test --native` runs it once per test and reads what it printed, so it needs a
+  second way in any case.
+- *Catch the signals in `tarn` and pass them on.* Does nothing for `KILL`, which is how
+  a test harness with a time limit ends a `tarn`, and needs signal handlers in a
+  program that has none.
+- *`PR_SET_PDEATHSIG`.* Between `fork` and `exec` the child asks the kernel to send it
+  `KILL` when its parent goes, and then looks whether its parent is still the `tarn`
+  that started it (it may have gone in between; then the child does not start). Chosen:
+  two system calls, and it holds for every way `tarn` can end. It is Linux only, as the
+  compiler's native side is.
+
+The signal is `KILL` and not `TERM`: Tarn programs have no handlers, an interpreted
+program killed with its `tarn` does not flush what it had not written yet either, and
+a program that ignored the signal would bring the fault back. `run --native` removes
+the executable right after starting it, which Linux allows for a running program.

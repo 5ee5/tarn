@@ -1180,7 +1180,8 @@ tarn lsp                      language server on standard input/output
 Diagnostics go to standard error. `check`, `run` and `build` exit with status 1 if the
 program has errors, and every command exits with status 2 if it is used wrongly or a file
 cannot be read. `run` otherwise exits with the status of the program (13.1), which is 101
-after a runtime error (12).
+after a runtime error (12). A program that `tarn` runs ends when that `tarn` does, compiled
+or not.
 
 `tarn check` takes files and directories; a directory stands for every `.tarn` file below
 it. Each file is checked as the root of a program (3.1), together with the modules it

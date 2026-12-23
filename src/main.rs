@@ -384,6 +384,56 @@ fn status_of(status: std::process::ExitStatus) -> u8 {
     }
 }
 
+/// A compiled program that `tarn` is about to start, made to end when
+/// `tarn` does. It is a process of its own, and left alone it runs on after
+/// `tarn run --native` is killed, where an interpreted program ends with
+/// its interpreter. The kernel is asked to kill it when its parent goes
+/// (`PR_SET_PDEATHSIG`). If the parent went before that was asked, the
+/// child finds another parent above it and does not start.
+fn program(exe: &Path) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    const GETPPID: usize = 110;
+    const PRCTL: usize = 157;
+    const PR_SET_PDEATHSIG: usize = 1;
+    const SIGKILL: usize = 9;
+    const ESRCH: i32 = 3;
+
+    fn system_call(nr: usize, a: usize, b: usize) -> isize {
+        let ret: isize;
+        // SAFETY: neither call takes a pointer or changes memory.
+        unsafe {
+            std::arch::asm!(
+                "syscall",
+                inlateout("rax") nr as isize => ret,
+                in("rdi") a,
+                in("rsi") b,
+                lateout("rcx") _,
+                lateout("r11") _,
+                options(nostack),
+            );
+        }
+        ret
+    }
+
+    let parent = std::process::id();
+    let mut command = std::process::Command::new(exe);
+    // SAFETY: what runs between `fork` and `exec` is two system calls; it
+    // allocates nothing and takes no lock.
+    unsafe {
+        command.pre_exec(move || {
+            let asked = system_call(PRCTL, PR_SET_PDEATHSIG, SIGKILL);
+            if asked < 0 {
+                return Err(std::io::Error::from_raw_os_error(-asked as i32));
+            }
+            if system_call(GETPPID, 0, 0) as u32 != parent {
+                return Err(std::io::Error::from_raw_os_error(ESRCH));
+            }
+            Ok(())
+        });
+    }
+    command
+}
+
 fn run_native(file: &str, args: &[String]) -> ExitCode {
     let exe = scratch_file();
     if let Err(status) = build_program(
@@ -395,8 +445,11 @@ fn run_native(file: &str, args: &[String]) -> ExitCode {
     ) {
         return ExitCode::from(status);
     }
-    let status = std::process::Command::new(&exe).args(args).status();
+    // The file can go as soon as the program runs: then a `tarn` that is
+    // killed leaves nothing behind.
+    let child = program(&exe).args(args).spawn();
     let _ = std::fs::remove_file(&exe);
+    let status = child.and_then(|mut child| child.wait());
     match status {
         Ok(status) => ExitCode::from(status_of(status)),
         Err(e) => {
@@ -466,9 +519,7 @@ fn native_tests(
     )?;
     let mut results = Vec::new();
     for index in 0..count {
-        let output = std::process::Command::new(&exe)
-            .arg(index.to_string())
-            .output();
+        let output = program(&exe).arg(index.to_string()).output();
         let output = match output {
             Ok(o) => o,
             Err(e) => {

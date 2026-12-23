@@ -942,3 +942,61 @@ fn a_restricted_file_system_cannot_be_raced_out_of_its_directory() {
         }
     }
 }
+
+/// A program run by `tarn run` ends when `tarn` is killed, on both
+/// backends. The compiled one is a process of its own that would run on.
+#[test]
+fn a_program_ends_with_the_tarn_that_runs_it() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::time::Duration;
+
+    let dir = scratch("ends");
+    let file = dir.join("waits.tarn");
+    // It waits for input that never comes, so it is still there when
+    // `tarn` is killed; and if it were left behind, it would end with this
+    // test, which holds the other end.
+    std::fs::write(
+        &file,
+        "fn main(w: World) {\n  w.out.print(\"started\")\n  w.input.read_all()\n}\n",
+    )
+    .unwrap();
+    for native in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        command.arg("run");
+        if native {
+            command.arg("--native");
+        }
+        let mut tarn = command
+            .arg(&file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("run tarn");
+        let input = tarn.stdin.take().unwrap();
+        let mut output = BufReader::new(tarn.stdout.take().unwrap());
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        assert_eq!(line, "started\n", "native: {native}");
+        // The executable is gone once the program runs.
+        let exe = std::env::temp_dir().join(format!("tarn-run-{}", tarn.id()));
+        assert!(!exe.exists(), "{} is still there", exe.display());
+
+        tarn.kill().unwrap();
+        tarn.wait().unwrap();
+        // The output ends when nobody can write to it any more: when the
+        // program is gone too.
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut rest = Vec::new();
+            let _ = output.read_to_end(&mut rest);
+            let _ = done.send(rest);
+        });
+        let rest = ended.recv_timeout(Duration::from_secs(20));
+        drop(input);
+        assert_eq!(
+            rest.as_deref().map(text),
+            Ok(String::new()),
+            "the program outlived tarn (native: {native})"
+        );
+    }
+}

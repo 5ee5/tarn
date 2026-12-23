@@ -11,7 +11,7 @@
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | done (66b59c2) |
 | 8 | Language server, tree-sitter grammar | done (f9b8be7) |
 | 9 | AetherOS target, boot in QEMU | done (949e343) |
-| – | Fuzzing, leak checks, benchmarks | done: parser, formatter, type checker, session and language server fuzzed; backends compared on generated programs; leak and double-free checks in the test suite; five programs timed against C and Python (docs/BENCHMARKS.md) |
+| – | Fuzzing, leak checks, benchmarks | done: parser, formatter, type checker, session and language server fuzzed; backends compared on generated programs; leak and double-free checks in the test suite; six programs timed against C and Python (docs/BENCHMARKS.md) |
 
 ## Log
 
@@ -518,7 +518,8 @@ milliseconds while other processes rename files without pause.
 
 Known gaps: the workflow has not run on GitHub yet (nothing is pushed); what the
 rehearsal could not cover are the two checkout steps and the udev rule that opens
-`/dev/kvm` (copied from AetherOS's own workflow, where it works). Without KVM the
+`/dev/kvm` (copied from AetherOS's own workflow, where it works). (Since then it has
+run there, green on both jobs with no test skipped, for `2ac8953` and `3c4987b`.) Without KVM the
 AetherOS suite still runs, more slowly, on QEMU's own processor. `actions/checkout` is
 named by its major version, not pinned to a commit.
 
@@ -614,7 +615,7 @@ some); a `let` with a pattern (`let (a, b) = xs[i]`) and a `for x in xs` always 
 after the read. `List.filled` with a count in the billions can run out of memory in
 the interpreter and not in native code, whose elements are smaller. Not of this work,
 met during it: `tarn run --native` leaves the compiled program running when `tarn`
-itself is killed.
+itself is killed (closed since: D92).
 
 **Benchmarks again, with Lox as the sixth (2026-12-23).** D90, D91,
 `docs/BENCHMARKS.md`. `bench/lox.c` and `bench/lox.py` are the Lox interpreter of
@@ -642,3 +643,20 @@ Known gaps:
   what a script prints shows only when `bench/run.py` is run.
 - `bench/lox.py` needs Python 3.10 or later.
 
+## Loose ends
+
+What the entries above left open and what became of it, one entry per piece.
+
+**A compiled program ends with its `tarn` (2026-12-23).** D92. `tarn run --native` and
+`tarn test --native` start the compiled program so that the kernel kills it when `tarn`
+goes; killed with `TERM` or `KILL`, `tarn` used to leave it running (an endless loop
+went on using a processor). `run --native` also removes the executable as soon as the
+program runs, so that a killed `tarn` leaves no `tarn-run-N` in the directory for
+temporary files. A test in `tests/cli.rs` kills `tarn` under a program that waits, on
+both backends.
+
+Known gaps: `tarn test --native` still leaves its executable behind when it is killed
+(it starts it once per test), and that case is checked by hand only: a test block has
+no `World` to wait with, and one that loops would be left spinning by the very fault
+the test looks for. A `tarn` that is stopped (`STOP`) and not killed leaves its program
+running, as a shell does.
