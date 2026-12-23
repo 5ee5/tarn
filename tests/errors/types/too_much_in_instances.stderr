@@ -1,0 +1,7 @@
+error: this program needs instances of generic functions and types whose type arguments have more than 2000000 parts together
+ --> tests/errors/types/too_much_in_instances.tarn:9:35
+  |
+9 |   p(n - 1, b, a, c, d, e, f, g) + p(n - 1, b, c, d, e, f, g, a)
+  |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ one more of `p` is needed here, with type arguments of 7196 parts
+note: `main` needs `p[...]`, and so on for 9 more steps to this place
+help: every list of type arguments is compiled as a function of its own, or described as a type of its own, and each type counts as one part and each type inside it as another; let fewer or smaller types reach the generic code

@@ -1166,3 +1166,29 @@ with D85 0.419 to 0.425 and 0.429 to 0.434; now 0.405 to 0.416 and 0.420 to 0.42
 About half of the loss is back. `lox`, `words`, `sieve`, `nbody` and `fib` are within
 1% either way (21 runs each). The table of `docs/BENCHMARKS.md` was not measured
 again.
+
+**D99. The type-size limit after its review: a limit on all instances together, one
+error for one type, long types shown where they differ.** Seven findings on D96. An
+unknown that was bound to another unknown had its list of places copied to it, 2 GB
+for two hundred lines; it is now noted with the other in one step (`Holders::joined`)
+and the lists are gone through when a type with parts arrives. The two limits on
+instances, 100,000 of them and 10,000 parts each, multiply to more than any compiler
+holds, and counting them took 4 GB for 547 bytes: the counting now holds each type
+once (`Types` in `instances.rs`), and the type arguments of all instances together may
+have 2,000,000 parts. That number is twenty parts for each of 100,000 instances, so
+the older limit is still the one met first by ordinary code; the largest total in the
+repository is 319,910, in the test that is there to be large, and 1,168 otherwise; and
+the native compiler takes at most 4.7 s and 464 MB just under it, where 4,000,000 took
+989 MB and 1,000,000 would have changed the error of the existing test for too many
+instances. A type that is too large takes with it what would have been known through
+it, so that it is one error and not four. A message shows a type of up to 1,000
+characters whole, and two longer ones at the first place where they differ, because
+the beginnings of two long types are mostly the same; a text that is cut is never
+offered as something to write. The result of a call that is too large is not compared
+with what is expected of the call, which took a minute, and unification holds what an
+unknown stands for by a count and no longer copies it. The result of a function type
+counts as a part also where it is not written, and the note that counts says `-> ()`.
+Exhaustiveness stops at a row that matches everything and does not go twice into
+constructors that leave the same rows; it stays exponential in general, and no rule of
+the language was made for it. Not done, and decided so: sharing types (`Rc`) through
+the whole compiler, which is the cure for one copy of a type per use of a local.

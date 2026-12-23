@@ -1,0 +1,23 @@
+// Types of more than a thousand characters are not written out. Where two
+// of them differ, each is shown at the first place where they do, with
+// `...` for what is beside it; one that is not known is shown where it is
+// not, and is no example of what to write.
+fn main(w: World) {
+  let a1 = (0, 0, 0, 0, 0, 0, 0, 0)
+  let a2 = (a1, a1, a1, a1)
+  let a3 = (a2, a2, a2, a2, a2, a2)
+  let text = (a3, a3, "one")
+  let number = (a3, a3, 1.5)
+  var both = text
+  both = number
+  if text == number {
+    w.out.print("the same")
+  }
+  let deep = (a3, [(a3, fn(n: Int, s: Str) => Some([n]))], 0)
+  var other = (a3, [(a3, fn(n: Int, s: Str) => Some([s]))], 0)
+  other = deep
+  let sum = text + number
+  let short = if a1 == a1 { text } else { 5 }
+  let unknown = (a3, ([], 1), a3)
+  w.out.print("{both.2}{other.2}")
+}

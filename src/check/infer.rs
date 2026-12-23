@@ -17,18 +17,30 @@
 //!   adds to the number without a walk through the type.
 //!
 //! Where a number gets too high, the unknown that was about to be bound is
-//! given up as [`Ty::Error`], which ends the growth and the messages that
-//! would follow from it, and the checker is told ([`Infer::take_too_large`]).
+//! given up as [`Ty::Error`], and with it the unknowns of what it would have
+//! stood for, which ends the growth and the messages that would follow from
+//! it, and the checker is told ([`Infer::take_too_large`]).
 //!
-//! The work this adds to a binding is one step for each time the unknown is
-//! in a watched type and each unknown of what it is bound to, and each such
-//! step stands for a part that the type has from then on: it is no more
-//! than writing the watched types out, which the end of a body does anyway.
+//! The work this adds to a binding is of two kinds:
+//!
+//! - an unknown that is bound to a type of more than one part costs one
+//!   step for each time it is in a watched type and each unknown of what it
+//!   is bound to. Each such step stands for a part that the type has from
+//!   then on, so all of them together are no more than writing the watched
+//!   types out, which the end of a body does anyway;
+//! - an unknown that is bound to another unknown adds no part to anything,
+//!   so it may cost nothing that depends on where it is: it is noted with
+//!   the other unknown that this one is the same from now on
+//!   ([`Holders::joined`]), in one step, and the types it is in are gone
+//!   through when the other is bound to a type that has parts. (Copying its
+//!   list instead took 2 GB for a hundred lines: ten thousand unknowns that
+//!   were each bound to the next, with a list of twenty thousand places.)
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::instances::MAX_PARTS;
-use super::large::{SHOWN, brief};
+use super::large::{FULL, SHOWN, brief, cut};
 use crate::types::Ty;
 
 /// Counting for a message stops here.
@@ -37,22 +49,26 @@ const MOST_COUNTED: usize = 1_000_000;
 /// The unknown types of one function body and what is known about them.
 #[derive(Default)]
 pub struct Infer {
-    vars: Vec<Option<Ty>>,
+    /// What each unknown is bound to. A binding is held by a count so that
+    /// unification can go through it while it binds others, without a copy.
+    vars: Vec<Option<Rc<Ty>>>,
     /// Bound variables in the order they were bound, for undoing.
     trail: Vec<u32>,
     /// The types that must stay within the limit while their unknowns are
     /// bound. A bound unknown is watched too, as the type `Var`.
     watched: Vec<Watched>,
-    /// For each unknown, the watched types it is in, each with the number
-    /// of times; a type may be there more than once, and the times add up.
-    /// The list of a bound unknown is the one it had when it was bound.
-    seen_in: Vec<Vec<(u32, u32)>>,
-    /// What one unification has added to `watched` and `seen_in`, for
+    /// For each unknown, the watched types it is in.
+    held_by: Vec<Holders>,
+    /// What one unification has added to `watched` and `held_by`, for
     /// undoing: the length `watched` had, the types that grew and by how
     /// much, and the unknowns whose lists got an entry.
     undo: Undo,
     /// What has grown past the limit and was not yet reported.
     too_large: Vec<TooLarge>,
+    /// The unknowns that were given up because a type was too large, and
+    /// the order in which they were, for undoing.
+    given_up: HashSet<u32>,
+    gave_up: Vec<u32>,
 }
 
 struct Watched {
@@ -64,11 +80,32 @@ struct Watched {
     parts: usize,
 }
 
+/// The watched types that an unknown is in.
+#[derive(Default)]
+struct Holders {
+    /// Each with the number of times; a type may be there more than once,
+    /// and the times add up. The list of a bound unknown is the one it had
+    /// when it was bound.
+    own: Vec<(u32, u32)>,
+    /// The unknowns that were bound to this one, each with the length `own`
+    /// had then: the types they are in follow at that place, so that the
+    /// whole list ([`Infer::holders`]) is in the order in which its entries
+    /// came to this unknown.
+    joined: Vec<(u32, u32)>,
+}
+
 #[derive(Default)]
 struct Undo {
     watched: usize,
     grown: Vec<(u32, usize)>,
-    seen: Vec<u32>,
+    added: Vec<Added>,
+}
+
+/// An entry that a unification has added to the lists of an unknown.
+#[derive(Clone, Copy)]
+enum Added {
+    Own(u32),
+    Joined(u32),
 }
 
 /// A type that got more than [`MAX_PARTS`] parts when an unknown was bound.
@@ -106,20 +143,14 @@ impl Size {
 impl Infer {
     pub fn fresh(&mut self) -> Ty {
         self.vars.push(None);
-        self.seen_in.push(Vec::new());
+        self.held_by.push(Holders::default());
         Ty::Var(self.vars.len() as u32 - 1)
     }
 
-    /// Follows bound variables at the top of the type only.
+    /// Follows bound variables at the top of the type only. The result is
+    /// a copy: [`Infer::head`] is for looking at it.
     pub fn shallow(&self, ty: &Ty) -> Ty {
-        let mut t = ty;
-        while let Ty::Var(v) = t {
-            match &self.vars[*v as usize] {
-                Some(bound) => t = bound,
-                None => break,
-            }
-        }
-        t.clone()
+        self.head(ty).clone()
     }
 
     /// Replaces every bound variable in the type.
@@ -139,6 +170,19 @@ impl Infer {
                 Ty::Adt(*id, name.clone(), ts.iter().map(|t| self.zonk(t)).collect())
             }
             _ => ty.clone(),
+        }
+    }
+
+    /// Whether an unknown is written in a type, bound or not. A type
+    /// without one is what it will be, and needs no copy of itself with
+    /// the unknowns replaced.
+    pub fn is_written_out(ty: &Ty) -> bool {
+        match ty {
+            Ty::Var(_) => false,
+            Ty::List(t) => Infer::is_written_out(t),
+            Ty::Tuple(ts) | Ty::Adt(_, _, ts) => ts.iter().all(Infer::is_written_out),
+            Ty::Fn(ps, r) => ps.iter().all(Infer::is_written_out) && Infer::is_written_out(r),
+            _ => true,
         }
     }
 
@@ -196,15 +240,200 @@ impl Infer {
     }
 
     /// A type as a message shows it: with what is known in place of its
-    /// unknowns, and cut where it gets long. A type that is too large to
-    /// write out is not written out for this.
+    /// unknowns, in full if that is at most [`FULL`] characters and cut to
+    /// its first [`SHOWN`] otherwise. A type that is too large to write out
+    /// is not written out for this.
     pub fn text(&self, ty: &Ty) -> String {
-        brief(self.shown(ty).to_string(), SHOWN)
+        if self.is_too_large(ty) {
+            brief(self.start(ty, &mut { SHOWN }).to_string(), SHOWN)
+        } else {
+            cut(self.zonk(ty).to_string())
+        }
+    }
+
+    /// The text of a type in full, if the type is no larger than a type
+    /// may be and the text no longer than a message shows.
+    pub fn whole(&self, ty: &Ty) -> Option<String> {
+        if self.is_too_large(ty) {
+            return None;
+        }
+        let text = self.zonk(ty).to_string();
+        (text.chars().count() <= FULL).then_some(text)
+    }
+
+    /// Two types that are not the same, as a message shows them: both in
+    /// full if they are short, and otherwise both as they are at the first
+    /// place where they differ, with `...` for what is around it, so that
+    /// a cut never hides the difference. The third is whether it is so.
+    pub fn texts(&self, a: &Ty, b: &Ty) -> (String, String, bool) {
+        if let (Some(a), Some(b)) = (self.whole(a), self.whole(b)) {
+            return (a, b, false);
+        }
+        match self.differ(a, b) {
+            Some(way) if !way.is_empty() => (self.around(a, &way), self.around(b, &way), true),
+            _ => (self.text(a), self.text(b), false),
+        }
+    }
+
+    /// The types inside a type, in the order they are written.
+    fn inside(ty: &Ty) -> impl Iterator<Item = &Ty> {
+        let (list, last): (&[Ty], Option<&Ty>) = match ty {
+            Ty::List(t) => (&[], Some(t)),
+            Ty::Tuple(ts) | Ty::Adt(_, _, ts) => (ts, None),
+            Ty::Fn(ps, r) => (ps, Some(r)),
+            _ => (&[], None),
+        };
+        list.iter().chain(last)
+    }
+
+    /// The way to the first place where two types differ: which of the
+    /// types inside to go into, at each level. The place is the first at
+    /// which one type cannot be the other, whatever the unknowns turn out
+    /// to be; if there is none, the first at which they are not written
+    /// the same. `None` if they are the same, or if that was not found out
+    /// in the number of steps that the smaller of two types of the largest
+    /// size takes.
+    pub fn differ(&self, a: &Ty, b: &Ty) -> Option<Vec<u32>> {
+        fn go(
+            inf: &Infer,
+            a: &Ty,
+            b: &Ty,
+            way: &mut Vec<u32>,
+            soft: &mut Option<Vec<u32>>,
+            left: &mut usize,
+        ) -> bool {
+            if *left == 0 {
+                return false;
+            }
+            *left -= 1;
+            let (a, b) = (inf.head(a), inf.head(b));
+            let alike = match (a, b) {
+                (Ty::List(_), Ty::List(_)) => true,
+                (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len(),
+                (Ty::Fn(xs, _), Ty::Fn(ys, _)) => xs.len() == ys.len(),
+                (Ty::Adt(x, _, xs), Ty::Adt(y, _, ys)) => x == y && xs.len() == ys.len(),
+                (Ty::Var(_) | Ty::Error, _) | (_, Ty::Var(_) | Ty::Error) => {
+                    // These can be anything, so the fault is not here; but
+                    // they are not written as the other is.
+                    if a != b && soft.is_none() {
+                        *soft = Some(way.clone());
+                    }
+                    return false;
+                }
+                _ => a == b,
+            };
+            if !alike {
+                return true;
+            }
+            for (i, (x, y)) in Infer::inside(a).zip(Infer::inside(b)).enumerate() {
+                way.push(i as u32);
+                if go(inf, x, y, way, soft, left) {
+                    return true;
+                }
+                way.pop();
+            }
+            false
+        }
+        let (mut way, mut soft) = (Vec::new(), None);
+        if go(self, a, b, &mut way, &mut soft, &mut { 4 * MAX_PARTS }) {
+            Some(way)
+        } else {
+            soft
+        }
+    }
+
+    /// The way to the first unknown of a type that is no larger than a
+    /// type may be.
+    pub fn first_open(&self, ty: &Ty) -> Option<Vec<u32>> {
+        fn go(inf: &Infer, ty: &Ty, way: &mut Vec<u32>) -> bool {
+            let ty = inf.head(ty);
+            if matches!(ty, Ty::Var(_)) {
+                return true;
+            }
+            for (i, t) in Infer::inside(ty).enumerate() {
+                way.push(i as u32);
+                if go(inf, t, way) {
+                    return true;
+                }
+                way.pop();
+            }
+            false
+        }
+        let mut way = Vec::new();
+        go(self, ty, &mut way).then_some(way)
+    }
+
+    /// A type as it is written on the way to one place inside it, with
+    /// `...` for the types beside the way, and at the place as
+    /// [`Infer::text`] has it.
+    pub fn around(&self, ty: &Ty, way: &[u32]) -> String {
+        let Some((&at, rest)) = way.split_first() else {
+            return self.text(ty);
+        };
+        let ty = self.head(ty);
+        let at = at as usize;
+        // One of a list of types, and what stands for the others.
+        let one = |ts: &[Ty], text: &mut String| match ts.get(at) {
+            Some(t) => {
+                if at > 0 {
+                    text.push_str("..., ");
+                }
+                text.push_str(&self.around(t, rest));
+                if at + 1 < ts.len() {
+                    text.push_str(", ...");
+                }
+            }
+            // The way leads to the result of a function.
+            None if !ts.is_empty() => text.push_str("..."),
+            None => {}
+        };
+        let mut text = String::new();
+        match ty {
+            Ty::List(t) => {
+                text.push_str("List[");
+                text.push_str(&self.around(t, rest));
+                text.push(']');
+            }
+            Ty::Tuple(ts) => {
+                text.push('(');
+                one(ts, &mut text);
+                text.push(')');
+            }
+            Ty::Fn(ps, r) => {
+                text.push_str("fn(");
+                one(ps, &mut text);
+                text.push(')');
+                if at == ps.len() {
+                    text.push_str(" -> ");
+                    text.push_str(&self.around(r, rest));
+                } else if *self.head(r) != Ty::Unit {
+                    text.push_str(" -> ...");
+                }
+            }
+            Ty::Adt(_, name, ts) if &**name == "Option" && ts.len() == 1 => {
+                let is_fn = matches!(self.head(&ts[0]), Ty::Fn(..));
+                let inner = self.around(&ts[0], rest);
+                text.push_str(&if is_fn {
+                    format!("({inner})?")
+                } else {
+                    format!("{inner}?")
+                });
+            }
+            Ty::Adt(_, name, ts) => {
+                text.push_str(name);
+                text.push('[');
+                one(ts, &mut text);
+                text.push(']');
+            }
+            // Nothing else has types inside it.
+            _ => return self.text(ty),
+        }
+        text
     }
 
     /// A type with every bound variable replaced, if it is no larger than
     /// a type may be, and the beginning of it otherwise: as much as
-    /// [`Infer::text`] shows, with `Ty::Error` for the rest.
+    /// [`Infer::text`] shows of such a type, with `Ty::Error` for the rest.
     pub fn shown(&self, ty: &Ty) -> Ty {
         if self.is_too_large(ty) {
             self.start(ty, &mut { SHOWN })
@@ -305,8 +534,26 @@ impl Infer {
     }
 
     pub fn bind(&mut self, var: u32, ty: Ty) {
-        self.vars[var as usize] = Some(ty);
+        self.vars[var as usize] = Some(Rc::new(ty));
         self.trail.push(var);
+    }
+
+    /// Makes every unknown that is bound to an unknown that is bound stand
+    /// for what that one stands for, once the body is checked and nothing
+    /// is undone any more. Ten thousand unknowns that were each bound to
+    /// the next are otherwise gone through, to the last, for every place
+    /// that one of them is in when the types are written out.
+    pub fn shorten(&mut self) {
+        // One that was bound later is done first, and an unknown is bound
+        // only to unknowns that were not bound then: one step for each.
+        for i in (0..self.trail.len()).rev() {
+            let x = self.trail[i] as usize;
+            if let Some(Ty::Var(y)) = self.vars[x].as_deref()
+                && let Some(end) = &self.vars[*y as usize]
+            {
+                self.vars[x] = Some(end.clone());
+            }
+        }
     }
 
     /// Whether `Ty::Error` is among the first parts of a type, as many of
@@ -405,7 +652,7 @@ impl Infer {
             parts,
         });
         for (v, times) in open {
-            self.seen_in[*v as usize].push((id, *times));
+            self.held_by[*v as usize].own.push((id, *times));
         }
     }
 
@@ -420,7 +667,7 @@ impl Infer {
     }
 
     /// Follows bound variables at the top of the type, without copying.
-    fn head<'t>(&'t self, ty: &'t Ty) -> &'t Ty {
+    pub fn head<'t>(&'t self, ty: &'t Ty) -> &'t Ty {
         let mut t = ty;
         while let Ty::Var(v) = t {
             match &self.vars[*v as usize] {
@@ -429,6 +676,45 @@ impl Infer {
             }
         }
         t
+    }
+
+    /// What the bound variables at the top of the type lead to, if there
+    /// are any: the last binding on the way.
+    fn bound(&self, ty: &Ty) -> Option<Rc<Ty>> {
+        let mut last = None;
+        let mut t = ty;
+        while let Ty::Var(v) = t {
+            match &self.vars[*v as usize] {
+                Some(bound) => {
+                    last = Some(bound);
+                    t = bound;
+                }
+                None => break,
+            }
+        }
+        last.cloned()
+    }
+
+    /// Whether what is known of a type is that it was given up for being
+    /// too large, or for being part of what was (SPEC 16). Nothing is to be
+    /// worked out from such a type, and nothing said about what is not
+    /// known because of it.
+    #[inline]
+    pub fn gave_up(&self, ty: &Ty) -> bool {
+        if self.given_up.is_empty() {
+            return false;
+        }
+        let mut t = ty;
+        while let Ty::Var(v) = t {
+            if self.given_up.contains(v) {
+                return true;
+            }
+            match &self.vars[*v as usize] {
+                Some(bound) => t = bound,
+                None => break,
+            }
+        }
+        false
     }
 
     /// How large a type that is too large is. The work is bounded whatever
@@ -534,13 +820,12 @@ impl Infer {
             }
             Ty::Fn(ps, r) => {
                 out.push_str("fn(");
-                let mut done = list(ps, out, left);
-                out.push(')');
-                if *self.head(r) != Ty::Unit {
-                    out.push_str(" -> ");
-                    done = done && list(std::slice::from_ref(&**r), out, left);
-                }
-                done
+                // The result is written also where it is `()` and a type
+                // is written without it: it is a part, and the parts are
+                // what is told here.
+                let done = list(ps, out, left);
+                out.push_str(") -> ");
+                done && list(std::slice::from_ref(&**r), out, left)
             }
             Ty::Adt(_, name, ts) if &**name == "Option" && ts.len() == 1 => {
                 let is_fn = matches!(self.head(&ts[0]), Ty::Fn(..));
@@ -567,9 +852,10 @@ impl Infer {
     pub fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
         let mark = self.trail.len();
         let reported = self.too_large.len();
+        let gave_up = self.gave_up.len();
         self.undo.watched = self.watched.len();
         self.undo.grown.clear();
-        self.undo.seen.clear();
+        self.undo.added.clear();
         if self.unify_inner(a, b) {
             true
         } else {
@@ -578,19 +864,26 @@ impl Infer {
             }
             self.forget(self.undo.watched, 0, 0);
             self.too_large.truncate(reported);
+            for var in self.gave_up.drain(gave_up..) {
+                self.given_up.remove(&var);
+            }
             false
         }
     }
 
     /// Takes back what was added to the watched types since `watched` had
     /// the length `watched` and the lists of `undo` the lengths `grown`
-    /// and `seen`.
-    fn forget(&mut self, watched: usize, grown: usize, seen: usize) {
+    /// and `added`.
+    fn forget(&mut self, watched: usize, grown: usize, added: usize) {
         for (id, by) in self.undo.grown.drain(grown..) {
             self.watched[id as usize].parts -= by;
         }
-        for v in self.undo.seen.drain(seen..) {
-            self.seen_in[v as usize].pop();
+        // Each list loses as many entries as it got, the last ones.
+        for entry in self.undo.added.drain(added..) {
+            match entry {
+                Added::Own(v) => self.held_by[v as usize].own.pop(),
+                Added::Joined(v) => self.held_by[v as usize].joined.pop(),
+            };
         }
         self.watched.truncate(watched);
     }
@@ -604,6 +897,75 @@ impl Infer {
         }
     }
 
+    /// Gives up the unknown `x`, which would have stood for `other` and
+    /// cannot for the size of a type, and the unknowns of `other` with it:
+    /// they were to be known through `x`, or `x` through them, and what is
+    /// made of a type that was reported is not reported as well (SPEC 16).
+    fn lose(&mut self, x: u32, other: &Ty) {
+        if self.vars[x as usize].is_none() {
+            self.trail.push(x);
+        }
+        self.vars[x as usize] = Some(Rc::new(Ty::Error));
+        if self.given_up.insert(x) {
+            self.gave_up.push(x);
+        }
+        self.lose_all(other);
+    }
+
+    /// Gives up every unknown of a type, which was to be known through a
+    /// type that was given up for its size. (Outside of a unification this
+    /// is not undone.)
+    pub fn lose_all(&mut self, ty: &Ty) {
+        for v in self.open_in(ty) {
+            self.bind(v, Ty::Error);
+            if self.given_up.insert(v) {
+                self.gave_up.push(v);
+            }
+        }
+    }
+
+    /// A type meets one that has had its message, in a unification. If
+    /// that one was given up for its size, the unknowns of the type are
+    /// too: thirty calls inside each other, each with a result twice the
+    /// size, are too large at the twelfth, and without this would be again
+    /// at the twenty-fourth. Otherwise the meeting settles an unknown and
+    /// no more, so that what depends on it is not reported a second time.
+    fn meet_error(&mut self, other: &Ty, given_up: bool) {
+        if given_up {
+            self.lose_all(other);
+        } else if let Ty::Var(x) = other {
+            self.bind(*x, Ty::Error);
+        }
+    }
+
+    /// The watched types that the unknown `x` is in, its own and those of
+    /// the unknowns that were bound to it, in the order in which they came
+    /// to it: what `own` would be if each of those unknowns had handed its
+    /// list over when it was bound.
+    fn holders(&self, x: u32) -> Vec<(u32, u32)> {
+        let mut all = Vec::new();
+        // An unknown, and how much of its two lists is done. Not by
+        // recursion: a thousand unknowns can be bound each to the next.
+        let mut todo: Vec<(u32, usize, usize)> = vec![(x, 0, 0)];
+        while let Some((v, own_done, joined_done)) = todo.last_mut() {
+            let lists = &self.held_by[*v as usize];
+            let next = lists.joined.get(*joined_done);
+            let until = next.map_or(lists.own.len(), |(at, _)| *at as usize);
+            all.extend_from_slice(&lists.own[*own_done..until]);
+            *own_done = until;
+            match next {
+                Some((_, joined)) => {
+                    *joined_done += 1;
+                    todo.push((*joined, 0, 0));
+                }
+                None => {
+                    todo.pop();
+                }
+            }
+        }
+        all
+    }
+
     /// Binds the unknown `x` to `other` in the course of unification. False
     /// if `x` occurs in `other`: no type is a part of itself.
     fn solve(&mut self, x: u32, other: &Ty) -> bool {
@@ -613,7 +975,7 @@ impl Infer {
             // occurs in it has not been looked at to the end; it is an
             // error either way.)
             self.give_up(None, other);
-            self.bind(x, Ty::Error);
+            self.lose(x, other);
             return true;
         }
         if open.binary_search_by_key(&x, |(v, _)| *v).is_ok() {
@@ -624,17 +986,36 @@ impl Infer {
             // Nothing has grown, and nothing can grow through `x`.
             return true;
         }
+        if let (Ty::Var(y), 1) = (other, parts) {
+            // `x` is the unknown `y` from now on. No type has grown, so
+            // none is looked at: the types that `x` is in are those of `y`
+            // as well, which is noted with `y` in one step.
+            let own = &self.held_by[x as usize];
+            if !own.own.is_empty() || !own.joined.is_empty() {
+                let lists = &mut self.held_by[*y as usize];
+                lists.joined.push((lists.own.len() as u32, x));
+                self.undo.added.push(Added::Joined(*y));
+            }
+            // What `x` stands for grows when `y` is bound.
+            self.watch_unknown(x, parts, &open);
+            return true;
+        }
         let before = (
             self.watched.len(),
             self.undo.grown.len(),
-            self.undo.seen.len(),
+            self.undo.added.len(),
         );
         // The types that `x` is in grow by what it stands for, and its
-        // unknowns are theirs from now on. The list stays with `x`, since
+        // unknowns are theirs from now on. The lists stay with `x`, since
         // the binding may be undone.
-        let holders = std::mem::take(&mut self.seen_in[x as usize]);
+        let joined = match self.held_by[x as usize].joined.is_empty() {
+            true => None,
+            false => Some(self.holders(x)),
+        };
+        let own = std::mem::take(&mut self.held_by[x as usize].own);
+        let holders = joined.as_deref().unwrap_or(&own);
         let mut too_large = None;
-        for &(id, times) in &holders {
+        for &(id, times) in holders {
             let by = (parts - 1) * times as usize;
             if by > 0 {
                 let holder = &mut self.watched[id as usize];
@@ -653,47 +1034,65 @@ impl Infer {
                 }
             }
             for &(v, in_other) in &open {
-                self.seen_in[v as usize].push((id, times * in_other));
-                self.undo.seen.push(v);
+                self.held_by[v as usize].own.push((id, times * in_other));
+                self.undo.added.push(Added::Own(v));
             }
         }
-        self.seen_in[x as usize] = holders;
+        self.held_by[x as usize].own = own;
         if let Some(id) = too_large {
             // `x` is given up, and the types it is in are as they were.
             let holder = &self.watched[id as usize];
             let (ty, place) = (holder.ty.clone(), holder.place);
             self.give_up(place, &ty);
             self.forget(before.0, before.1, before.2);
-            self.vars[x as usize] = Some(Ty::Error);
+            self.lose(x, other);
             return true;
         }
         // What `x` stands for grows when an unknown in it is bound.
         if !open.is_empty() {
-            let id = self.watched.len() as u32;
-            self.watched.push(Watched {
-                ty: Ty::Var(x),
-                place: None,
-                parts,
-            });
-            for &(v, times) in &open {
-                self.seen_in[v as usize].push((id, times));
-                self.undo.seen.push(v);
-            }
+            self.watch_unknown(x, parts, &open);
         }
         true
     }
 
+    /// Watches what the unknown `x` was bound to, a type of `parts` parts
+    /// with the unknowns `open` in it.
+    fn watch_unknown(&mut self, x: u32, parts: usize, open: &[(u32, u32)]) {
+        let id = self.watched.len() as u32;
+        self.watched.push(Watched {
+            ty: Ty::Var(x),
+            place: None,
+            parts,
+        });
+        for &(v, times) in open {
+            self.held_by[v as usize].own.push((id, times));
+            self.undo.added.push(Added::Own(v));
+        }
+    }
+
     fn unify_inner(&mut self, a: &Ty, b: &Ty) -> bool {
-        let a = self.shallow(a);
-        let b = self.shallow(b);
-        match (&a, &b) {
-            // Meeting a broken type settles a variable: what depends on it
-            // is not reported a second time.
-            (Ty::Error, Ty::Var(x)) | (Ty::Var(x), Ty::Error) => {
-                self.bind(*x, Ty::Error);
+        // What a bound unknown stands for is held here by its count, not
+        // copied: it is gone through while other unknowns are bound, and
+        // a copy at every level of a type is the type many times over.
+        let (bound_a, bound_b) = (self.bound(a), self.bound(b));
+        if let (Some(a), Some(b)) = (&bound_a, &bound_b)
+            && Rc::ptr_eq(a, b)
+        {
+            return true;
+        }
+        let (given_up_a, given_up_b) = (self.gave_up(a), self.gave_up(b));
+        let a = bound_a.as_deref().unwrap_or(a);
+        let b = bound_b.as_deref().unwrap_or(b);
+        match (a, b) {
+            (Ty::Error, Ty::Error) => true,
+            (Ty::Error, other) => {
+                self.meet_error(other, given_up_a);
                 true
             }
-            (Ty::Error, _) | (_, Ty::Error) => true,
+            (other, Ty::Error) => {
+                self.meet_error(other, given_up_b);
+                true
+            }
             (Ty::Var(x), Ty::Var(y)) if x == y => true,
             (Ty::Var(x), other) | (other, Ty::Var(x)) => self.solve(*x, other),
             (Ty::Int, Ty::Int)
@@ -783,12 +1182,20 @@ mod tests {
         // The same type twice: as it is, and with an unknown that is
         // bound at every level.
         let (mut plain, mut ty) = (Ty::Bool, Ty::Bool);
-        for i in 0..40 {
+        let mut cuts = 0;
+        for i in 0..200 {
             plain = around(plain, i);
             ty = around(ty, i);
             let whole = plain.to_string();
-            assert_eq!(inf.text(&plain), brief(whole.clone(), SHOWN));
-            assert_eq!(inf.text(&ty), brief(whole.clone(), SHOWN));
+            // In full up to a length, and the beginning from there on.
+            let shown = if whole.chars().count() <= FULL {
+                whole.clone()
+            } else {
+                cuts += 1;
+                brief(whole.clone(), SHOWN)
+            };
+            assert_eq!(inf.text(&plain), shown);
+            assert_eq!(inf.text(&ty), shown);
             // Cut by parts instead of by the whole text.
             let start = inf.start(&ty, &mut { SHOWN }).to_string();
             let cut: String = whole.chars().take(SHOWN).collect();
@@ -797,6 +1204,7 @@ mod tests {
             assert!(inf.unify(&var, &ty));
             ty = var;
         }
+        assert!((50..150).contains(&cuts), "{cuts}");
         // Each step doubles: 2^31 parts in the end, and nothing here goes
         // through them. Unification would not bind an unknown to such a
         // type; what is expected of an argument can be one all the same.
@@ -867,5 +1275,322 @@ mod tests {
         assert_eq!(found[0].size.parts, 2 + 2 * (MAX_PARTS / 2 + 1));
         assert_eq!(inf.shallow(&a), Ty::Error);
         assert_eq!(inf.watched[0].parts, 4);
+    }
+
+    /// The number of entries in the lists that the unknowns and the watched
+    /// types have: what a body costs in memory beyond its types.
+    fn entries(inf: &Infer) -> usize {
+        let lists = inf.held_by.iter();
+        inf.watched.len() + lists.map(|h| h.own.len() + h.joined.len()).sum::<usize>()
+    }
+
+    /// Everything that a failed unification must leave as it was. What an
+    /// unknown is bound to is the same if it is at the same place.
+    fn state(inf: &Infer) -> String {
+        let vars: Vec<String> = (inf.vars.iter().zip(&inf.held_by))
+            .map(|(bound, lists)| {
+                let bound = bound.as_ref().map(Rc::as_ptr);
+                format!("{bound:?} {:?} {:?}", lists.own, lists.joined)
+            })
+            .collect();
+        let watched: Vec<usize> = inf.watched.iter().map(|w| w.parts).collect();
+        let mut given_up: Vec<&u32> = inf.given_up.iter().collect();
+        given_up.sort();
+        format!(
+            "{vars:?} {watched:?} {:?} {given_up:?} {:?} {}",
+            inf.trail,
+            inf.gave_up,
+            inf.too_large.len()
+        )
+    }
+
+    /// What is kept about the watched types is what going through them
+    /// finds: the parts of each, and for each unknown that is not bound
+    /// the times it is in each.
+    fn recount(inf: &Infer) {
+        let mut times: Vec<Vec<(u32, u32)>> = vec![Vec::new(); inf.vars.len()];
+        for (id, watched) in inf.watched.iter().enumerate() {
+            let (mut parts, mut open) = (0, Vec::new());
+            inf.count(&watched.ty, usize::MAX, &mut parts, &mut open);
+            assert_eq!(watched.parts, parts, "the parts of {id}");
+            assert!(parts <= MAX_PARTS);
+            open.sort_unstable();
+            for v in open {
+                match times[v as usize].last_mut() {
+                    Some((last, n)) if *last == id as u32 => *n += 1,
+                    _ => times[v as usize].push((id as u32, 1)),
+                }
+            }
+        }
+        for (v, bound) in inf.vars.iter().enumerate() {
+            if bound.is_some() {
+                continue;
+            }
+            // A type may be in the list more than once.
+            let mut kept: Vec<(u32, u32)> = Vec::new();
+            let mut all = inf.holders(v as u32);
+            all.sort_unstable();
+            for (id, n) in all {
+                match kept.last_mut() {
+                    Some((last, sum)) if *last == id => *sum += n,
+                    _ => kept.push((id, n)),
+                }
+            }
+            assert_eq!(kept, times[v], "the types that {v} is in");
+        }
+    }
+
+    /// Regression: an unknown that was bound to another unknown had its
+    /// list of types copied to that one, and kept. A thousand places with
+    /// an unknown that is bound to the next a thousand times were a
+    /// million entries, and 2 GB for a hundred lines of a program.
+    #[test]
+    fn an_unknown_bound_to_an_unknown_costs_one_step() {
+        const PLACES: usize = 1000;
+        const BOUND: usize = 1000;
+        let mut inf = Infer::default();
+        let first = inf.fresh();
+        for place in 0..PLACES {
+            let ty = Ty::Tuple(vec![first.clone(), Ty::Int, first.clone()]);
+            let (parts, open) = inf.measure(&ty);
+            inf.watch(ty, parts, &open, place as u32);
+        }
+        let before = entries(&inf);
+        let mut last = first.clone();
+        for _ in 0..BOUND {
+            let next = inf.fresh();
+            assert!(inf.unify(&last, &next));
+            last = next;
+        }
+        // The note that one is the other, and the type that is watched
+        // for what the one stands for, with its entry.
+        assert_eq!(entries(&inf) - before, 3 * BOUND);
+        recount(&inf);
+
+        // A unification that binds the last one and fails leaves nothing.
+        let more = inf.fresh();
+        let was = state(&inf);
+        let left = Ty::Tuple(vec![last.clone(), more.clone(), Ty::Int]);
+        let right = Ty::Tuple(vec![more.clone(), Ty::List(Box::new(Ty::Int)), Ty::Str]);
+        assert!(!inf.unify(&left, &right));
+        assert!(state(&inf) == was);
+
+        // The places are those of the last one: each has it twice.
+        let pair = Ty::Tuple(vec![Ty::Int, more.clone()]);
+        assert!(inf.unify(&last, &pair));
+        assert!(inf.watched[..PLACES].iter().all(|w| w.parts == 8));
+        recount(&inf);
+        // And of what is in the type it is bound to.
+        let wide = Ty::Tuple(vec![Ty::Int; 99]);
+        assert!(inf.unify(&more, &wide));
+        assert!(inf.watched[..PLACES].iter().all(|w| w.parts == 2 + 2 * 102));
+        recount(&inf);
+
+        // Too large through unknowns that are one: all of them are given
+        // up, and the place that is named is the first.
+        let mut inf = Infer::default();
+        let first = inf.fresh();
+        for place in 0..3 {
+            let ty = Ty::Tuple(vec![first.clone(); 4 + place]);
+            let (parts, open) = inf.measure(&ty);
+            inf.watch(ty, parts, &open, place as u32);
+        }
+        let (second, third) = (inf.fresh(), inf.fresh());
+        assert!(inf.unify(&first, &second));
+        assert!(inf.unify(&third, &second));
+        let large = Ty::Tuple(vec![Ty::Int; MAX_PARTS / 4]);
+        assert!(inf.unify(&third, &large));
+        let found = inf.take_too_large();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].place, Some(0));
+        assert_eq!(found[0].size.parts, 1 + 4 * (MAX_PARTS / 4 + 1));
+        for var in [&first, &second, &third] {
+            assert_eq!(inf.shallow(var), Ty::Error);
+            assert!(inf.gave_up(var));
+        }
+        assert_eq!(inf.watched[0].parts, 5);
+        recount(&inf);
+    }
+
+    /// A random type of at most `depth` levels over the unknowns `vars`.
+    fn random(seed: &mut u64, vars: &[Ty], depth: usize) -> Ty {
+        let mut next = |n: u64| {
+            *seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (*seed >> 33) % n
+        };
+        let kind = if depth == 0 { next(4) } else { next(9) };
+        let inner = |seed: &mut u64| random(seed, vars, depth.saturating_sub(1));
+        match kind {
+            0..=2 => vars[next(vars.len() as u64) as usize].clone(),
+            3 => [Ty::Int, Ty::Str, Ty::Bool][next(3) as usize].clone(),
+            4 => Ty::List(Box::new(inner(seed))),
+            5 | 6 => Ty::Tuple(vec![inner(seed), inner(seed)]),
+            7 => Ty::Fn(vec![inner(seed)], Box::new(inner(seed))),
+            _ => adt("Result", vec![inner(seed), inner(seed)]),
+        }
+    }
+
+    /// Random unifications, of unknowns with unknowns more often than not
+    /// and now and then with a type that makes a watched one too large:
+    /// after each, what is kept is what a recount finds, and one that
+    /// fails has changed nothing.
+    #[test]
+    fn what_is_kept_about_watched_types_is_what_a_recount_finds() {
+        let mut seed: u64 = 0x5EED;
+        let mut failed = 0;
+        let mut given_up = 0;
+        for _ in 0..200 {
+            let mut inf = Infer::default();
+            let mut vars: Vec<Ty> = (0..6).map(|_| inf.fresh()).collect();
+            let large = Ty::Tuple(vec![Ty::Int; MAX_PARTS / 3]);
+            for step in 0..60u64 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(step);
+                match (seed >> 40) % 10 {
+                    0..=2 => {
+                        let ty = random(&mut seed, &vars, 2);
+                        let (parts, open) = inf.measure(&ty);
+                        // As the checker does: a type that is too large
+                        // is an error, not a type to watch.
+                        if parts <= MAX_PARTS && !open.is_empty() {
+                            inf.watch(ty, parts, &open, step as u32);
+                        }
+                    }
+                    3 => vars.push(inf.fresh()),
+                    kind => {
+                        let depth = if kind < 7 { 0 } else { 2 };
+                        let a = random(&mut seed, &vars, depth);
+                        let b = match (seed >> 50) % 6 {
+                            0 => large.clone(),
+                            1 => Ty::Tuple(vec![large.clone(), random(&mut seed, &vars, 1)]),
+                            _ => random(&mut seed, &vars, depth),
+                        };
+                        let was = state(&inf);
+                        if !inf.unify(&a, &b) {
+                            failed += 1;
+                            assert_eq!(state(&inf), was);
+                        }
+                        given_up += inf.take_too_large().len();
+                    }
+                }
+                recount(&inf);
+            }
+            // Written out, the watched types are the same with the long
+            // ways between unknowns cut short.
+            let before: Vec<Ty> = inf.watched.iter().map(|w| inf.zonk(&w.ty)).collect();
+            inf.shorten();
+            let after: Vec<Ty> = inf.watched.iter().map(|w| inf.zonk(&w.ty)).collect();
+            assert_eq!(before, after);
+        }
+        // Both happen often enough to be tested.
+        assert!(failed > 2000 && given_up > 40, "{failed} {given_up}");
+    }
+
+    /// An unknown that is given up for the size of what it would stand for
+    /// takes the unknowns of that with it, and a failed unification gives
+    /// them back.
+    #[test]
+    fn what_is_given_up_takes_its_unknowns_with_it() {
+        let mut inf = Infer::default();
+        let (f, result, other) = (inf.fresh(), inf.fresh(), inf.fresh());
+        let large = Ty::Tuple(vec![Ty::Int; MAX_PARTS]);
+        let call = Ty::Fn(vec![large.clone()], Box::new(result.clone()));
+        let was = state(&inf);
+        assert!(!inf.unify(
+            &Ty::Tuple(vec![f.clone(), Ty::Int]),
+            &Ty::Tuple(vec![call.clone(), Ty::Str])
+        ));
+        assert_eq!(state(&inf), was);
+        assert!(!inf.gave_up(&f) && !inf.gave_up(&result));
+
+        assert!(inf.unify(&f, &call));
+        assert_eq!(inf.take_too_large().len(), 1);
+        assert!(inf.gave_up(&f) && inf.gave_up(&result) && !inf.gave_up(&other));
+        assert_eq!(inf.shallow(&result), Ty::Error);
+        assert!(!inf.has_unbound(&call));
+        // An unknown that is bound to one that was given up is one too.
+        assert!(inf.unify(&other, &result));
+        assert_eq!(inf.shallow(&other), Ty::Error);
+    }
+
+    /// Two long types are shown where they differ, and one where it is
+    /// not known.
+    #[test]
+    fn long_types_are_shown_at_the_place_that_matters() {
+        let mut inf = Infer::default();
+        let ints = |n: usize, last: Ty| {
+            let mut items = vec![Ty::Int; n];
+            items.push(last);
+            Ty::Tuple(items)
+        };
+        // Short: in full, as they are written.
+        let (a, b) = (ints(60, Ty::Str), ints(60, Ty::Int));
+        let (left, right, around) = inf.texts(&a, &b);
+        assert_eq!((left, right, around), (a.to_string(), b.to_string(), false));
+
+        // Long: the last of 301 differs.
+        let (a, b) = (ints(300, Ty::Str), ints(300, Ty::Int));
+        let (left, right, around) = inf.texts(&a, &b);
+        assert_eq!(
+            (left.as_str(), right.as_str()),
+            ("(..., Str)", "(..., Int)")
+        );
+        assert!(around);
+
+        // Deep inside, through an unknown that is bound, and past a place
+        // where one of them is not known.
+        let unknown = inf.fresh();
+        let inner = |t: Ty| {
+            let f = Ty::Fn(vec![Ty::Int, t], Box::new(Ty::Bool));
+            adt(
+                "Map",
+                vec![Ty::Str, adt("Option", vec![Ty::List(Box::new(f))])],
+            )
+        };
+        let var = inf.fresh();
+        assert!(inf.unify(&var, &inner(Ty::Float)));
+        let a = Ty::Tuple(vec![
+            unknown.clone(),
+            ints(300, Ty::Int),
+            var.clone(),
+            Ty::Int,
+        ]);
+        let b = Ty::Tuple(vec![Ty::Int, ints(300, Ty::Int), inner(Ty::Str), Ty::Int]);
+        let (left, right, around) = inf.texts(&a, &b);
+        assert_eq!(left, "(..., Map[..., List[fn(..., Float) -> ...]?], ...)");
+        assert_eq!(right, "(..., Map[..., List[fn(..., Str) -> ...]?], ...)");
+        assert!(around);
+        // Nothing but the unknown is different: that is the place.
+        let b = Ty::Tuple(vec![Ty::Int, ints(300, Ty::Int), inner(Ty::Float), Ty::Int]);
+        let (left, right, _) = inf.texts(&a, &b);
+        assert_eq!((left.as_str(), right.as_str()), ("(_, ...)", "(Int, ...)"));
+        // A result, and a function type that is the option's.
+        let f = |r: Ty| {
+            adt(
+                "Option",
+                vec![Ty::Fn(vec![ints(300, Ty::Int)], Box::new(r))],
+            )
+        };
+        let (left, right, _) = inf.texts(&f(Ty::Int), &f(Ty::Unit));
+        assert_eq!(
+            (left.as_str(), right.as_str()),
+            ("(fn(...) -> Int)?", "(fn(...) -> ())?")
+        );
+
+        // Different at the top: the beginning of each.
+        let (left, right, around) = inf.texts(&ints(300, Ty::Int), &Ty::Int);
+        assert_eq!(left, brief(ints(300, Ty::Int).to_string(), SHOWN));
+        assert_eq!((right.as_str(), around), ("Int", false));
+
+        // The first unknown of a long type.
+        let ty = Ty::Tuple(vec![
+            ints(300, Ty::Int),
+            Ty::List(Box::new(unknown)),
+            Ty::Int,
+        ]);
+        let way = inf.first_open(&ty).expect("an unknown");
+        assert_eq!(inf.around(&ty, &way), "(..., List[_], ...)");
+        assert_eq!(inf.first_open(&ints(3, Ty::Int)), None);
     }
 }

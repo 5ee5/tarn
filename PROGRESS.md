@@ -781,3 +781,44 @@ looked at: a function that becomes deep only on its second compiling, frames nea
 the loop that frees: `trees` is 2 to 3% slower than before the small values instead
 of 4 to 5%, the other five programs are unchanged. One attempt; the other half was
 not looked for.
+
+**10,000 generated programs (2026-12-23).** `TARN_FUZZ=250 cargo test --test backends
+generated_programs_run` on 37a6908 (the frame check, `operand_vals` in one pass, the
+runtime of D98): every program the same on the interpreter, native code and native
+code with `TARN_LEAKS=1`, 2,034 s.
+
+**The type-size limit after its review (2026-12-23).** D99. STATE: this entry and its
+code are on the branch `type-limit-review-fixes`, not on `main`. The writer's checks
+and the checks of CLAUDE.md passed; nobody but the writer has read the 2,400 lines,
+and the fresh reviewer that every such change gets has not run. Before merging: read
+the diff (above all `src/check/exhaust.rs`, where a wrong shortcut would accept a
+`match` that is not exhaustive, and the places that no longer report "cannot tell
+what type"), have it reviewed, then merge and run all checks.
+The type arguments of all instances of a program together have at most 2,000,000
+parts (`src/check/instances.rs`, SPEC 16): the program of seven type parameters passed
+on in every order is refused in 0.02 s and 12 MB, where it took 11.8 s and 4 GB, and
+the one of eight no longer runs out of memory. Unknowns bound to each other cost one
+step each (`infer.rs`): 0.15 s and 48 MB for the two hundred lines that took 2 GB. A
+call whose result is too large is refused in 0.09 s instead of 70 s. One type that is
+too large is one error in the four ways found to get more (`tests/check.rs`,
+`type_too_large_once`). Long types in a mismatch are shown where they differ
+(`mismatch_long_tuple`, `mismatch_long_types`). A `match` of 48 columns that ends in
+`_` is checked in 0.05 s where 36 columns took 25 s, and what the checker says about a
+`match` is compared with trying every value (`tests/fuzz.rs`,
+`tests/support/matches.rs`). A type nested 9,900 deep takes 193 MB where it took
+3.25 GB. The checker is not slower on `apps/lox/lox.tarn` (median 24.8 ms against
+26.2 ms, 1,000 runs each; the 1.5 to 2% of the entry before no longer holds). All
+figures are the writer's.
+
+Known gaps: a type is still copied for every use of the local that has it, and so is
+the text of its hover, so 100 lines of `[a12, ...]` with fifty elements take 5.6 s and
+2.5 GB (55 s before); the cure is to share types. Where a variable, a parameter or a
+field has a type that was refused for its size, a value given to it whose own type is
+not known (`[]`) still gets "cannot tell what type this has" as a second error, as
+after any other error in a type. A `Map` of exactly 10,000 parts cannot exist at all,
+however it is made: the type needs its `text`, and `Map.text` holds a type of one part
+more, so the largest map has 9,999. Exhaustiveness is still exponential where the
+constructors of a column leave different arms. Where the limit on all instances is
+met, the place named is the one that was counted when the sum went over. The tests
+against the minute-long call and the slow `match` are bounds on time, and the bounds
+on memory work on Linux only.

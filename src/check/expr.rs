@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::body::{Body, DeferredOp, Why};
+use super::body::{AROUND, Body, DeferredOp, Why};
 use super::exhaust::Space;
 use super::large::{Large, text};
 use super::{Head, plural};
@@ -28,7 +28,17 @@ impl Body<'_, '_> {
             _ => false,
         };
         if !seen {
+            let known = !h.ty.is_error();
             h.ty = self.fit(h.ty, e.span, Large::Expr);
+            // An expression without a type for the size of it gives none
+            // to what was expected of it either: what is made of a type
+            // that was reported is not reported as well.
+            if known
+                && h.ty.is_error()
+                && let Some(hint) = hint
+            {
+                self.inf.lose_all(hint);
+            }
         }
         h
     }
@@ -337,7 +347,7 @@ impl Body<'_, '_> {
                     self.is_never(&l.ty) || self.is_never(&r.ty) || self.inf.unify(&l.ty, &r.ty);
                 if !ok {
                     let (a, b) = (self.inf.zonk(&l.ty), self.inf.zonk(&r.ty));
-                    let (left, right) = (text(&a), text(&b));
+                    let (left, right, around) = self.inf.texts(&a, &b);
                     let mut d =
                         Diagnostic::error(span, format!("cannot compare `{left}` with `{right}`"))
                             .label(format!("`{left}` on the left, `{right}` on the right"))
@@ -345,6 +355,9 @@ impl Body<'_, '_> {
                                 "both sides of `{}` must have the same type",
                                 op.symbol()
                             ));
+                    if around {
+                        d = d.note(AROUND);
+                    }
                     let inner = |t: &Ty| match t {
                         Ty::Adt(id, _, args) if Some(*id) == self.cx.program.lang.option => {
                             args.first().cloned()
@@ -394,15 +407,15 @@ impl Body<'_, '_> {
         }
         if !self.inf.unify(&lt, &rt) {
             let (a, b) = (self.inf.zonk(&lt), self.inf.zonk(&rt));
+            let (left, right, around) = self.inf.texts(&a, &b);
             let mut d = Diagnostic::error(
                 span,
                 format!("`{}` needs two values of the same type", op.symbol()),
             )
-            .label(format!(
-                "`{}` on the left, `{}` on the right",
-                text(&a),
-                text(&b)
-            ));
+            .label(format!("`{left}` on the left, `{right}` on the right"));
+            if around {
+                d = d.note(AROUND);
+            }
             if matches!((&a, &b), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
                 d = d
                     .note("numbers are never converted automatically")
@@ -954,19 +967,23 @@ impl Body<'_, '_> {
                 .help("pass a struct or a list instead"),
             );
         }
+        // The type that would have said what the parameters are was given
+        // up for its size (SPEC 16): they are not asked for.
+        let lost = hint.is_some_and(|h| self.inf.gave_up(h));
         let mut ptys = Vec::new();
         for (i, p) in params.iter().enumerate() {
             ptys.push(match (&p.ty, &expected) {
                 (Some(t), _) => self.ty(t),
                 // What is expected may be larger than a type may be.
                 (None, Some((ps, _))) => self.fit(ps[i].clone(), p.name.span, Large::Param),
-                (None, None) if wrong_count => Ty::Error,
+                (None, None) if wrong_count || lost => Ty::Error,
                 (None, None) => self.inf.fresh(),
             });
         }
         let rty = match (ret, &expected) {
             (Some(t), _) => self.ty(t),
             (None, Some((_, r))) => self.fit(r.clone(), span, Large::Result),
+            (None, None) if lost => Ty::Error,
             (None, None) => self.inf.fresh(),
         };
         let module = self.m;

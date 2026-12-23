@@ -1,6 +1,6 @@
 // `spread` is checked once, with `T` as one part, and nothing in it is
 // large. In the instance that `main` needs, `T` is a type of 585 parts and
-// `c` one of 42193 (SPEC 16).
+// `c` one of 42133 (SPEC 16).
 fn spread[T](x: T) -> Int {
   let a = (x, x, x, x, x, x, x, x)
   let b = (a, a, a)

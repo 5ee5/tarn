@@ -16,12 +16,19 @@
 //!
 //! Finite is not few. What the declarations without type parameters need,
 //! and what that needs in turn, is counted here, and a program with too
-//! many instances or too large a one is refused as well. Too large is also
-//! an instance in which a type has more parts than a type may have: the
-//! body of `fn f[T](x: T)` was checked with `T` as one part, and a tuple of
-//! a thousand `x` in it is a thousand times the size of what `T` is.
+//! many instances, too large a one or too much in all of them together is
+//! refused as well. Too large is also an instance in which a type has more
+//! parts than a type may have: the body of `fn f[T](x: T)` was checked with
+//! `T` as one part, and a tuple of a thousand `x` in it is a thousand times
+//! the size of what `T` is.
+//!
+//! The counting itself must not be what a program is too much for. The
+//! type arguments of the instances are not written out for it: a type that
+//! stands for a type parameter is held once however many instances have it
+//! (`Types`), and an instance is a list of numbers.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 use super::Checker;
 use super::infer::parts_with;
@@ -36,6 +43,93 @@ pub const MAX_INSTANCES: usize = 100_000;
 /// The most parts the type arguments of one instance may have together.
 /// `(Int, List[Str])` has four: the tuple, `Int`, the list and `Str`.
 pub const MAX_PARTS: usize = 10_000;
+/// The most parts the type arguments of all instances of a program may
+/// have together. The two limits above allow a thousand times as many,
+/// which no compiler holds: seven type parameters that are passed on in
+/// every order, with seven types of a thousand parts, are 5,040 instances
+/// and 36 million parts from twenty lines.
+pub const MAX_TOTAL_PARTS: usize = 2_000_000;
+
+/// The types that stand for type parameters in the instances of a program,
+/// each of them held once and known by its number: `(Int, Int)` is one
+/// type however many instances have it, and inside however many types. So
+/// what the instances of a program take here is what they have that is
+/// different, not the sum of what they are written as.
+#[derive(Default)]
+struct Types {
+    shapes: Vec<Shape>,
+    /// The number of parts of each.
+    parts: Vec<usize>,
+    numbers: HashMap<Shape, u32>,
+}
+
+/// A type, with numbers for the types inside it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Shape {
+    /// A type that has no types inside it.
+    Plain(Ty),
+    List(u32),
+    Tuple(Vec<u32>),
+    Fn(Vec<u32>, u32),
+    Adt(AdtId, Rc<str>, Vec<u32>),
+}
+
+impl Types {
+    /// The number of `ty` with the types `args` in place of its type
+    /// parameters: what `Ty::subst` makes, without making it.
+    fn with(&mut self, ty: &Ty, args: &[u32]) -> u32 {
+        let mut parts = 1;
+        let mut inner = |types: &mut Types, t: &Ty| {
+            let number = types.with(t, args);
+            parts += types.parts[number as usize];
+            number
+        };
+        let shape = match ty {
+            Ty::Param(i, _) => match args.get(*i as usize) {
+                Some(number) => return *number,
+                None => Shape::Plain(ty.clone()),
+            },
+            Ty::List(t) => Shape::List(inner(self, t)),
+            Ty::Tuple(ts) => Shape::Tuple(ts.iter().map(|t| inner(self, t)).collect()),
+            Ty::Fn(ps, r) => {
+                let ps = ps.iter().map(|t| inner(self, t)).collect();
+                Shape::Fn(ps, inner(self, r))
+            }
+            Ty::Adt(id, name, ts) => {
+                let ts = ts.iter().map(|t| inner(self, t)).collect();
+                Shape::Adt(*id, name.clone(), ts)
+            }
+            _ => Shape::Plain(ty.clone()),
+        };
+        if let Some(number) = self.numbers.get(&shape) {
+            return *number;
+        }
+        let number = self.shapes.len() as u32;
+        self.shapes.push(shape.clone());
+        self.parts.push(parts);
+        self.numbers.insert(shape, number);
+        number
+    }
+
+    /// The type with a number, written out.
+    fn ty(&self, number: u32) -> Ty {
+        let all = |numbers: &[u32]| numbers.iter().map(|n| self.ty(*n)).collect();
+        match &self.shapes[number as usize] {
+            Shape::Plain(ty) => ty.clone(),
+            Shape::List(t) => Ty::List(Box::new(self.ty(*t))),
+            Shape::Tuple(ts) => Ty::Tuple(all(ts)),
+            Shape::Fn(ps, r) => Ty::Fn(all(ps), Box::new(self.ty(*r))),
+            Shape::Adt(id, name, ts) => Ty::Adt(*id, name.clone(), all(ts)),
+        }
+    }
+}
+
+/// An instance on the way to a place that is reported: its type arguments
+/// are written out where they are few enough to be shown.
+type Step = (Owner, Option<Vec<Ty>>);
+
+/// The most parts that the type arguments of an instance are shown with.
+const SHOWN_PARTS: usize = 60;
 
 /// What has type parameters: a function (a lambda has those of the function
 /// it is written in) or a struct or enum.
@@ -117,6 +211,18 @@ struct Graph<'p> {
     /// not, the types inside the argument are not needed for its sake;
     /// the argument still tells one instance of the type from another.
     described: Vec<Vec<bool>>,
+}
+
+/// Why an instance cannot be made (SPEC 16).
+#[derive(Clone, Copy)]
+enum Too {
+    /// Its type arguments have too many parts.
+    Large,
+    /// It is one instance too many.
+    Many,
+    /// With it, the type arguments of all instances have too many parts:
+    /// its own have this many.
+    Much(usize),
 }
 
 /// One fault: a place where a type argument grows on the way round.
@@ -241,14 +347,16 @@ fn adts_in(ty: &Ty, out: &mut Vec<AdtId>) {
 /// Calls `f` with every struct or enum type that a description of `ty`
 /// needs one of, and its arguments: what the native backend's `desc` goes
 /// through. `seen` holds the types this was done for before, so that a type
-/// nested a thousand deep is not walked a thousand times.
-fn each_described(
-    ty: &Ty,
+/// nested a thousand deep is not walked a thousand times. It holds them
+/// where they are in the program: a copy of each, at every level of a
+/// type that is nested ten thousand deep, is fifty million parts.
+fn each_described<'p>(
+    ty: &'p Ty,
     described: &[Vec<bool>],
-    seen: &mut HashSet<Ty>,
+    seen: &mut HashSet<&'p Ty>,
     f: &mut dyn FnMut(AdtId, &[Ty]),
 ) {
-    if !matches!(ty, Ty::List(_) | Ty::Tuple(_) | Ty::Adt(..)) || !seen.insert(ty.clone()) {
+    if !matches!(ty, Ty::List(_) | Ty::Tuple(_) | Ty::Adt(..)) || !seen.insert(ty) {
         return;
     }
     match ty {
@@ -478,11 +586,11 @@ impl<'p> Graph<'p> {
         for (index, f) in program.fns.iter().enumerate() {
             let first = self.sites.len();
             let user = Owner::Fn(FnId(index as u32));
-            let mut seen: HashSet<Ty> = HashSet::new();
+            let mut seen: HashSet<&'p Ty> = HashSet::new();
             let mut sites = Vec::new();
             let params = f.type_params.len();
             let (mut largest, mut room) = (Vec::new(), Vec::new());
-            let mut hold = |ty: &Ty, span: Span, sites: &mut Vec<Site>| {
+            let mut hold = |ty: &'p Ty, span: Span, sites: &mut Vec<Site>| {
                 each_described(ty, &described, &mut seen, &mut |id, args| {
                     if !args.is_empty() {
                         sites.push(Site {
@@ -554,7 +662,7 @@ impl<'p> Graph<'p> {
             let first = self.sites.len();
             let id = AdtId(index as u32);
             let user = Owner::Adt(id);
-            let mut seen: HashSet<Ty> = HashSet::new();
+            let mut seen: HashSet<&'p Ty> = HashSet::new();
             let (mut largest, mut room) = (Vec::new(), Vec::new());
             for (ty, span) in fields(adt) {
                 let params = adt.type_params.len();
@@ -951,17 +1059,20 @@ impl<'p> Graph<'p> {
     }
 
     /// Counts the instances that the declarations without type parameters
-    /// need, and reports the first that is one too many or too large
-    /// (SPEC 16). Called only when the instances are finitely many.
+    /// need, and reports the first that is one too many or too large, or
+    /// with which they are too much together (SPEC 16). Called only when
+    /// the instances are finitely many.
     fn too_much(&self, cx: &Checker) -> Option<Diagnostic> {
         struct Instance {
             owner: Owner,
-            args: Vec<Ty>,
+            /// The numbers of the type arguments.
+            args: Rc<[u32]>,
             /// The instance that needs this one, and the place where it
             /// does.
             from: Option<(usize, Span)>,
         }
         let program = self.program;
+        let mut types = Types::default();
         let mut made: Vec<Instance> = Vec::new();
         let roots = (0..program.fns.len())
             .map(|i| Owner::Fn(FnId(i as u32)))
@@ -970,20 +1081,26 @@ impl<'p> Graph<'p> {
             if self.params(owner).is_empty() && !self.sites_of(owner).is_empty() {
                 made.push(Instance {
                     owner,
-                    args: Vec::new(),
+                    args: Rc::from([]),
                     from: None,
                 });
             }
         }
-        let mut seen: HashSet<(Owner, Vec<Ty>)> = HashSet::new();
+        let mut seen: HashSet<(Owner, Rc<[u32]>)> = HashSet::new();
         let mut count = 0;
+        // The parts of the type arguments of all instances so far.
+        let mut total = 0;
         let mut at = 0;
         // The way to an instance, from a declaration without parameters.
-        let way_to = |made: &[Instance], at: usize| {
-            let mut way = Vec::new();
+        let way_to = |types: &Types, made: &[Instance], at: usize| {
+            let mut way: Vec<Step> = Vec::new();
             let mut back = Some(at);
             while let Some(i) = back {
-                way.push((made[i].owner, made[i].args.clone()));
+                let args = &made[i].args;
+                let parts: usize = args.iter().map(|n| types.parts[*n as usize]).sum();
+                let shown = parts <= SHOWN_PARTS;
+                let args = shown.then(|| args.iter().map(|n| types.ty(*n)).collect());
+                way.push((made[i].owner, args));
                 back = made[i].from.map(|(i, _)| i);
             }
             way.reverse();
@@ -992,14 +1109,8 @@ impl<'p> Graph<'p> {
         while at < made.len() {
             // The parts of each type argument: no more than `MAX_PARTS`
             // together, or the instance would not have been made.
-            let sizes: Vec<usize> = made[at]
-                .args
-                .iter()
-                .map(|t| {
-                    let mut n = 0;
-                    count_parts(t, MAX_PARTS, &mut n);
-                    n
-                })
+            let sizes: Vec<usize> = (made[at].args.iter())
+                .map(|n| types.parts[*n as usize])
                 .collect();
             for s in self.sites_of(made[at].owner) {
                 let site = &self.sites[s];
@@ -1010,15 +1121,22 @@ impl<'p> Graph<'p> {
                 for t in &site.args {
                     parts_with(t, &sizes, MAX_PARTS, &mut parts);
                 }
-                let too_large = parts > MAX_PARTS;
-                if !too_large {
-                    let args: Vec<Ty> = site.args.iter().map(|t| t.subst(&made[at].args)).collect();
+                let mut too = Too::Large;
+                if parts <= MAX_PARTS {
+                    let args: Rc<[u32]> = (site.args.iter())
+                        .map(|t| types.with(t, &made[at].args))
+                        .collect();
                     let key = (site.used, args);
                     if seen.contains(&key) {
                         continue;
                     }
                     count += 1;
-                    if count <= MAX_INSTANCES {
+                    total += parts;
+                    too = if count > MAX_INSTANCES {
+                        Too::Many
+                    } else if total > MAX_TOTAL_PARTS {
+                        Too::Much(parts)
+                    } else {
                         made.push(Instance {
                             owner: key.0,
                             args: key.1.clone(),
@@ -1026,10 +1144,10 @@ impl<'p> Graph<'p> {
                         });
                         seen.insert(key);
                         continue;
-                    }
+                    };
                 }
-                let way = way_to(&made, at);
-                return Some(self.report_too_much(cx, site, &way, too_large));
+                let way = way_to(&types, &made, at);
+                return Some(self.report_too_much(cx, site, &way, too));
             }
             // What the instance uses is no larger than it may be. Its own
             // types are looked at after that, so that a type argument that
@@ -1059,7 +1177,7 @@ impl<'p> Graph<'p> {
                         }
                         inner = outer;
                     }
-                    let way = way_to(&made, at);
+                    let way = way_to(&types, &made, at);
                     return Some(self.report_too_wide(cx, grows, parts, &sizes, &way, entered));
                 }
             }
@@ -1076,7 +1194,7 @@ impl<'p> Graph<'p> {
         grows: &Grows,
         parts: usize,
         sizes: &[usize],
-        way: &[(Owner, Vec<Ty>)],
+        way: &[Step],
         entered: Option<Span>,
     ) -> Diagnostic {
         let message = match (entered, grows.of) {
@@ -1123,16 +1241,13 @@ impl<'p> Graph<'p> {
 
     /// How it came to an instance: the first `most` steps of the way, while
     /// they can be read, and the number of steps that are left out.
-    fn story(&self, cx: &Checker, way: &[(Owner, Vec<Ty>)], most: usize) -> (String, usize) {
+    fn story(&self, cx: &Checker, way: &[Step], most: usize) -> (String, usize) {
         let named: Vec<String> = way
             .iter()
             .filter(|(owner, _)| !self.is_lambda(*owner))
-            .map(|(owner, args)| {
-                if larger_than(args, 60) {
-                    format!("{}[...]", self.name(*owner))
-                } else {
-                    brief(self.show(cx, *owner, args, &[]), 60)
-                }
+            .map(|(owner, args)| match args {
+                None => format!("{}[...]", self.name(*owner)),
+                Some(args) => brief(self.show(cx, *owner, args, &[]), 60),
             })
             .collect();
         let told = named.len().min(most);
@@ -1148,32 +1263,36 @@ impl<'p> Graph<'p> {
         (story, named.len() - told)
     }
 
-    fn report_too_much(
-        &self,
-        cx: &Checker,
-        site: &Site,
-        way: &[(Owner, Vec<Ty>)],
-        too_large: bool,
-    ) -> Diagnostic {
+    fn report_too_much(&self, cx: &Checker, site: &Site, way: &[Step], too: Too) -> Diagnostic {
         let used = if self.is_lambda(site.used) {
             "a lambda".to_string()
         } else {
             format!("`{}`", self.name(site.used))
         };
-        let mut d = if too_large {
-            Diagnostic::error(
+        let too_large = matches!(too, Too::Large);
+        let mut d = match too {
+            Too::Large => Diagnostic::error(
                 site.span,
                 format!("the type arguments of {used} get too large here"),
             )
-            .label(format!("more than {MAX_PARTS} parts"))
-        } else {
-            Diagnostic::error(
+            .label(format!("more than {MAX_PARTS} parts")),
+            Too::Many => Diagnostic::error(
                 site.span,
                 format!(
                     "this program needs more than {MAX_INSTANCES} instances of generic functions and types"
                 ),
             )
-            .label(format!("one more of {used} is needed here"))
+            .label(format!("one more of {used} is needed here")),
+            Too::Much(parts) => Diagnostic::error(
+                site.span,
+                format!(
+                    "this program needs instances of generic functions and types whose type arguments have more than {MAX_TOTAL_PARTS} parts together"
+                ),
+            )
+            .label(format!(
+                "one more of {used} is needed here, with type arguments of {parts} {}",
+                if parts == 1 { "part" } else { "parts" }
+            )),
         };
         // Where there are too many, the way to one of them says little.
         let (mut story, more) = self.story(cx, way, if too_large { 4 } else { 2 });
@@ -1197,10 +1316,63 @@ impl<'p> Graph<'p> {
         if !story.is_empty() {
             d = d.note(story);
         }
-        d.help(if too_large {
-            "every list of type arguments is compiled as a function of its own, or described as a type of its own, and one this large cannot be; pass a value whose type does not grow at every step, such as a `List`"
-        } else {
-            "every list of type arguments is compiled as a function of its own, or described as a type of its own; let fewer different types reach the generic code"
+        d.help(match too {
+            Too::Large => "every list of type arguments is compiled as a function of its own, or described as a type of its own, and one this large cannot be; pass a value whose type does not grow at every step, such as a `List`",
+            Too::Many => "every list of type arguments is compiled as a function of its own, or described as a type of its own; let fewer different types reach the generic code",
+            Too::Much(_) => "every list of type arguments is compiled as a function of its own, or described as a type of its own, and each type counts as one part and each type inside it as another; let fewer or smaller types reach the generic code",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A type by its number is the type that `Ty::subst` makes, with the
+    /// parts that it has, and it is held once however often it is made.
+    #[test]
+    fn a_type_is_held_once_and_is_what_it_was() {
+        let param = |i: u32| Ty::Param(i, "T".into());
+        let adt = |args: Vec<Ty>| Ty::Adt(AdtId(3), "Both".into(), args);
+        let written = [
+            Ty::Tuple(vec![param(0), Ty::Int, param(1)]),
+            Ty::List(Box::new(Ty::Fn(
+                vec![param(1), Ty::Str],
+                Box::new(param(0)),
+            ))),
+            adt(vec![
+                adt(vec![param(0), param(0)]),
+                Ty::Tuple(vec![param(1)]),
+            ]),
+            Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
+            param(0),
+            // A parameter that there is no argument for stays what it is.
+            Ty::List(Box::new(param(2))),
+        ];
+        let mut types = Types::default();
+        let mut args = vec![Ty::Int, Ty::List(Box::new(Ty::Str))];
+        let mut numbers = vec![types.with(&args[0], &[]), types.with(&args[1], &[])];
+        // Each round uses the types of the round before as arguments.
+        for round in 0..6 {
+            let before = types.shapes.len();
+            let made: Vec<Ty> = written.iter().map(|t| t.subst(&args)).collect();
+            let made_numbers: Vec<u32> = written.iter().map(|t| types.with(t, &numbers)).collect();
+            for (ty, number) in made.iter().zip(&made_numbers) {
+                assert_eq!(types.ty(*number), *ty);
+                let mut parts = 0;
+                count_parts(ty, usize::MAX, &mut parts);
+                assert_eq!(types.parts[*number as usize], parts);
+                // The same type again is the same number.
+                assert_eq!(types.with(ty, &[]), *number);
+            }
+            // What is new is what is written, not what it is written of:
+            // the parts of the arguments are there already.
+            assert!(types.shapes.len() - before <= 16, "round {round}");
+            args = vec![made[round % 3].clone(), made[(round + 1) % 3].clone()];
+            numbers = vec![made_numbers[round % 3], made_numbers[(round + 1) % 3]];
+        }
+        let mut parts = 0;
+        count_parts(&args[0], usize::MAX, &mut parts);
+        assert!(parts > 500 && types.shapes.len() < 100, "{parts}");
     }
 }

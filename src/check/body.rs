@@ -2,6 +2,7 @@
 //! type inference. Expressions are in `expr.rs`, calls in `call.rs` and
 //! patterns in `pat.rs`.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::exhaust::Space;
@@ -31,6 +32,10 @@ pub(super) enum Why {
     Operand(&'static str),
     Index,
 }
+
+/// The note under two types that are shown where they differ
+/// (`Infer::texts`).
+pub(super) const AROUND: &str = "the types are long: each is shown at the first place where they differ, with `...` for what is beside it";
 
 /// Where to point when a value has the wrong type: at the last expression
 /// of a block, not at the whole block.
@@ -237,7 +242,17 @@ impl<'c, 'a> Body<'c, 'a> {
     }
 
     pub fn is_never(&self, ty: &Ty) -> bool {
-        self.inf.shallow(ty) == Ty::Never
+        *self.inf.head(ty) == Ty::Never
+    }
+
+    /// Whether what is expected is the result type of a function that is
+    /// written too large (SPEC 16). What is made of a type that was
+    /// reported is not reported as well, so what is returned is not asked
+    /// for the types that its result type would have given it. (A type
+    /// that was given up for its size while the body was checked does the
+    /// same where it is met: `Infer::meet_error`.)
+    fn written_too_large(&self, why: &Why) -> bool {
+        matches!(why, Why::Return(Some(s)) if self.cx.large_written.contains(s))
     }
 
     pub fn ty(&mut self, t: &ast::TypeExpr) -> Ty {
@@ -407,6 +422,9 @@ impl<'c, 'a> Body<'c, 'a> {
             if self.inf.has_too_large() {
                 self.too_large_at(value_span(&e));
             }
+            if self.written_too_large(&why) {
+                self.inf.lose_all(&e.ty);
+            }
             return e;
         }
         self.mismatch(value_span(&e), expected, &e.ty, why);
@@ -425,7 +443,7 @@ impl<'c, 'a> Body<'c, 'a> {
         // What is expected need not be the type of anything, and so it
         // may be larger than a type can be.
         let (want, got) = (self.inf.shown(expected), self.inf.shown(found));
-        let (wanted, given) = (text(&want), text(&got));
+        let (wanted, given, around) = self.inf.texts(expected, found);
         let mut d = Diagnostic::error(span, format!("expected `{wanted}`, found `{given}`"))
             .label(format!("this is `{given}`"));
         match why {
@@ -477,6 +495,9 @@ impl<'c, 'a> Body<'c, 'a> {
                 }
             }
             Why::Operand(op) => d = d.note(format!("`{op}` works on `Bool` values")),
+        }
+        if around {
+            d = d.note(AROUND);
         }
         if d.help.is_none()
             && let Some(help) = self.conversion_help(&want, &got)
@@ -1352,6 +1373,7 @@ impl<'c, 'a> Body<'c, 'a> {
             let span = self.cx.program.fns[first.0 as usize].span;
             self.too_large_at(span);
         }
+        self.inf.shorten();
         for (op, ty, span) in std::mem::take(&mut self.deferred) {
             let t = self.inf.zonk(&ty);
             if matches!(t, Ty::Var(_) | Ty::Error) {
@@ -1389,21 +1411,49 @@ impl<'c, 'a> Body<'c, 'a> {
                         .find(|(_, f, l)| f == id && l.0 as usize == i)
                         .map(|h| h.0);
                     if let Some(span) = span {
-                        let shown = self.show(&local.ty);
-                        let example = shown.replace('_', "Int");
+                        // What lies inside an expression that was reported
+                        // for the size of its type is not reported as well
+                        // (SPEC 16).
+                        if self.said_too_large(span) {
+                            for v in open {
+                                self.inf.bind(v, Ty::Error);
+                            }
+                            continue;
+                        }
                         let mut d = Diagnostic::error(
                             span,
                             format!("cannot tell what type `{}` has", local.name),
                         );
-                        d = if shown == "_" {
-                            d.label("nothing says what this is")
-                        } else {
-                            d.label(format!("this is a `{shown}`, where `_` is not known"))
+                        // A type that is long is shown where it is not
+                        // known, and is no example of what to write.
+                        d = match self.inf.whole(&local.ty) {
+                            Some(shown) => {
+                                let example = shown.replace('_', "Int");
+                                d = if shown == "_" {
+                                    d.label("nothing says what this is")
+                                } else {
+                                    d.label(format!("this is a `{shown}`, where `_` is not known"))
+                                };
+                                d.help(format!(
+                                    "write the type, for example `{}: {example}`",
+                                    local.name
+                                ))
+                            }
+                            None => {
+                                let shown = match self.inf.first_open(&local.ty) {
+                                    Some(way) if !self.inf.is_too_large(&local.ty) => {
+                                        self.inf.around(&local.ty, &way)
+                                    }
+                                    _ => self.show(&local.ty),
+                                };
+                                d.label(format!(
+                                    "this is a `{shown}`, where `_` is not known"
+                                ))
+                                .note("the type is long: it is shown at the first place that is not known, with `...` for what is beside it")
+                                .help(format!("write the type after the name `{}`", local.name))
+                            }
                         };
-                        self.cx.err(d.help(format!(
-                            "write the type, for example `{}: {example}`",
-                            local.name
-                        )));
+                        self.cx.err(d);
                         for v in open {
                             self.inf.bind(v, Ty::Error);
                         }
@@ -1418,6 +1468,12 @@ impl<'c, 'a> Body<'c, 'a> {
             let mut reports: Vec<Span> = Vec::new();
             let inf = &mut self.inf;
             let mut fix = |ty: &mut Ty, span: Span, reports: &mut Vec<Span>| {
+                // Most types have no unknown in them when they are made,
+                // and a copy of each of those would be made here for
+                // nothing: of the type of a local at every use of it.
+                if Infer::is_written_out(ty) {
+                    return;
+                }
                 let mut open = Vec::new();
                 inf.unbound(ty, &mut open);
                 if !open.is_empty() {
@@ -1450,18 +1506,24 @@ impl<'c, 'a> Body<'c, 'a> {
             fix(&mut f.ret, f.span, &mut Vec::new());
             f.body = body;
             for span in reports {
+                if self.said_too_large(span) {
+                    continue;
+                }
                 self.cx.err(Diagnostic::error(span, "cannot tell what type this has")
                     .label("the code around it does not decide its type")
                     .help("give a type where the value is created, for example `let xs: List[Int] = []`"));
             }
         }
+        // A local has the same text wherever it is used, and its type is
+        // written out for it once.
+        let mut texts: HashMap<(FnId, LocalId), String> = HashMap::new();
         for (span, f, local) in std::mem::take(&mut self.hovers) {
-            let l = &self.cx.program.fns[f.0 as usize].locals[local.0 as usize];
-            let word = if l.mutable { "var" } else { "let" };
-            self.cx
-                .info
-                .hovers
-                .push((span, format!("{word} {}: {}", l.name, l.ty)));
+            let text = texts.entry((f, local)).or_insert_with(|| {
+                let l = &self.cx.program.fns[f.0 as usize].locals[local.0 as usize];
+                let word = if l.mutable { "var" } else { "let" };
+                format!("{word} {}: {}", l.name, l.ty)
+            });
+            self.cx.info.hovers.push((span, text.clone()));
         }
     }
 

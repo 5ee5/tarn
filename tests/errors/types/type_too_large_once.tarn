@@ -1,0 +1,22 @@
+// One type that is too large is one error (SPEC 16). The parameter `f`
+// would be a function of two arguments of 8191 parts each; it is given
+// up, and with it what would have been known through it: the type of `g`,
+// of `n`, and of the parameters `a` and `b` of the lambda that is passed.
+fn main(w: World) {
+  let a0 = 1
+  let a1 = (a0, a0)
+  let a2 = (a1, a1)
+  let a3 = (a2, a2)
+  let a4 = (a3, a3)
+  let a5 = (a4, a4)
+  let a6 = (a5, a5)
+  let a7 = (a6, a6)
+  let a8 = (a7, a7)
+  let a9 = (a8, a8)
+  let a10 = (a9, a9)
+  let a11 = (a10, a10)
+  let a12 = (a11, a11)
+  let g = fn(f) => f(a12, a12)
+  let n = g(fn(a, b) => 0)
+  w.out.print("{a0}")
+}

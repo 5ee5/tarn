@@ -847,8 +847,14 @@ impl Body<'_, '_> {
         }
         let params: Vec<Ty> = sig.params.iter().map(|p| p.subst(&targs)).collect();
         let ret = sig.ret.subst(&targs);
-        if let Some(h) = hint {
-            // Only a hint: a mismatch is reported by whoever expects `h`.
+        // Only a hint: a mismatch is reported by whoever expects `h`. A
+        // result that is too large (SPEC 16) is not gone through for it:
+        // with unknowns for its type arguments it is small to hold and as
+        // long to compare as to write out, 9,000 times a type of 8,191
+        // parts took a minute. The call gets its error as an expression.
+        if let Some(h) = hint
+            && !self.inf.is_too_large(&ret)
+        {
             self.inf.unify(&ret, h);
             self.too_large_at(span);
         }

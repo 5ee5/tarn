@@ -40,6 +40,28 @@ fn rejects(text: &str, message: &str) {
     );
 }
 
+/// The most memory that this process has had at one time, in MiB, where
+/// the system tells (Linux).
+fn peak_memory() -> Option<usize> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    let kib = line.split_whitespace().nth(1)?.parse::<usize>().ok()?;
+    Some(kib / 1024)
+}
+
+/// Runs `f`, which must not take a gigabyte more than the tests have had
+/// so far: all of them together run in half of one, and each fault that
+/// this is used against took two or more.
+#[track_caller]
+fn in_little_memory<T>(f: impl FnOnce() -> T) -> T {
+    let before = peak_memory();
+    let out = f();
+    if let (Some(before), Some(after)) = (before, peak_memory()) {
+        assert!(after - before < 1024, "{} MiB more", after - before);
+    }
+    out
+}
+
 #[test]
 fn the_standard_library_has_no_errors() {
     accepts("use std.json\nuse std.path\nuse std.args\n\nfn main() {}\n");
@@ -495,6 +517,395 @@ fn deeply_nested_types_are_checked_quickly() {
     let start = std::time::Instant::now();
     accepts(&text);
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+/// SPEC 16: the type arguments of all instances together have at most
+/// 2,000,000 parts. The limits on the number of instances and on the size
+/// of one allow five hundred times as many, and counting them took the
+/// memory of the machine: 4 GB for the first program here, of 547 bytes.
+#[test]
+fn the_type_arguments_of_all_instances_have_a_limit() {
+    let message = "error: this program needs instances of generic functions and types whose type arguments have more than 2000000 parts together";
+    let refused = |text: &str, used: &str| {
+        let start = std::time::Instant::now();
+        let got = errors(text);
+        assert!(got.contains(message), "{got}");
+        assert!(
+            got.contains(&format!(
+                "one more of `{used}` is needed here, with type arguments of "
+            )),
+            "{got}"
+        );
+        assert_eq!(got.matches("error:").count(), 1, "{got}");
+        assert!(got.len() < 2_500, "{} bytes\n{got}", got.len());
+        // A twentieth of a second as it is.
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    };
+
+    // A function that passes its seven arguments on in every order: 5,040
+    // instances, each with seven types of more than a thousand parts.
+    let orders = |k: usize| {
+        let upper: Vec<String> = (0..k).map(|i| format!("T{i}")).collect();
+        let lower: Vec<String> = (0..k).map(|i| format!("x{i}")).collect();
+        let typed: Vec<String> = (0..k).map(|i| format!("x{i}: T{i}")).collect();
+        let mut swapped = lower.clone();
+        swapped.swap(0, 1);
+        let mut turned = lower.clone();
+        turned.rotate_left(1);
+        let given: Vec<String> = (0..k)
+            .map(|i| format!("(a9{})", ", 1".repeat(i + 1)))
+            .collect();
+        format!(
+            "fn p[{}](n: Int, {}) -> Int {{\n  if n == 0 {{\n    return 0\n  }}\n  p(n - 1, {}) + p(n - 1, {})\n}}\n\nfn main() -> Int {{\n{}  p(1, {})\n}}\n",
+            upper.join(", "),
+            typed.join(", "),
+            swapped.join(", "),
+            turned.join(", "),
+            large::doubling(9),
+            given.join(", ")
+        )
+    };
+    accepts(&orders(4));
+    in_little_memory(|| refused(&orders(7), "p"));
+    refused(&orders(8), "p");
+
+    // Two calls at each of seventeen levels, each with a type of its own
+    // that has more than 8,191 parts: 131,071 instances, were they made.
+    let mut tree = String::new();
+    for i in 0..17 {
+        tree += &format!(
+            "fn f{i}[T](x: T) -> Int => f{0}((x, 1)) + f{0}((x, \"\"))\n",
+            i + 1
+        );
+    }
+    tree += &format!(
+        "fn f17[T](x: T) -> Int => 0\n\nfn main() -> Int {{\n{}  f0(a12)\n}}\n",
+        large::doubling(12)
+    );
+    refused(&tree, "f7");
+
+    // Up to the limit and no further: 199 instances with a type of 10,000
+    // parts, and one more with a type of `m`. What the standard library
+    // needs for itself is counted too, so the most that `m` can be is a
+    // little less than 10,000.
+    let ints = |parts: usize| format!("({})", vec!["1"; parts - 1].join(", "));
+    let with = |more: &str| {
+        let mut text = String::new();
+        for i in 0..198 {
+            text += &format!("fn c{i}[T](x: T) -> Int => c{}(x)\n", i + 1);
+        }
+        text + &format!(
+            "fn c198[T](x: T) -> Int => 0\n\nfn one[T](x: T) -> Int => 1\n\nfn two[T](x: T) -> Int => 2\n\nfn main() -> Int {{\n{}  let t = (a12, a9, a8, a7, a3, 1, 2)\n  c0([[t]]) + {more}\n}}\n",
+            large::doubling(12)
+        )
+    };
+    let fits = |more: &str| errors(&with(more)).is_empty();
+    let (mut most, mut over) = (3, 10_000);
+    assert!(fits(&format!("one({})", ints(most))));
+    // Instances are counted in the order in which they are needed, level
+    // by level: the one that is too much is the last of the chain.
+    refused(&with(&format!("one({})", ints(over))), "c198");
+    while most + 1 < over {
+        let middle = (most + over) / 2;
+        if fits(&format!("one({})", ints(middle))) {
+            most = middle;
+        } else {
+            over = middle;
+        }
+    }
+    assert!((9_000..10_000).contains(&most), "{most}");
+    // The same instance twice is one instance, and two are their sum,
+    // whether of one function or of two.
+    let (half, rest) = (most / 2 - 1, most - (most / 2 - 1));
+    accepts(&with(&format!(
+        "one({0}) + one({0}) + one({0})",
+        ints(most)
+    )));
+    for other in ["one", "two"] {
+        accepts(&with(&format!(
+            "one({}) + {other}({})",
+            ints(half),
+            ints(rest)
+        )));
+        refused(
+            &with(&format!(
+                "one({}) + {other}({})",
+                ints(half),
+                ints(rest + 1)
+            )),
+            "c198",
+        );
+    }
+
+    // Many small ones are no more than they were: 65,536 instances of
+    // fifteen parts, and with one parameter more, too many instances.
+    let bits = |k: usize| {
+        let names: Vec<String> = (0..k).map(|i| format!("x{i}")).collect();
+        let params: Vec<String> = (0..k).map(|i| format!("T{i}")).collect();
+        let typed: Vec<String> = (0..k).map(|i| format!("x{i}: T{i}")).collect();
+        let passed = names[..k - 1].join(", ");
+        format!(
+            "fn bits[{}](n: Int, {}) -> Int {{\n  if n == 0 {{\n    return 0\n  }}\n  bits(n - 1, 1, {passed}) + bits(n - 1, \"s\", {passed})\n}}\n\nfn main() -> Int => bits(2, {})\n",
+            params.join(", "),
+            typed.join(", "),
+            vec!["true"; k].join(", ")
+        )
+    };
+    accepts(&bits(15));
+    rejects(
+        &bits(17),
+        "this program needs more than 100000 instances of generic functions and types",
+    );
+}
+
+/// SPEC 16: a type that is too large is reported once, and what is made of
+/// it or would have been known through it is not reported as well. Each of
+/// these had more errors than one: that a type cannot be told, where it
+/// could not be told because the one that was reported was given up.
+#[test]
+fn a_type_that_is_too_large_is_one_error() {
+    let one = |name: &str, text: &str, message: &str| {
+        let got = errors(text);
+        assert!(got.contains(message), "{name}:\n{got}");
+        assert_eq!(got.matches("error:").count(), 1, "{name}:\n{got}");
+        assert!(!got.contains("cannot tell"), "{name}:\n{got}");
+    };
+    let main = |n: usize, body: &str| format!("fn main() {{\n{}{body}}}\n", large::doubling(n));
+    // The type of `f` would be a function of two arguments of 8,191 parts.
+    one(
+        "a lambda whose parameter is a function",
+        &main(
+            12,
+            "  let g = fn(f) => f(a12, a12)\n  let n = g(fn(a, b) => 0)\n",
+        ),
+        "error: a type gets too large here",
+    );
+    one(
+        "a lambda that is called at once",
+        &main(12, "  let n = (fn(f) => f(a12, a12))(fn(a, b) => 0)\n"),
+        "too large",
+    );
+    let wide = |n: usize| format!("({})", vec!["1"; n].join(", "));
+    one(
+        "a field that is larger than what it is given",
+        &format!(
+            "struct D[T] {{\n  x: (T, T)\n}}\n\nfn main() {{\n  let u = {}\n  let d = D(x: (u, u))\n}}\n",
+            wide(4_999)
+        ),
+        "error: the type of this expression is too large",
+    );
+    let written = format!("List[({})]", vec!["Int"; 9_999].join(", "));
+    one(
+        "a result type that is written",
+        &format!("fn f() -> {written} => []\n\nfn main() {{}}\n"),
+        "error: this type is too large",
+    );
+    one(
+        "a result type that is written, and a return",
+        &format!(
+            "fn f(n: Int) -> {written} {{\n  if n > 0 {{\n    return []\n  }}\n  let xs = []\n  xs\n}}\n\nfn main() {{}}\n"
+        ),
+        "error: this type is too large",
+    );
+    one(
+        "the type of a binding that is written",
+        &format!("fn main() {{\n  let x: {written} = []\n}}\n"),
+        "error: this type is too large",
+    );
+    // The elements of `xs` become known in a call, and are then too much
+    // for the tuple: `None` in what is pushed stays unknown for that.
+    one(
+        "a list whose elements are known later",
+        &main(
+            10,
+            &format!(
+                "  let xs = []\n  let t = ({})\n  xs.push((None, a10, 2))\n",
+                vec!["xs"; 40].join(", ")
+            ),
+        ),
+        "error: the type of this expression is too large",
+    );
+    // Errors that have nothing to do with the size of a type are what
+    // they were, each of them.
+    let got = errors(&main(
+        13,
+        "  let b = []\n  let c = nope(1)\n  let d: Nope = 1\n  let e = None\n",
+    ));
+    for message in [
+        "error: the type of this expression is too large",
+        "error: cannot tell what type `b` has",
+        "error: cannot find `nope`",
+        "error: cannot find type `Nope`",
+        "error: cannot tell what type `e` has",
+    ] {
+        assert_eq!(got.matches(message).count(), 1, "{message}:\n{got}");
+    }
+    assert_eq!(got.matches("error:").count(), 5, "{got}");
+}
+
+/// A call whose result is too large was compared with the type that is
+/// expected of it before either was measured, part by part and with a copy
+/// of both at each: more than a minute for the call of `sink` here.
+#[test]
+fn a_result_that_is_too_large_is_not_compared_with_what_is_expected() {
+    let types = vec!["T"; 9_000].join(", ");
+    let text = format!(
+        "struct B[T] {{\n  v: T\n}}\n\nfn B[T].all(self) -> ({types}) => panic(\"no\")\n\nfn sink[T](b: B[T], y: ({types})) -> Int => 0\n\nfn main() {{\n{}  let b = B(v: a12)\n  let n = sink(b, b.all())\n}}\n",
+        large::doubling(12)
+    );
+    let start = std::time::Instant::now();
+    let got = errors(&text);
+    assert!(
+        got.contains("error: the type of this expression is too large"),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+    // A tenth of a second as it is.
+    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+}
+
+/// An unknown that is bound to another unknown had its list of the types
+/// it is in copied to that one: 2 GB for the two hundred lines here, where
+/// one list is in ten thousand types and its element is bound to ten
+/// thousand unknowns. (What is kept for each is counted in the tests of
+/// `check/infer`.)
+#[test]
+fn unknowns_that_are_bound_to_each_other_are_one_unknown() {
+    let mut text = String::from("fn main() -> Int {\n  let xs = []\n");
+    for i in 0..100 {
+        text += &format!("  let h{i} = [{}]\n", vec!["(xs, 1)"; 100].join(", "));
+    }
+    for i in 0..100 {
+        text += &format!("  let k{i} = [xs[0], {}]\n", vec!["[][0]"; 100].join(", "));
+    }
+    text += "  xs.push(1)\n  xs.len()\n}\n";
+    in_little_memory(|| accepts(&text));
+    // And what cannot be known is still said, once for each place.
+    let got = errors(&text.replace("  xs.push(1)\n", ""));
+    assert_eq!(
+        got.matches("error: cannot tell what type `xs` has").count(),
+        1,
+        "{}",
+        &got[..got.len().min(3000)]
+    );
+}
+
+/// SPEC 16 on what is counted: the result of a function type is a part
+/// also where it is not written, and a message that counts says so.
+#[test]
+fn the_parts_of_a_type_are_told_as_they_are_counted() {
+    let text = format!(
+        "fn main() {{\n{}  let t = (a12, a9, a8, a7, a3, 1, 2)\n  let u = [t]\n  let f = fn(x) {{\n    let y = [u, x]\n  }}\n}}\n",
+        large::doubling(12)
+    );
+    let got = errors(&text);
+    assert!(
+        got.contains("10001 parts, and a type may have 10000"),
+        "{got}"
+    );
+    assert!(
+        got.contains("it is `fn(A) -> ()`, where `A` stands for a type of 9999 parts"),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+    // Written, both are the same type of four parts.
+    accepts("fn f(g: fn(Int, Str)) -> fn(Int, Str) -> () => g\n\nfn main() {}\n");
+}
+
+/// Whether a `match` covers every case is a hard question, and the method
+/// doubles its work with every column it splits where it is unlucky. Three
+/// things that are certain keep it from that in the cases here, which took
+/// from seconds to hours: an arm of `_` leaves nothing to ask, and two
+/// constructors that leave the same arms are asked about once.
+#[test]
+fn a_match_with_many_columns_is_checked_quickly() {
+    const N: usize = 24;
+    // For each `i`, two arms that differ in column `i` and are the same
+    // in column `N + i`.
+    let arms = |last: &[String]| {
+        let mut text = format!(
+            "fn f(t: ({})) -> Int {{\n  match t {{\n",
+            vec!["Bool"; 2 * N].join(", ")
+        );
+        let mut count = 0;
+        for i in 0..N {
+            for b in ["true", "false"] {
+                let mut cells = vec!["_"; 2 * N];
+                cells[i] = b;
+                cells[N + i] = "true";
+                text += &format!("    ({}) => {count}\n", cells.join(", "));
+                count += 1;
+            }
+        }
+        for arm in last {
+            text += &format!("    {arm} => {count}\n");
+            count += 1;
+        }
+        text + "  }\n}\n\nfn main() {}\n"
+    };
+    let row = |first: &str, second: &str| {
+        let mut cells = vec![first; N];
+        cells.extend(vec![second; N]);
+        format!("({})", cells.join(", "))
+    };
+    let start = std::time::Instant::now();
+    // A last arm that takes everything.
+    accepts(&arms(&["_".to_string()]));
+    // No such arm, and nothing is missing.
+    accepts(&arms(&[row("_", "false")]));
+    // One value is missing, and it is named.
+    let got = errors(&arms(&[]));
+    assert!(
+        got.contains("error: this `match` does not cover every case"),
+        "{got}"
+    );
+    let missing = format!("`{}` is not matched", row("true", "false"));
+    assert!(got.contains(&missing), "{got}");
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+    // An arm that is covered by the others together, and none that is.
+    let got = errors(&arms(&[row("_", "true"), "_".to_string()]));
+    assert!(
+        got.contains("error: this arm can never be reached"),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+    // A tenth of a second as it is, for all of them.
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+/// The rule about instances looks for the types that need a description
+/// in every type of a function, and kept a copy of each type it had seen
+/// at every level: of a type that is nested ten thousand deep, fifty
+/// million parts, and 3 GB for these 117 lines.
+#[test]
+fn a_type_that_is_nested_deep_is_looked_at_where_it_is() {
+    let deep = |inner: &str| format!("{}{inner}{}", "List[".repeat(90), "]".repeat(90));
+    let mut text = format!(
+        "fn wrap[T](x: T) -> {} => {}x{}\n\nfn main() {{\n  let a0 = 1\n",
+        deep("T"),
+        "[".repeat(90),
+        "]".repeat(90)
+    );
+    for i in 1..=111 {
+        text += &format!("  let a{i} = wrap(a{})\n", i - 1);
+    }
+    text += "}\n";
+    // A type this deep is not for the stack of a test, where it is gone
+    // through after the checker is done with it.
+    tarn::stack::with_deep_stack(|| {
+        in_little_memory(|| accepts(&text));
+        // `a111` has 9,991 parts, and one more step would be 10,081.
+        let more = text.replace(
+            "  let a111 = wrap(a110)\n",
+            "  let a111 = wrap(wrap(a110))\n",
+        );
+        let got = errors(&more);
+        assert!(
+            got.contains("10081 parts, and a type may have 10000"),
+            "{got}"
+        );
+        assert_eq!(got.matches("error:").count(), 1, "{got}");
+    });
 }
 
 #[test]

@@ -17,7 +17,20 @@
 //!   parameters (`instances.rs`).
 //!
 //! The place gets one error and its type becomes [`Ty::Error`], so that
-//! nothing is built on it and nothing more is said about it.
+//! nothing is built on it and nothing more is said about it. Nor is
+//! anything said about what would have been known through it:
+//!
+//! - an unknown that is given up for the size of what it would stand for
+//!   takes the unknowns of that with it, and so does every type that it
+//!   meets afterwards (`Infer::lose`, `Infer::meet_error`);
+//! - where the type of an expression is refused, the unknowns of the type
+//!   that was expected of it are given up (`Body::expr`), and where the
+//!   result type of a function is written too large, those of what is
+//!   returned (`Body::coerce`);
+//! - a lambda that is passed where a type was given up has parameters and
+//!   a result that are not asked for;
+//! - a type that cannot be told is not an error inside a place that had
+//!   this one (`Body::finish`).
 //!
 //! That bounds the types the checker keeps. It makes others on the way, and
 //! none of those may be a tree of more than the limit either:
@@ -30,7 +43,32 @@
 //! - a type that is only expected, of an argument say, is the type of
 //!   nothing and so of any size. A message shows its beginning
 //!   (`Infer::text`), and it is searched for unknowns without going through
-//!   what an unknown stands for more than once (`Infer::open_in`).
+//!   what an unknown stands for more than once (`Infer::open_in`);
+//! - the result of a call that is too large is not compared with the type
+//!   that is expected of the call (`Body::call_fn`). Everything else that
+//!   is compared has one side that fits: the type of an expression that
+//!   was checked.
+//!
+//! # Types in messages
+//!
+//! A message shows a type as it is written, whole, if that is at most
+//! [`FULL`] characters. A longer one is not written out, and neither is
+//! one that is too large to be:
+//!
+//! - where two types are told apart (`expected ..., found ...`, the two
+//!   sides of an operator), each is shown at the first place where they
+//!   differ, with `...` for the types beside the way to it, and a note
+//!   says so (`Infer::texts`): the beginnings of two long types are the
+//!   same more often than not, and a message that shows the same text
+//!   twice says nothing. If they differ at the top, the beginning of each
+//!   is what tells them apart, and that is shown;
+//! - a type of which a part is not known is shown at the first such part
+//!   (`Infer::first_open`);
+//! - otherwise the first [`SHOWN`] characters are shown, and `...`.
+//!
+//! A text that is cut is never offered as something to write: the help
+//! for a type that cannot be told says where to write it and gives the
+//! type as an example only where it is whole.
 
 use super::Checker;
 use super::infer::{Infer, Size, parts_with};
@@ -56,13 +94,30 @@ pub(super) enum Large {
     Inside,
 }
 
-/// The most characters of a type that a message shows.
+/// A message shows a type in full if it is written with at most this many
+/// characters: twelve lines of a terminal, which is more than a type of an
+/// ordinary program has, a tuple of a hundred numbers included.
+pub(super) const FULL: usize = 1000;
+
+/// The characters that a message shows of a type that is longer than
+/// that, or that cannot be written out at all (SPEC 16).
 pub(super) const SHOWN: usize = 240;
 
-/// A type as it is shown in a message, if nothing in it is unknown. One
-/// that fills lines says no more than its beginning does.
+/// A type as it is shown in a message, if nothing in it is unknown.
 pub(super) fn text(ty: &Ty) -> String {
-    brief(ty.to_string(), SHOWN)
+    cut(ty.to_string())
+}
+
+/// The text of a type as a message shows it: all of it, or its beginning
+/// if it is long. One that fills a screen says no more than its beginning
+/// does, and where two types are compared, the message goes to the place
+/// where they differ instead (`Infer::texts`).
+pub(super) fn cut(text: String) -> String {
+    if text.chars().count() <= FULL {
+        text
+    } else {
+        brief(text, SHOWN)
+    }
 }
 
 /// A text for a message, cut where it gets long.
@@ -117,6 +172,7 @@ impl Checker<'_> {
             let d = self.too_large(span, Large::Written, &size);
             self.err(d);
         }
+        self.large_written.push(span);
         Ty::Error
     }
 }

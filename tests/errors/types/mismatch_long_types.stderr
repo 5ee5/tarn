@@ -1,0 +1,57 @@
+error: expected `(..., Str)`, found `(..., Float)`
+  --> tests/errors/types/mismatch_long_types.tarn:12:10
+   |
+12 |   both = number
+   |          ^^^^^^ this is `(..., Float)`
+note: the variable got its type here
+  --> tests/errors/types/mismatch_long_types.tarn:11:7
+   |
+11 |   var both = text
+   |       ^^^^
+note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it
+
+error: cannot compare `(..., Str)` with `(..., Float)`
+  --> tests/errors/types/mismatch_long_types.tarn:13:6
+   |
+13 |   if text == number {
+   |      ^^^^^^^^^^^^^^ `(..., Str)` on the left, `(..., Float)` on the right
+note: both sides of `==` must have the same type
+note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it
+
+error: expected `(..., List[(..., fn(...) -> List[Str]?)], ...)`, found `(..., List[(..., fn(...) -> List[Int]?)], ...)`
+  --> tests/errors/types/mismatch_long_types.tarn:18:11
+   |
+18 |   other = deep
+   |           ^^^^ this is `(..., List[(..., fn(...) -> List[Int]?)], ...)`
+note: the variable got its type here
+  --> tests/errors/types/mismatch_long_types.tarn:17:7
+   |
+17 |   var other = (a3, [(a3, fn(n: Int, s: Str) => Some([s]))], 0)
+   |       ^^^^^
+note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it
+
+error: `+` needs two values of the same type
+  --> tests/errors/types/mismatch_long_types.tarn:19:13
+   |
+19 |   let sum = text + number
+   |             ^^^^^^^^^^^^^ `(..., Str)` on the left, `(..., Float)` on the right
+note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it
+
+error: expected `((((Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int, Int, Int, Int)), ((Int, Int, Int, Int, Int, Int, Int, Int), (Int, Int, Int, Int, Int,...`, found `Int`
+  --> tests/errors/types/mismatch_long_types.tarn:20:43
+   |
+20 |   let short = if a1 == a1 { text } else { 5 }
+   |                                           ^ this is `Int`
+note: the branches of an `if` have one type; the first is here
+  --> tests/errors/types/mismatch_long_types.tarn:20:29
+   |
+20 |   let short = if a1 == a1 { text } else { 5 }
+   |                             ^^^^
+
+error: cannot tell what type `unknown` has
+  --> tests/errors/types/mismatch_long_types.tarn:21:7
+   |
+21 |   let unknown = (a3, ([], 1), a3)
+   |       ^^^^^^^ this is a `(..., (List[_], ...), ...)`, where `_` is not known
+note: the type is long: it is shown at the first place that is not known, with `...` for what is beside it
+help: write the type after the name `unknown`

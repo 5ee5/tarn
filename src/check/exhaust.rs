@@ -3,6 +3,18 @@
 //! The method is the usual one: a `match` is a matrix with one row of
 //! patterns per arm. The matrix is split by the constructors that appear
 //! in its first column until a row of nothing is reached.
+//!
+//! The question is NP-hard, and the method takes time that doubles with
+//! every column that is split, in the worst case. What is certain is used
+//! to stop early: a row of nothing but `_` and names matches every value
+//! there is, so with such a row nothing is missing and no other row is of
+//! use, whatever the other rows are. A `match` that ends in `_` is
+//! answered at once by that, and one that is split is answered in every
+//! part where an arm has become such a row. And a column is not gone into
+//! twice for the same thing: where two constructors leave the same rows,
+//! as `true` and `false` do under arms that only differ in that column,
+//! what was found for the one that nothing is missing, or that a pattern
+//! is of no use, holds for the other.
 
 use std::rc::Rc;
 
@@ -26,6 +38,58 @@ pub struct Space<'a> {
 }
 
 type Row = Vec<Pat>;
+
+/// Whether a row matches every value: it has `_` or a name in each column.
+fn matches_all(row: &Row) -> bool {
+    row.iter().all(|p| matches!(p, Pat::Wild | Pat::Bind(_)))
+}
+
+/// Whether two patterns match the same values because they are written
+/// the same, but for the names in them.
+fn same(a: &Pat, b: &Pat) -> bool {
+    match (a, b) {
+        (Pat::Wild | Pat::Bind(_), Pat::Wild | Pat::Bind(_)) => true,
+        (Pat::Int(a), Pat::Int(b)) => a == b,
+        (Pat::Str(a), Pat::Str(b)) => a == b,
+        (Pat::Bool(a), Pat::Bool(b)) => a == b,
+        (
+            Pat::Variant {
+                adt: a,
+                variant: v,
+                args: xs,
+            },
+            Pat::Variant {
+                adt: b,
+                variant: w,
+                args: ys,
+            },
+        ) => a == b && v == w && same_row(xs, ys),
+        (Pat::Tuple(xs), Pat::Tuple(ys)) | (Pat::Or(xs), Pat::Or(ys)) => same_row(xs, ys),
+        _ => false,
+    }
+}
+
+fn same_row(a: &[Pat], b: &[Pat]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+}
+
+/// What is left of a question after a constructor was taken for the first
+/// column: the rows, the pattern that is asked about if there is one, and
+/// the types of the columns.
+struct Rest {
+    rows: Vec<Row>,
+    pattern: Row,
+    tys: Vec<Ty>,
+}
+
+impl Rest {
+    fn is(&self, rows: &[Row], pattern: &[Pat], tys: &[Ty]) -> bool {
+        self.rows.len() == rows.len()
+            && same_row(&self.pattern, pattern)
+            && (self.rows.iter().zip(rows)).all(|(a, b)| same_row(a, b))
+            && self.tys == tys
+    }
+}
 
 impl Space<'_> {
     /// A value that no row matches, written as a pattern; `None` if the
@@ -216,6 +280,9 @@ impl Space<'_> {
     }
 
     fn find_missing(&self, rows: &[Row], tys: &[Ty]) -> Option<Vec<String>> {
+        if rows.iter().any(matches_all) {
+            return None;
+        }
         if tys.is_empty() {
             return if rows.is_empty() {
                 Some(Vec::new())
@@ -230,16 +297,28 @@ impl Space<'_> {
             .as_ref()
             .is_some_and(|all| all.iter().all(|c| used.contains(c)));
         if complete {
+            // What was left under the constructor before, where nothing
+            // was missing.
+            let mut covered: Option<Rest> = None;
             for ctor in all.iter().flatten() {
                 let mut sub_tys = self.field_types(ctor, &tys[0]);
                 let n = self.arity(ctor);
                 sub_tys.resize(n, Ty::Error);
                 sub_tys.extend_from_slice(&tys[1..]);
-                if let Some(w) = self.find_missing(&self.specialize(&rows, ctor), &sub_tys) {
+                let sub_rows = self.specialize(&rows, ctor);
+                if (covered.as_ref()).is_some_and(|rest| rest.is(&sub_rows, &[], &sub_tys)) {
+                    continue;
+                }
+                if let Some(w) = self.find_missing(&sub_rows, &sub_tys) {
                     let mut out = vec![self.show(ctor, &w[..n])];
                     out.extend_from_slice(&w[n..]);
                     return Some(out);
                 }
+                covered = Some(Rest {
+                    rows: sub_rows,
+                    pattern: Vec::new(),
+                    tys: sub_tys,
+                });
             }
             return None;
         }
@@ -254,6 +333,9 @@ impl Space<'_> {
     }
 
     fn is_useful(&self, rows: &[Row], v: &[Pat], tys: &[Ty]) -> bool {
+        if rows.iter().any(matches_all) {
+            return false;
+        }
         if v.is_empty() {
             return rows.is_empty();
         }
@@ -265,15 +347,30 @@ impl Space<'_> {
                 self.is_useful(&rows, &r, tys)
             });
         }
-        let with = |ctor: &Ctor| {
+        // What was left under the constructor before, where the pattern
+        // was of no use.
+        let mut useless: Option<Rest> = None;
+        let mut with = |ctor: &Ctor| {
             let n = self.arity(ctor);
             let mut sub_tys = self.field_types(ctor, &tys[0]);
             sub_tys.resize(n, Ty::Error);
             sub_tys.extend_from_slice(&tys[1..]);
-            match self.specialize_row(&v.to_vec(), ctor, n) {
-                Some(r) => self.is_useful(&self.specialize(&rows, ctor), &r, &sub_tys),
-                None => false,
+            let Some(r) = self.specialize_row(&v.to_vec(), ctor, n) else {
+                return false;
+            };
+            let sub_rows = self.specialize(&rows, ctor);
+            if (useless.as_ref()).is_some_and(|rest| rest.is(&sub_rows, &r, &sub_tys)) {
+                return false;
             }
+            let useful = self.is_useful(&sub_rows, &r, &sub_tys);
+            if !useful {
+                useless = Some(Rest {
+                    rows: sub_rows,
+                    pattern: r,
+                    tys: sub_tys,
+                });
+            }
+            useful
         };
         if let Some(ctor) = self.head(&v[0]) {
             return with(&ctor);
@@ -285,7 +382,7 @@ impl Space<'_> {
             // `Result[T, Void]`, and the arm that is asked for cannot be
             // the arm that is refused. Such a pattern counts as reachable.
             Some(all) if !all.is_empty() && all.iter().all(|c| used.contains(c)) => {
-                all.iter().any(with)
+                all.iter().any(&mut with)
             }
             _ => self.is_useful(&self.default_rows(&rows), &v[1..], &tys[1..]),
         }

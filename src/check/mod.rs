@@ -183,6 +183,7 @@ pub fn check(map: &mut SourceMap, path: &str, text: &str, load: Loader) -> Check
         prelude_types: HashMap::new(),
         prelude_values: HashMap::new(),
         info: Info::default(),
+        large_written: Vec::new(),
     };
     cx.run(path, text)
 }
@@ -212,6 +213,9 @@ pub(crate) struct Checker<'a> {
     prelude_types: HashMap<String, TypeDef>,
     prelude_values: HashMap<String, ValueDef>,
     pub info: Info,
+    /// The written types that are too large (SPEC 16), each `Ty::Error`
+    /// where it is used.
+    pub large_written: Vec<Span>,
 }
 
 impl<'a> Checker<'a> {

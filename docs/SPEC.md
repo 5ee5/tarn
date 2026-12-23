@@ -439,7 +439,8 @@ depth known only when it runs keeps it in a type that stays the same, a list or 
 recursive enum.
 
 Finitely many instances can still be more than can be made. Section 16 limits their
-number, the size of their type arguments, and the size of the types in them.
+number, the size of the type arguments of each and of all of them together, and the size
+of the types in them.
 
 ## 6 Statements
 
@@ -1346,24 +1347,32 @@ and so cannot be asked for here.
   together. Deeper nesting is a compile error. String interpolations nest at most 16 deep.
 - A type may have at most 10,000 *parts*, where each type counts as one part and each
   type inside it as another: `(Int, List[Str])` has four, and so has `fn(Int, Str) ->
-  Bool`. This holds for every type in a program, written or inferred (9): the type of
+  Bool`. The result of a function type is a part also where it is not written: `fn(Int,
+  Str)` is `fn(Int, Str) -> ()` and has four as well. This holds for every type in a
+  program, written or inferred (9): the type of
   each expression and each binding, each type argument, and the type of what each
   pattern is matched against. It takes no recursion to get there: of the bindings `let a1
   = (a0, a0)`, `let a2 = (a1, a1)` and so on, the thirteenth has a type of 16,383 parts
   where `a0` is an `Int`. A larger type is a compile error, the same for `check`, `run`
   and `build`, whether or not the code is ever run. It is reported once, at the
   expression, the pattern or the written type that has it: what is made of a type that
-  was reported is not reported as well, nor is what lies inside an expression that was.
+  was reported is not reported as well, nor is what lies inside an expression that was,
+  nor a type that cannot be told (9) because it would have been known through the one
+  that was reported.
   A part of a type that is not known yet counts as one part until it is; where a type
   gets too large only then, the error is at the expression or pattern whose type it is
   and names the place that made the part known, or it is at that place, if the type is
   not that of an expression or a pattern but what a type argument would have to be.
 - A program may need at most 100,000 instances of generic functions and types (5.7), and
-  the type arguments of one instance may have at most 10,000 parts together. What is
-  counted is what the functions, structs and enums without type parameters use, what
-  that uses, and so on, whether or not `main` reaches it; a generic declaration that
-  nothing uses has no instances. More is a compile error, the same for `check`, `run`
-  and `build`.
+  the type arguments of one instance may have at most 10,000 parts together. The type
+  arguments of all instances of a program may have at most 2,000,000 parts together,
+  where a type counts for every instance that has it: two hundred instances with a type
+  of 10,000 parts are as many as there can be, or 100,000 with twenty parts each. What
+  is counted is what the functions, structs and enums without type parameters use, what
+  that uses, and so on, whether or not `main` reaches it, those of the standard library
+  included; a generic declaration that nothing uses has no instances. More is a compile
+  error, the same for `check`, `run` and `build`, at the place that needs the instance
+  that is too large, one too many, or the one with which they are too much together.
 - No type of an instance may have more than 10,000 parts either. The body of a generic
   function and the fields of a generic type are checked once, with each type parameter
   as one part, and they are used with the type arguments in place of the parameters: in
