@@ -1,0 +1,8 @@
+// The system passes a program its name and up to fifteen arguments.
+
+fn main(w: World) {
+  w.out.print("{w.args.len()} arguments")
+  for arg in w.args {
+    w.out.print("[{arg}]")
+  }
+}

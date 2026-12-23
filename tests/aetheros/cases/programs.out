@@ -1,0 +1,16 @@
+by name: code 0, out ["Hello from userspace!\nHello from ext2!"], err [""]
+by path: code 0, out ["3 3 15\n"], err [""]
+sorts: code 0, out ["apple\nfig\npear\n"], err [""]
+options: code 0, out ["pear\napple\n"], err [""]
+an empty argument: code 1, out ["wc: : not found\n"], err [""]
+fails: code 1, out ["cat: /no-such-file: no such file\n"], err [""]
+missing: no-such-program: no such file or directory
+missing directory: /nowhere/cat: no such file or directory
+through a file: /words.txt/cat: not a directory
+a directory: /bin: permission denied
+not a program: /words.txt: not a program
+fifteen: code 0, out ["225 bytes"], err [""]
+sixteen: cat: argument list too long
+long: code 1, out ["275 bytes"], err [""]
+too long: cat: argument list too long
+large: code 0, 340000 bytes, intact true

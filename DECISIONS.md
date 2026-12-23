@@ -440,3 +440,88 @@ The tree-sitter command-line tool is needed only to change the grammar (`tree-si
 generate`, `tree-sitter test` for the 21 corpus cases); it is not installed on this
 machine and was run from a temporary npm install.
 
+**D68. Programs for AetherOS are linked with its C library, compiled from its sources
+at every build.** The task says to build against tinylibc and the system calls, so the
+AetherOS build of the runtime (`runtime/src/os_aetheros.rs`, feature `aetheros`, a
+second library inside `tarn`) has no `syscall` instruction of its own: it is entered at
+`main` from tinylibc's `crt0` and calls `read`, `open`, `spawn_io`, `listdir` and the
+rest. tinylibc is not a product one can install; it exists as sources in the AetherOS
+tree. `tarn build --target aetheros` therefore compiles those sources (`nasm` once and
+`gcc` for each of the seven files, all at the same time, with the flags from AetherOS's
+`xtask`, into the build's temporary directory) rather than carrying a copy that would
+go stale. That is where the time of such a build goes: 0.22 s for a hello world
+against 0.06 s for Linux. The
+sources are found by `--aetheros`, `TARN_AETHEROS` or `../aetheros`. The link is the one
+AetherOS uses for its own programs plus `--gc-sections`. The runtime's `memcpy` and
+friends are weak symbols in this build, since tinylibc has some of them too.
+
+**D69. An AetherOS program brings its memory with it.** The system has no `mmap` or
+`brk`, tinylibc's `malloc` has 256 KiB, and the stack a program gets is 16 KiB. The
+compiler emits a zeroed arena into the program (`tarn_arena`, in `.bss`, so it costs no
+file size); `--memory` sets its size, 64 MiB by default. The runtime puts the stack at
+its top (a quarter, at most 8 MiB) and hands out the rest in page runs: a list of free
+runs in address order, first fit, neighbours merged on free. The kernel maps and zeroes
+the whole arena when the program starts, which for 64 MiB is not noticeable in the tests
+(129 programs start in 11 s) but does mean that memory is taken whether used or not.
+
+Three things in the allocator changed because a fixed arena does not forgive what
+address space on Linux hides, and all three are now the same code on both systems:
+
+- A large object used to be mapped with 256 KiB to spare, so that it could start at a
+  chunk boundary where its header was looked for. It now starts 8 bytes into its own
+  pages, after its length, and is recognised by its address (8 more than a multiple of
+  16, which no block of a chunk is). It takes the pages it needs and nothing else, and
+  on Linux freeing it is one system call instead of two. Blocks are therefore aligned to
+  8, not 16; nothing needed 16.
+- Chunks (one size of block each) are 64 KiB on AetherOS instead of 256 KiB, and blocks
+  above 8 KiB get pages of their own: a program that uses twenty sizes of small object
+  should not have 5 MiB of its arena tied up in mostly empty chunks.
+- Chunks are never given back, large objects come and go. On AetherOS chunks are taken
+  from the top of the arena and large objects from the bottom, so that chunks do not end
+  up between large objects and cut the free memory into pieces.
+
+Found by `tests/aetheros/cases/memory.tarn`, which allocates 2 GiB through a 16 MiB
+arena; before these changes it ran out of memory, each time for one of these reasons.
+
+**D70. Time on AetherOS is the time-stamp counter.** There is no system call for the
+time (the kernel reads the clock chip at boot and keeps it to itself). `Clock.now_ms`
+counts from the start of the program with `rdtsc`, which user programs may execute, and
+learns the counter's speed from a 32 ms sleep on first use. SPEC already said that the
+clock there counts from program start; the alternative, a clock that only advances by
+`sleep_ms`, would make timing a computation impossible.
+
+**D71. Error reasons on AetherOS are reconstructed.** `mkdir`, `unlink` and `rmdir`
+return -1 for every failure, and a path through a file is "not found". Since Tarn's
+errors are strings that programs show to people, the runtime asks afterwards (with
+`stat` and `listdir`) what is there and reports the reason Linux would: `already
+exists`, `not a directory`, `directory not empty` and so on, `permission denied` when
+nothing else explains it. `tests/aetheros/cases/files.tarn` is the Linux test of the
+file system with the same expected output, byte for byte. Four reasons that had been
+`error N` got words (`argument list too long`, `not a program`, `no space left`, `name
+too long`), on Linux too. `Proc.run` can connect only the standard output of the program
+it starts, so `Output.err` is empty on AetherOS and the text appears on the console; a
+program that needs to tell the two apart cannot, there.
+
+**D72. The AetherOS test runs the test programs inside AetherOS.** "Boot one in QEMU"
+would be satisfied by a hello world. `tests/aetheros.rs` instead builds every case of
+the ordinary program tests that can run there, six cases about AetherOS itself and the
+Lox interpreter with its 44 scripts, 129 programs in all, and boots them in two disk
+images. The first program the kernel starts is a runner written in Tarn
+(`tests/aetheros/runner.tarn`), which runs each case with `Proc.run`, compares output
+and exit status with files on the disk and prints a verdict; the host reads the serial
+line for the verdicts and for standard error. Eight cases are left out, each with its
+reason printed: they read standard input (which for a started program is the console),
+the environment, or the date, or run Linux programs.
+
+The AetherOS repository must not change, and its build writes into its own `target/`.
+So the test copies the sources (without `target` and `.git`) to `target/tmp/aetheros/`,
+builds there with the system's own `cargo xtask disk`, adds the programs to a copy of
+the root file system with `debugfs`, and writes that into the root partition of a copy
+of the disk image. QEMU runs as AetherOS's own tests run it. Without the sources, QEMU,
+UEFI firmware or one of the tools, the test prints what is missing and passes.
+
+**D73. `Str.repeat` doubles.** It pushed the text `times` times onto a list and joined
+the list: 17 ms for a megabyte. It now joins the pieces of length 1, 2, 4 ... that the
+bits of the count select: 1.4 ms, most of it the system handing out fresh pages. Found
+when the memory test above took 35 s on Linux; it takes 3 s now.
+

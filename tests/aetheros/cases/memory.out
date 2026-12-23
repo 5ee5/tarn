@@ -1,0 +1,11 @@
+round 0: 1048576 bytes
+round 500: 1048576 bytes
+round 1000: 1048576 bytes
+round 1500: 1048576 bytes
+large: 2097152000 bytes
+kept: 134 strings, 7082235 bytes
+list: 400000 numbers, the last is 159999200001
+small: 1019700
+map: 5000 keys, 10 each
+kept: 134 strings, 7082235 bytes
+list: 400000 numbers, the last is 159999200001

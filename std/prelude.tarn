@@ -359,9 +359,19 @@ pub fn Str.repeat(self, times: Int) -> Str {
   if times < 0 {
     panic("`repeat` needs a count that is not negative, got {times}")
   }
+  // The text once, twice, four times and so on; the pieces that the bits
+  // of `times` name make up the result.
   let parts: List[Str] = []
-  for _ in 0..times {
-    parts.push(self)
+  var piece = self
+  var left = times
+  while left > 0 {
+    if left % 2 == 1 {
+      parts.push(piece)
+    }
+    left = left / 2
+    if left > 0 {
+      piece = piece + piece
+    }
   }
   Str.concat_all(parts)
 }

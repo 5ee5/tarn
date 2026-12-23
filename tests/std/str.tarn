@@ -86,6 +86,14 @@ test "replace and repeat" {
   assert "ab".repeat(3) == "ababab"
   assert "ab".repeat(0) == ""
   assert "".repeat(5) == ""
+  assert "ab".repeat(1) == "ab"
+  assert "abc".repeat(7) == "abcabcabcabcabcabcabc"
+  let many = "xy".repeat(1000)
+  assert many.len() == 2000
+  assert many.replace("xy", "") == ""
+  for times in 0..40 {
+    assert "-".repeat(times).len() == times
+  }
 }
 
 test "case and padding" {

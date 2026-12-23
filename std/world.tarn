@@ -61,11 +61,15 @@ fn arg_at(index: Int) -> Str
 fn reason(code: Int) -> Str {
   match code {
     2 => "no such file or directory"
+    7 => "argument list too long"
+    8 => "not a program"
     13 => "permission denied"
     17 => "already exists"
     20 => "not a directory"
     21 => "is a directory"
+    28 => "no space left"
     30 => "read-only file system"
+    36 => "name too long"
     39 => "directory not empty"
     _ => "error {code}"
   }

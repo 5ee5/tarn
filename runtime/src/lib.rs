@@ -3,8 +3,10 @@
 //! Compiled code calls these functions for everything it does not do
 //! inline: allocation and reference counting, strings and lists, the
 //! universal operations (`==`, `<`, text, hashing), runtime errors and the
-//! system. There is no C library underneath: the program starts at `_start`
-//! here and talks to the kernel directly.
+//! system. On Linux there is no C library underneath: the program starts at
+//! `_start` here and talks to the kernel directly. Built with the feature
+//! `aetheros` it is entered from that system's C library and calls it for
+//! everything the system does (`os_aetheros.rs`).
 //!
 //! Conventions shared with the code generator (`src/native/` in the
 //! compiler):
@@ -28,6 +30,10 @@ mod io;
 mod list;
 mod num;
 mod obj;
+#[cfg(not(feature = "aetheros"))]
+mod os;
+#[cfg(feature = "aetheros")]
+#[path = "os_aetheros.rs"]
 mod os;
 mod proc;
 mod start;
@@ -51,11 +57,26 @@ pub extern "C" fn _Unwind_Resume() -> ! {
 }
 
 // The compiler expects these to exist. They are written in assembly so that
-// the optimiser cannot turn them into calls to themselves.
-core::arch::global_asm!(
+// the optimiser cannot turn them into calls to themselves. AetherOS's C
+// library has some of them too; there these give way if both are linked.
+#[cfg(not(feature = "aetheros"))]
+macro_rules! export {
+    ($name:literal) => {
+        concat!("    .globl ", $name, "\n")
+    };
+}
+#[cfg(feature = "aetheros")]
+macro_rules! export {
+    ($name:literal) => {
+        concat!("    .weak ", $name, "\n")
+    };
+}
+
+core::arch::global_asm!(concat!(
     r#"
-    .globl memcpy
-memcpy:
+"#,
+    export!("memcpy"),
+    r#"memcpy:
     mov rax, rdi
     cmp rdx, 64
     ja 3f
@@ -86,8 +107,9 @@ memcpy:
 4:
     ret
 
-    .globl memmove
-memmove:
+"#,
+    export!("memmove"),
+    r#"memmove:
     mov rax, rdi
     mov rcx, rdx
     cmp rdi, rsi
@@ -102,8 +124,9 @@ memmove:
     rep movsb
     ret
 
-    .globl memset
-memset:
+"#,
+    export!("memset"),
+    r#"memset:
     mov r8, rdi
     mov eax, esi
     mov rcx, rdx
@@ -111,9 +134,10 @@ memset:
     mov rax, r8
     ret
 
-    .globl memcmp
-    .globl bcmp
-memcmp:
+"#,
+    export!("memcmp"),
+    export!("bcmp"),
+    r#"memcmp:
 bcmp:
     xor eax, eax
     cmp rdx, 8
@@ -144,8 +168,9 @@ bcmp:
 4:
     ret
 
-    .globl strlen
-strlen:
+"#,
+    export!("strlen"),
+    r#"strlen:
     xor eax, eax
 4:
     cmp byte ptr [rdi + rax], 0
@@ -155,4 +180,4 @@ strlen:
 5:
     ret
 "#
-);
+));

@@ -1,0 +1,13 @@
+// The memory a program was built with (8 MiB here) is all there is. When it
+// is used up the program stops and says so.
+
+fn main(w: World) {
+  let hoard: List[Str] = []
+  for i in 0..100000 {
+    hoard.push("z".repeat(100000))
+    if i == 10 {
+      w.out.print("ten are fine")
+    }
+  }
+  w.out.print("never reached: {hoard.len()}")
+}

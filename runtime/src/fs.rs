@@ -104,37 +104,11 @@ pub extern "C" fn tarn_fs_list(desc: *const Desc, path: &Str) -> *mut List {
         path,
         || (),
         |p| {
-            // O_RDONLY | O_DIRECTORY | O_CLOEXEC
-            let fd = note(os::open(p, 0o200000 | 0o2000000, 0));
-            if fd < 0 {
-                return;
-            }
-            let buf = alloc::alloc(32768);
-            loop {
-                let n = note(os::getdents(fd as i32, unsafe {
-                    core::slice::from_raw_parts_mut(buf, 32768)
-                }));
-                if n <= 0 {
-                    break;
-                }
-                let mut at = 0usize;
-                while at < n as usize {
-                    unsafe {
-                        // struct linux_dirent64: ino 8, off 8, reclen 2, type 1, name
-                        let entry = buf.add(at);
-                        let reclen = *(entry.add(16) as *const u16) as usize;
-                        let name = io::c_bytes(entry.add(19));
-                        if name != b"." && name != b".." {
-                            let s = strs::from_bytes(name);
-                            list::tarn_list_push(&mut *names, s as i64);
-                            tarn_decref(s as u64);
-                        }
-                        at += reclen;
-                    }
-                }
-            }
-            alloc::free(buf);
-            os::close(fd as i32);
+            note(os::list(p, &mut |name| {
+                let s = strs::from_bytes(name);
+                list::tarn_list_push(unsafe { &mut *names }, s as i64);
+                tarn_decref(s as u64);
+            }));
         },
     );
     names

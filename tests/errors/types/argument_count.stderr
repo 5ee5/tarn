@@ -28,8 +28,8 @@ error: `Out.print` takes 1 argument, but 0 were given
  6 |   w.out.print()
    |              ^^ too few arguments
 note: declared here
-  --> <std.world>:92:12
+  --> <std.world>:96:12
    |
-92 | pub fn Out.print(self, text: Str) {
+96 | pub fn Out.print(self, text: Str) {
    |            ^^^^^
 note: the parameters are: Str

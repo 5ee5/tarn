@@ -1,0 +1,44 @@
+// Running other programs on AetherOS: the system's own, from /bin.
+
+fn show(w: World, what: Str, result: Result[Output, Str]) {
+  match result {
+    Ok(o) => w.out.print("{what}: code {o.code}, out {str([o.out])}, err {str([o.err])}")
+    Err(e) => w.out.print("{what}: {e}")
+  }
+}
+
+fn main(w: World) -> Result[(), Str] {
+  w.fs.write("/words.txt", "pear\napple\nfig\n")?
+  show(w, "by name", w.proc.run("hello", []))
+  show(w, "by path", w.proc.run("/bin/wc", ["/words.txt"]))
+  show(w, "sorts", w.proc.run("sort", ["/words.txt"]))
+  show(w, "options", w.proc.run("head", ["-n", "2", "/words.txt"]))
+  show(w, "an empty argument", w.proc.run("wc", ["", "/words.txt"]))
+  // Standard error is not caught here: it goes to the console.
+  show(w, "fails", w.proc.run("cat", ["/no-such-file"]))
+  show(w, "missing", w.proc.run("no-such-program", []))
+  show(w, "missing directory", w.proc.run("/nowhere/cat", []))
+  show(w, "through a file", w.proc.run("/words.txt/cat", []))
+  show(w, "a directory", w.proc.run("/bin", []))
+  show(w, "not a program", w.proc.run("/words.txt", []))
+  // The system takes the name and fifteen arguments, each up to 255 bytes.
+  let sizes = fn(o: Output) => Output(code: o.code, out: "{o.out.len()} bytes", err: o.err)
+  let many: List[Str] = []
+  for _ in 0..15 {
+    many.push("/words.txt")
+  }
+  show(w, "fifteen", w.proc.run("cat", many).map(sizes))
+  many.push("/words.txt")
+  show(w, "sixteen", w.proc.run("cat", many).map(sizes))
+  show(w, "long", w.proc.run("cat", ["/" + "x".repeat(254)]).map(sizes))
+  show(w, "too long", w.proc.run("cat", ["/" + "x".repeat(255)]).map(sizes))
+  // A large output comes back whole: the pipe is emptied while the program runs.
+  w.fs.write("/big.txt", "0123456789abcdef\n".repeat(20000))?
+  let big = w.proc.run("cat", ["/big.txt"])?
+  w.out.print(
+    "large: code {big.code}, {big.out.len()} bytes, intact {big.out == "0123456789abcdef\n".repeat(20000)}",
+  )
+  w.fs.remove("/big.txt")?
+  w.fs.remove("/words.txt")?
+  Ok(())
+}

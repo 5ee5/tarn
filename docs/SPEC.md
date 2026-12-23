@@ -899,7 +899,7 @@ they cannot be constructed outside `std.world` (3.4).
 | `Fs.sub(dir: Str) -> Fs` | the same file system restricted to `dir`; paths are relative to it and may not leave it. The restriction is on the path as written: a leading `/` means `dir` itself, and a `..` that would climb above `dir` is refused. A symbolic link inside `dir` that points outside is followed |
 | `Fs.read_only() -> Fs` | the same file system without the writing operations |
 | `Proc.run(program: Str, args: List[Str]) -> Result[Output, Str]` | run to completion, capturing output |
-| `Clock.now_ms() -> Int` | milliseconds since the Unix epoch |
+| `Clock.now_ms() -> Int` | milliseconds since the Unix epoch (on AetherOS, which has no clock: since the program started, 15.5) |
 | `Clock.sleep_ms(ms: Int)` | |
 | `Env.get(name: Str) -> Str?` | |
 
@@ -907,7 +907,8 @@ they cannot be constructed outside `std.world` (3.4).
 
 Error strings have the form `path: reason`, where the reason is one of
 `no such file or directory`, `permission denied`, `is a directory`, `not a directory`,
-`already exists`, `directory not empty`, `read-only file system`,
+`already exists`, `directory not empty`, `read-only file system`, `no space left`,
+`name too long`, `argument list too long`, `not a program`,
 `path leaves the sandbox`, or `error N` with the system error number.
 
 **Sandbox.** `Sandbox.new()` builds a world that is entirely in memory: an empty file
@@ -1020,7 +1021,8 @@ known by its first name.
 ```
 tarn run   [--native] FILE [ARGS...]
                               run with the interpreter (--native: compile, then run)
-tarn build FILE [-o OUT]      compile to a static executable (--target linux | aetheros)
+tarn build [--target linux|aetheros] FILE [-o OUT]
+                              compile to a static executable (15.3, 15.5)
 tarn check PATH...            report errors without running
 tarn fmt   [--check] FILES    rewrite files in the standard style
 tarn test  [--native] PATH... run tests
@@ -1100,7 +1102,8 @@ Prompts are written only when standard input is a terminal.
 `tarn build FILE` writes an executable named like the file without `.tarn` into the
 current directory; `-o OUT` names another place. The program is for x86-64 Linux, linked
 statically, and needs nothing installed where it runs. Building needs the system linker
-`ld`; the environment variable `TARN_LD` names another linker.
+`ld`; the environment variable `TARN_LD` names another linker. `--target linux` says the
+same as no `--target`; `--target aetheros` is in 15.5.
 
 A native program behaves as the same program run by the interpreter: the same output,
 the same exit status, the same runtime errors with the same messages and positions
@@ -1139,6 +1142,49 @@ one it does not know an error response. It exits with status 0 after `shutdown` 
 
 Editor setups and a tree-sitter grammar for highlighting are in `editors/`.
 
+### 15.5 Programs for AetherOS
+
+`tarn build --target aetheros FILE` compiles the program for
+[AetherOS](https://github.com/5ee5/aetheros): a static x86-64 executable at address
+0x400000, started by that system's C library (tinylibc) and using it for every system
+call. tinylibc is compiled from the AetherOS sources at each build, with the flags the
+system's own build uses, so the sources must be at hand: in the directory `--aetheros
+DIR` names, else the one in the environment variable `TARN_AETHEROS`, else `../aetheros`.
+Nothing is written into that directory. Building needs `gcc`, `nasm`, `ar` and `ld`
+(`TARN_CC`, `TARN_NASM`, `TARN_AR` and `TARN_LD` name others).
+
+The language is the same and so is the standard library; `main` gets a `World` like any
+other. What the system does not have shows in what the world can do:
+
+- **Memory.** AetherOS has no call that gives a running program more memory. A program
+  brings its memory with it: `--memory MIB` (8 to 1024; 64 if not given) says how much. A
+  quarter of it, at most 8 MiB, is the stack and the rest is the heap. The program's file
+  is no larger for it, but the system sets all of it aside when the program starts. When
+  the heap is used up the program ends with `runtime error: out of memory`. The file
+  itself may be at most 4 MiB, which `tarn build` checks.
+- **Arguments.** The system passes a program its name and at most 15 arguments of at
+  most 255 bytes each.
+- **Environment.** There is none: `Env.get` gives `None` for every name.
+- **Clock.** There is no clock to ask. `Clock.now_ms` gives the milliseconds since the
+  program started, counted with the processor's time-stamp counter. The counter's speed
+  is measured against a sleep when `now_ms` is first called, which makes that call take
+  about 35 ms, and the result is right to a few percent. `sleep_ms` is the system's.
+- **Files.** All of `Fs` works. A path may be at most 511 bytes, and `Fs.list` gives at
+  most the names that fit in 64 KiB. The system says only that an operation failed; the
+  reason in the error string is worked out afterwards from what is there, and is
+  `permission denied` where nothing else explains the failure.
+- **Programs.** `Proc.run` looks for a name without `/` in `/bin`. Only the standard
+  output of the program is collected: `Output.err` is always empty, and what the program
+  writes to standard error appears on the console. Its standard input is the console.
+  More than 15 arguments, or one longer than 255 bytes, is the error `argument list too
+  long`.
+- **Input.** Standard input is the console unless a pipe was given: it comes line by
+  line and ends with Ctrl+D at the start of a line.
+
+Runtime errors are reported as everywhere (12), on standard error and with status 101.
+The check of reference counting (11, `TARN_LEAKS=1`) is switched on by the environment
+and so cannot be asked for here.
+
 ## 16 Limits
 
 - Source files up to 4 GiB. A function has at most 255 parameters, a struct or a variant
@@ -1147,5 +1193,5 @@ Editor setups and a tree-sitter grammar for highlighting are in `editors/`.
   together. Deeper nesting is a compile error. String interpolations nest at most 16 deep.
 - The native stack is finite; deep recursion ends in the `stack overflow` runtime error.
   The depth at which this happens is not specified and differs between backends.
-- On AetherOS: programs have a fixed heap, at most 16 arguments, and no environment
-  variables or wall clock (`now_ms` counts from program start).
+- On AetherOS (15.5): a program has the memory it was built with and no more, at most 15
+  arguments, no environment and no clock but one that counts from its start.

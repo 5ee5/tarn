@@ -1,0 +1,75 @@
+// A program on AetherOS has the memory it was built with (16 MiB here, a
+// quarter of it for the stack) and no more, so what is freed must come back
+// into use: this one allocates many times that.
+
+struct Node {
+  value: Int
+  next: Node?
+}
+
+// Large objects, each with pages of its own: 2 GiB in all.
+fn large(w: World) {
+  var total = 0
+  for round in 0..2000 {
+    let text = "x".repeat(1 << 20)
+    total += text.len()
+    if round % 500 == 0 {
+      w.out.print("round {round}: {text.len()} bytes")
+    }
+  }
+  w.out.print("large: {total} bytes")
+}
+
+// Objects of growing sizes that are alive together, some of them freed in
+// between.
+fn together(w: World) {
+  let kept: List[Str] = []
+  for i in 0..200 {
+    kept.push("y".repeat(40000 + i * 97))
+    if i % 3 == 2 {
+      kept.remove(0)
+    }
+  }
+  w.out.print("kept: {kept.len()} strings, {kept.fold(0, fn(n, s) => n + s.len())} bytes")
+}
+
+// A list that grows by copying into ever larger blocks.
+fn growing(w: World) {
+  let numbers: List[Int] = []
+  for i in 0..400000 {
+    numbers.push(i * i)
+  }
+  w.out.print("list: {numbers.len()} numbers, the last is {numbers[numbers.len() - 1]}")
+}
+
+// Many small objects, over and over.
+fn small(w: World) {
+  var sum = 0
+  for round in 0..200 {
+    var chain: Node? = None
+    for i in 0..5000 {
+      chain = Some(Node(value: i + round, next: chain))
+    }
+    if let Some(first) = chain {
+      sum += first.value
+    }
+  }
+  w.out.print("small: {sum}")
+
+  let counts: Map[Str, Int] = [:]
+  for i in 0..50000 {
+    let key = "key{i % 5000}"
+    counts[key] = counts.get_or(key, 0) + 1
+  }
+  w.out.print("map: {counts.len()} keys, {counts["key42"]} each")
+}
+
+fn main(w: World) {
+  large(w)
+  together(w)
+  growing(w)
+  small(w)
+  // And once more, in what the first round left behind.
+  together(w)
+  growing(w)
+}

@@ -4,33 +4,41 @@
 //! [`CHUNK`] bytes, aligned to their size. A chunk holds blocks of one size
 //! and starts with that size, so freeing needs only the pointer: mask it to
 //! find the chunk, read the size, push the block on that size's free list.
-//! Requests too large for a chunk get a mapping of their own, laid out the
-//! same way, which is given back to the system when freed.
+//! Requests too large for a chunk get pages of their own, which start with
+//! their length and are given back to the system when freed. Such a block
+//! lies 8 bytes after a multiple of 16 and a block of a chunk never does:
+//! that is how the two are told apart.
 
 use crate::fail;
 use crate::global::Global;
 use crate::os;
 
-const CHUNK: usize = 256 << 10;
+const CHUNK: usize = os::CHUNK;
 /// Space kept at the start of each chunk for its header; also the alignment
 /// of every block.
 const HEAD: usize = 16;
-/// Chunks fetched from the system at a time.
-const REGION: usize = 16 * CHUNK;
 /// Sizes up to this are multiples of 16; above it they grow by half steps.
 const SMALL: usize = 1024;
-const LARGEST: usize = 32768;
+/// The largest block a chunk is cut into; eight fit.
+const LARGEST: usize = CHUNK / 8;
+/// Room for the classes of the largest chunk there is (256 KiB).
 const CLASSES: usize = SMALL / 16 + 10;
+const _: () = assert!(LARGEST <= 32768 && LARGEST > SMALL && CHUNK.is_power_of_two());
 
 #[repr(C)]
 struct ChunkHead {
-    /// Size of the blocks in this chunk; for a mapping of its own, the
-    /// length of the whole mapping, with the top bit set.
+    /// Size of the blocks in this chunk.
     size: usize,
     _pad: usize,
 }
 
-const OWN_MAPPING: usize = 1 << 63;
+/// What pages of their own start with: how many bytes they are.
+const OWN_HEAD: usize = 8;
+
+/// Whether the block at `p` has pages of its own.
+fn own_pages(p: *mut u8) -> bool {
+    p as usize & 8 != 0
+}
 
 struct Class {
     /// Freed blocks, linked through their first word.
@@ -65,7 +73,7 @@ fn class_of(size: usize) -> (usize, usize) {
         let index = size.max(1).div_ceil(16);
         return (index - 1, index * 16);
     }
-    // 1536, 2048, 3072, 4096, ... 32768
+    // 1536, 2048, 3072, 4096, ... up to LARGEST
     let mut index = SMALL / 16;
     let mut block = SMALL * 3 / 2;
     loop {
@@ -86,14 +94,12 @@ fn class_of(size: usize) -> (usize, usize) {
 unsafe fn new_chunk(state: &mut State) -> *mut u8 {
     unsafe {
         if state.region.is_null() || state.region == state.region_end {
-            // Map one chunk more than needed, so that an aligned run fits.
-            let raw = os::map(REGION + CHUNK);
-            if raw.is_null() {
+            let start = os::map_aligned(os::REGION, CHUNK);
+            if start.is_null() {
                 fail::out_of_memory();
             }
-            let start = (raw as usize).next_multiple_of(CHUNK) as *mut u8;
             state.region = start;
-            state.region_end = start.add(REGION);
+            state.region_end = start.add(os::REGION);
         }
         let chunk = state.region;
         state.region = chunk.add(CHUNK);
@@ -101,26 +107,18 @@ unsafe fn new_chunk(state: &mut State) -> *mut u8 {
     }
 }
 
-/// Memory for `size` bytes, aligned to 16. Never null.
+/// Memory for `size` bytes, aligned to 8. Never null.
 pub fn alloc(size: usize) -> *mut u8 {
     unsafe {
         let state = &mut *STATE.ptr();
         if size > LARGEST {
-            let len = (size + HEAD).next_multiple_of(4096) + CHUNK;
-            let raw = os::map(len);
-            if raw.is_null() {
+            let len = (size + OWN_HEAD).next_multiple_of(4096);
+            let pages = os::map(len);
+            if pages.is_null() {
                 fail::out_of_memory();
             }
-            // Give back what lies before the aligned start; remember the
-            // rest, so that all of it can be unmapped later.
-            let start = (raw as usize).next_multiple_of(CHUNK) as *mut u8;
-            let skipped = start as usize - raw as usize;
-            if skipped > 0 {
-                os::unmap(raw, skipped);
-            }
-            let head = start as *mut ChunkHead;
-            (*head).size = (len - skipped) | OWN_MAPPING;
-            return start.add(HEAD);
+            *(pages as *mut usize) = len;
+            return pages.add(OWN_HEAD);
         }
         let (index, block) = class_of(size);
         let class = &mut state.classes[index];
@@ -145,14 +143,14 @@ pub fn alloc(size: usize) -> *mut u8 {
 
 pub fn free(p: *mut u8) {
     unsafe {
-        let head = ((p as usize) & !(CHUNK - 1)) as *mut ChunkHead;
-        let size = (*head).size;
-        if size & OWN_MAPPING != 0 {
-            os::unmap(head as *mut u8, size & !OWN_MAPPING);
+        if own_pages(p) {
+            let pages = p.sub(OWN_HEAD);
+            os::unmap(pages, *(pages as *const usize));
             return;
         }
+        let head = ((p as usize) & !(CHUNK - 1)) as *mut ChunkHead;
         let state = &mut *STATE.ptr();
-        let (index, _) = class_of(size);
+        let (index, _) = class_of((*head).size);
         let class = &mut state.classes[index];
         *(p as *mut *mut u8) = class.free;
         class.free = p;
@@ -162,13 +160,11 @@ pub fn free(p: *mut u8) {
 /// How many bytes the block at `p` can hold.
 pub fn capacity(p: *mut u8) -> usize {
     unsafe {
-        let head = ((p as usize) & !(CHUNK - 1)) as *mut ChunkHead;
-        let size = (*head).size;
-        if size & OWN_MAPPING != 0 {
-            (size & !OWN_MAPPING) - HEAD
-        } else {
-            size
+        if own_pages(p) {
+            return *(p.sub(OWN_HEAD) as *const usize) - OWN_HEAD;
         }
+        let head = ((p as usize) & !(CHUNK - 1)) as *mut ChunkHead;
+        (*head).size
     }
 }
 

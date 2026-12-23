@@ -1,0 +1,48 @@
+// The first program of the AetherOS boot in tests/aetheros.rs: runs every
+// program listed in /t/manifest and checks what it writes and how it ends.
+//
+// A line of the manifest is the number of the case, the file of the program
+// in /t, the exit status it must end with and its arguments, separated by
+// tabs. What it must write to its standard output is in /t/NUMBER.out. What
+// it writes to standard error cannot be caught on AetherOS: it goes to the
+// console, between the lines this program prints there, and the test on the
+// host reads it from the serial line.
+
+fn check(w: World, id: Str, program: Str, code: Int, args: List[Str]) -> Result[(), Str] {
+  let expected = w.fs.read("/t/{id}.out")?
+  let got = w.proc.run("/t/{program}", args)?
+  if got.code != code {
+    return Err("ended with status {got.code}, not {code}, and wrote {str([got.out])}")
+  }
+  if got.out != expected {
+    return Err("wrote {str([got.out])}, not {str([expected])}")
+  }
+  Ok(())
+}
+
+fn main(w: World) -> Result[(), Str] {
+  let manifest = w.fs.read("/t/manifest")?
+  var passed = 0
+  var total = 0
+  for line in manifest.lines() {
+    let fields = line.split("\t")
+    if fields.len() < 3 {
+      return Err("the manifest has a short line: {line}")
+    }
+    let id = fields[0]
+    let code = fields[2].to_int().ok_or("the manifest has no status in: {line}")?
+    total += 1
+    w.out.print("aetheros-run: begin {id}")
+    // The line break comes first: what the program wrote to the console
+    // need not end in one.
+    match check(w, id, fields[1], code, fields.slice(3, fields.len())) {
+      Ok(_) => {
+        passed += 1
+        w.out.print("\naetheros-run: ok {id}")
+      }
+      Err(why) => w.out.print("\naetheros-run: FAILED {id}: {why}")
+    }
+  }
+  w.out.print("aetheros-run: done, {passed} of {total} passed")
+  Ok(())
+}

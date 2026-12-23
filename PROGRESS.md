@@ -9,8 +9,8 @@
 | 5 | Native backend (Cranelift) and runtime | done (75094c2) |
 | 6 | Standard library | done (088ca56) |
 | 7 | grep, JSON formatter, Lox interpreter in Tarn | done (66b59c2) |
-| 8 | Language server, tree-sitter grammar | done |
-| 9 | AetherOS target, boot in QEMU | not started |
+| 8 | Language server, tree-sitter grammar | done (f9b8be7) |
+| 9 | AetherOS target, boot in QEMU | done |
 | – | Fuzzing, leak checks, benchmarks | fuzzing of parser, formatter, type checker and session done; backends compared on generated programs; leak and double-free checks in the test suite; benchmarks not started |
 
 ## Log
@@ -355,4 +355,42 @@ Limits: only Neovim was tried. The tree-sitter CLI is not installed here; it was
 from a temporary npm install to generate the parser and run the corpus, so `cargo test`
 does not run the corpus cases, only the comparison with the compiler. `tests/editors.rs`
 passes without doing anything on a machine without `nvim` and `cc` (it says so).
+
+**Phase 9 (2026-12-23).** The AetherOS target.
+
+What AetherOS gives a program, read from `../aetheros` at 9e3a5cc: a static `ET_EXEC` at
+0x400000 of at most 4 MiB, a 16 KiB stack, no `mmap` or `brk` (tinylibc's `malloc` is a
+256 KiB arena), 40 system calls, no clock, no environment, at most 16 argument strings,
+one pipe to a started program's standard output.
+
+- `tarn build --target aetheros [--aetheros DIR] [--memory MIB] FILE` (SPEC 15.5):
+  compiles tinylibc from the AetherOS sources and links the program against it, as
+  AetherOS links its own.
+- `runtime/src/os_aetheros.rs` (540 lines): everything the runtime asks of the system,
+  through tinylibc. The Linux code that was spread over four files moved behind the same
+  interface in `os.rs` first. Memory is an arena the compiler puts into the program;
+  time is the time-stamp counter; error reasons the system does not give are worked out.
+- `tests/aetheros.rs`: builds AetherOS from a copy of its sources, puts 129 Tarn
+  programs on its disk and boots it in QEMU twice (11 s). All 129 do what is recorded:
+  79 of the 87 cases of the ordinary program tests (the other 8 need standard input, an
+  environment, the date or Linux programs, and say so), 6 cases about AetherOS's files,
+  programs, clock and memory, and the Lox interpreter running its 44 scripts. The
+  programs are run and judged by a runner that is itself a Tarn program and the first
+  process of the system.
+- `tests/cli.rs`: the new options and their errors, and the layout of the executable.
+
+What the first boots found (D69): the allocator wasted a fixed arena in three ways
+that Linux's address space had hidden. All three are fixed, in code that Linux uses too.
+And `Str.repeat` was needlessly slow (D73).
+
+`../aetheros` is unchanged: `git status` there is empty, and nothing was built in it.
+The copy the test builds from is under `target/tmp/aetheros/` (about 370 MB with the
+build).
+
+Limits: standard error of a program started with `Proc.run` cannot be collected on
+AetherOS, nor can such a program be given input; there is no way to turn on the
+reference-count check there; the clock is right to a few percent. The test passes
+without testing anything where QEMU, UEFI firmware or the AetherOS sources are missing,
+and says which. Only QEMU with KVM was tried, not real hardware and not QEMU without
+KVM.
 

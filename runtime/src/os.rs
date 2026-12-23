@@ -1,5 +1,8 @@
-//! The Linux system calls the runtime uses.
+//! Linux, through its system calls. `os_aetheros.rs` is the same interface
+//! for AetherOS.
 
+use crate::alloc::Buf;
+use crate::io;
 use core::arch::asm;
 
 #[inline]
@@ -89,6 +92,32 @@ pub fn map(len: usize) -> *mut u8 {
     }
 }
 
+/// The size of the allocator's chunks, each for blocks of one size, and how
+/// much it asks for at a time: memory that is not touched costs nothing
+/// here.
+pub const CHUNK: usize = 256 << 10;
+pub const REGION: usize = 16 * CHUNK;
+
+/// Fresh zeroed memory that starts at a multiple of `align`, or null. Both
+/// numbers are multiples of the page size.
+pub fn map_aligned(len: usize, align: usize) -> *mut u8 {
+    // Map `align` more than needed, so that an aligned run fits, and give
+    // back what lies before and after it.
+    let raw = map(len + align);
+    if raw.is_null() {
+        return raw;
+    }
+    let start = (raw as usize).next_multiple_of(align);
+    let before = start - raw as usize;
+    if before > 0 {
+        unmap(raw, before);
+    }
+    if align > before {
+        unmap((start + len) as *mut u8, align - before);
+    }
+    start as *mut u8
+}
+
 pub fn unmap(p: *mut u8, len: usize) {
     unsafe {
         syscall3(11, p as usize, len, 0);
@@ -117,8 +146,40 @@ pub fn mode_of(path: *const u8, follow: bool) -> isize {
     (st[3] & 0xffff_ffff) as isize
 }
 
-pub fn getdents(fd: i32, buf: &mut [u8]) -> isize {
+fn getdents(fd: i32, buf: &mut [u8]) -> isize {
     unsafe { syscall3(217, fd as usize, buf.as_mut_ptr() as usize, buf.len()) }
+}
+
+/// Calls `each` with every name in a directory, in the order the system
+/// gives them. Returns 0, or the negated error number.
+pub fn list(path: *const u8, each: &mut dyn FnMut(&[u8])) -> isize {
+    // O_RDONLY | O_DIRECTORY | O_CLOEXEC
+    let fd = open(path, 0o200000 | 0o2000000, 0);
+    if fd < 0 {
+        return fd;
+    }
+    let mut buf = [0u8; 8192];
+    let result = loop {
+        let n = getdents(fd as i32, &mut buf);
+        if n <= 0 {
+            break n;
+        }
+        let mut at = 0usize;
+        while at < n as usize {
+            unsafe {
+                // struct linux_dirent64: ino 8, off 8, reclen 2, type 1, name
+                let entry = buf.as_ptr().add(at);
+                let reclen = (entry.add(16) as *const u16).read_unaligned() as usize;
+                let name = io::c_bytes(entry.add(19));
+                if name != b"." && name != b".." {
+                    each(name);
+                }
+                at += reclen;
+            }
+        }
+    };
+    close(fd as i32);
+    result
 }
 
 pub fn mkdir(path: *const u8, mode: usize) -> isize {
@@ -148,25 +209,25 @@ pub fn sleep_ms(ms: i64) {
     while unsafe { syscall3(35, ts.as_ptr() as usize, ts.as_mut_ptr() as usize, 0) } == -EINTR {}
 }
 
-pub fn pipe(fds: &mut [i32; 2], cloexec: bool) -> isize {
+fn pipe(fds: &mut [i32; 2], cloexec: bool) -> isize {
     let flags = if cloexec { 0o2000000 } else { 0 };
     unsafe { syscall3(293, fds.as_mut_ptr() as usize, flags, 0) }
 }
 
-pub fn fork() -> isize {
+fn fork() -> isize {
     unsafe { syscall3(57, 0, 0, 0) }
 }
 
-pub fn dup2(from: i32, to: i32) -> isize {
+fn dup2(from: i32, to: i32) -> isize {
     unsafe { syscall3(33, from as usize, to as usize, 0) }
 }
 
-pub fn execve(path: *const u8, argv: *const *const u8, envp: *const *const u8) -> isize {
+fn execve(path: *const u8, argv: *const *const u8, envp: *const *const u8) -> isize {
     unsafe { syscall3(59, path as usize, argv as usize, envp as usize) }
 }
 
 /// Waits for a child and returns its raw status.
-pub fn wait(pid: i32) -> i32 {
+fn wait(pid: i32) -> i32 {
     let mut status = 0i32;
     loop {
         let r = unsafe {
@@ -187,12 +248,159 @@ pub fn wait(pid: i32) -> i32 {
 }
 
 #[repr(C)]
-pub struct PollFd {
-    pub fd: i32,
-    pub events: i16,
-    pub revents: i16,
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
 }
 
-pub fn poll(fds: &mut [PollFd]) -> isize {
+fn poll(fds: &mut [PollFd]) -> isize {
     unsafe { syscall3(7, fds.as_mut_ptr() as usize, fds.len(), usize::MAX) }
 }
+
+/// In the child: tries to become `program`, looking through `PATH` if the
+/// name has no slash. Returns the error number if it could not.
+unsafe fn exec(program: &[u8], argv: *const *const u8) -> isize {
+    let envp = io::ENVP.get();
+    let mut path = [0u8; 4096];
+    let mut attempt = |dir: &[u8]| -> isize {
+        let need = dir.len() + 1 + program.len() + 1;
+        if need > path.len() {
+            return -36; // ENAMETOOLONG
+        }
+        let mut n = 0;
+        if !dir.is_empty() {
+            path[..dir.len()].copy_from_slice(dir);
+            path[dir.len()] = b'/';
+            n = dir.len() + 1;
+        }
+        path[n..n + program.len()].copy_from_slice(program);
+        path[n + program.len()] = 0;
+        execve(path.as_ptr(), argv, envp)
+    };
+    if program.contains(&b'/') {
+        return -attempt(b"");
+    }
+    let search = io::env(b"PATH").unwrap_or(b"/usr/local/bin:/usr/bin:/bin");
+    // Permission denied on one candidate must not hide that another works,
+    // but it is the better message if none does.
+    let mut error = 2;
+    for dir in search.split(|b| *b == b':') {
+        let dir = if dir.is_empty() { &b"."[..] } else { dir };
+        let e = -attempt(dir);
+        if e == 13 {
+            error = 13;
+        } else if e != 2 && e != 20 {
+            return e;
+        }
+    }
+    error
+}
+
+/// Runs a program to its end and collects what it writes to its standard
+/// output and error. `argv` is the name, the arguments and a null. Returns
+/// the exit status, or the error number if the program could not be
+/// started.
+pub unsafe fn run(
+    name: &[u8],
+    argv: *const *const u8,
+    out_buf: &mut Buf,
+    err_buf: &mut Buf,
+) -> Result<i64, isize> {
+    unsafe {
+        let (mut out, mut err, mut status) = ([0i32; 2], [0i32; 2], [0i32; 2]);
+        if pipe(&mut out, false) < 0 || pipe(&mut err, false) < 0 || pipe(&mut status, true) < 0 {
+            return Err(24); // EMFILE
+        }
+        let pid = fork();
+        if pid < 0 {
+            return Err(-pid);
+        }
+        if pid == 0 {
+            dup2(out[1], 1);
+            dup2(err[1], 2);
+            for fd in [out[0], out[1], err[0], err[1], status[0]] {
+                close(fd);
+            }
+            // Only reached if the program could not be started: tell the
+            // parent why through the pipe that a successful start closes.
+            let errno = exec(name, argv) as i32;
+            write(status[1], &errno.to_ne_bytes());
+            exit(127);
+        }
+        for fd in [out[1], err[1], status[1]] {
+            close(fd);
+        }
+
+        // Both streams are read as they come, so that the child never
+        // waits on a full pipe.
+        let mut fds = [
+            PollFd {
+                fd: out[0],
+                events: 1,
+                revents: 0,
+            },
+            PollFd {
+                fd: err[0],
+                events: 1,
+                revents: 0,
+            },
+        ];
+        let mut open = 2;
+        let mut chunk = [0u8; 8192];
+        while open > 0 {
+            if poll(&mut fds) < 0 {
+                continue;
+            }
+            for (i, fd) in fds.iter_mut().enumerate() {
+                if fd.fd < 0 || fd.revents == 0 {
+                    continue;
+                }
+                let n = read(fd.fd, &mut chunk);
+                if n > 0 {
+                    let buf = if i == 0 { &mut *out_buf } else { &mut *err_buf };
+                    buf.push(&chunk[..n as usize]);
+                } else {
+                    close(fd.fd);
+                    fd.fd = -1;
+                    open -= 1;
+                }
+            }
+        }
+        let mut errno = [0u8; 4];
+        let told = read(status[0], &mut errno);
+        close(status[0]);
+        let raw = wait(pid as i32);
+        if told == 4 {
+            return Err(i32::from_ne_bytes(errno) as isize);
+        }
+        // Ended by a signal: 128 + the signal, as shells report it.
+        let signal = raw & 0x7f;
+        Ok(if signal != 0 {
+            (128 + signal) as i64
+        } else {
+            ((raw >> 8) & 0xff) as i64
+        })
+    }
+}
+
+/// The stack a program gets, and what is kept free below the limit for the
+/// runtime's own functions, which do not check.
+const STACK: usize = 1 << 30;
+const SMALLEST_STACK: usize = 8 << 20;
+
+/// Memory for the program's stack: where it starts and how long it is.
+/// Recursion is limited by memory alone, so the stack is large. It is only
+/// reserved; the system backs the pages that are touched.
+pub fn program_stack() -> (*mut u8, usize) {
+    let mut size = STACK;
+    let mut stack = map(size);
+    while stack.is_null() && size > SMALLEST_STACK {
+        size /= 2;
+        stack = map(size);
+    }
+    (stack, size)
+}
+
+/// Nothing to prepare on Linux.
+pub fn init() {}

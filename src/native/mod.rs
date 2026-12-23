@@ -16,7 +16,7 @@
 mod func;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::isa::CallConv;
@@ -30,6 +30,7 @@ use crate::types::Ty;
 
 /// The runtime library, built by `build.rs`.
 static RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libtarn_rt.a"));
+static RUNTIME_AETHEROS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libtarn_rt_aetheros.a"));
 
 /// The count that objects in the program's data start with.
 const IMMORTAL: i64 = 1 << 62;
@@ -56,6 +57,25 @@ pub enum Mode {
     /// The tests of the root file, runnable one at a time.
     Tests,
 }
+
+/// The system a program is built for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Linux,
+    AetherOs {
+        /// The AetherOS source tree: its C library is compiled from there.
+        sources: PathBuf,
+        /// The memory the program brings with it, for heap and stack.
+        memory: usize,
+    },
+}
+
+/// What a program for AetherOS gets when nothing else is asked for, and the
+/// least and most that can be asked for, in MiB.
+pub const AETHEROS_MEMORY: usize = 64;
+pub const AETHEROS_MEMORY_RANGE: std::ops::RangeInclusive<usize> = 8..=1024;
+/// The largest program file the system loads.
+const AETHEROS_LARGEST_IMAGE: u64 = 4 << 20;
 
 /// One function for one list of type arguments.
 type Instance = (FnId, Vec<Ty>);
@@ -103,6 +123,7 @@ pub fn compile(
     map: &SourceMap,
     root: FileId,
     mode: Mode,
+    target: &Target,
 ) -> Result<Vec<u8>, String> {
     let mut flags = settings::builder();
     let set = |flags: &mut settings::Builder, name: &str, value: &str| {
@@ -166,6 +187,9 @@ pub fn compile(
     g.drain();
     g.emit_main(entry)?;
     g.emit_tables(&tests)?;
+    if let Target::AetherOs { memory, .. } = target {
+        g.emit_arena(*memory)?;
+    }
     g.drain();
     if let Some(first) = g.errors.first() {
         return Err(first.clone());
@@ -548,6 +572,27 @@ impl<'p> Gen<'p> {
         Ok(())
     }
 
+    /// The memory a program for AetherOS brings with it, in MiB: that
+    /// system has none to give later. It is zeroed memory that takes no
+    /// room in the file.
+    fn emit_arena(&mut self, mib: usize) -> Result<(), String> {
+        let bytes = mib << 20;
+        let arena = self
+            .module
+            .declare_data("tarn_arena", Linkage::Export, true, false)
+            .map_err(|e| e.to_string())?;
+        let mut data = DataDescription::new();
+        data.define_zeroinit(bytes);
+        data.set_align(4096);
+        self.define(arena, &data);
+        let size = self
+            .module
+            .declare_data("tarn_arena_size", Linkage::Export, false, false)
+            .map_err(|e| e.to_string())?;
+        self.words(size, &[Word::Int(bytes as u64)]);
+        Ok(())
+    }
+
     /// The tables the runtime library reads: source files and tests.
     fn emit_tables(&mut self, tests: &[FuncId]) -> Result<(), String> {
         let table = self
@@ -608,14 +653,35 @@ pub fn build(
     map: &SourceMap,
     root: FileId,
     mode: Mode,
+    target: &Target,
     out: &Path,
 ) -> Result<(), String> {
-    let object = compile(program, map, root, mode)?;
-    link(&object, out)
+    let object = compile(program, map, root, mode, target)?;
+    link(&object, target, out)
+}
+
+/// Runs a tool of the build and returns what went wrong, if anything did.
+fn tool(command: &mut std::process::Command, what: &str) -> Result<(), String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let output = command
+        .output()
+        .map_err(|e| format!("cannot run {what} `{name}`: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{what} failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(())
+}
+
+/// A tool named by an environment variable, or its usual name.
+fn tool_name(variable: &str, usual: &str) -> std::ffi::OsString {
+    std::env::var_os(variable).unwrap_or_else(|| usual.into())
 }
 
 /// Links an object file with the runtime library into a static executable.
-fn link(object: &[u8], out: &Path) -> Result<(), String> {
+fn link(object: &[u8], target: &Target, out: &Path) -> Result<(), String> {
     static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("tarn-build-{}-{n}", std::process::id()));
@@ -625,32 +691,171 @@ fn link(object: &[u8], out: &Path) -> Result<(), String> {
         let library_path = dir.join("libtarn_rt.a");
         std::fs::write(&object_path, object)
             .map_err(|e| format!("{}: {e}", object_path.display()))?;
-        std::fs::write(&library_path, RUNTIME)
+        let runtime = match target {
+            Target::Linux => RUNTIME,
+            Target::AetherOs { .. } => RUNTIME_AETHEROS,
+        };
+        std::fs::write(&library_path, runtime)
             .map_err(|e| format!("{}: {e}", library_path.display()))?;
-        let linker = std::env::var_os("TARN_LD").unwrap_or_else(|| "ld".into());
-        let output = std::process::Command::new(&linker)
-            .args([
-                "-static",
-                "-nostdlib",
-                "--gc-sections",
-                "--strip-debug",
-                "-z",
-                "noexecstack",
-                "-o",
-            ])
-            .arg(out)
-            .arg(&object_path)
-            .arg(&library_path)
-            .output()
-            .map_err(|e| format!("cannot run the linker `{}`: {e}", linker.to_string_lossy()))?;
-        if !output.status.success() {
-            return Err(format!(
-                "the linker failed:\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
+        let mut linker = std::process::Command::new(tool_name("TARN_LD", "ld"));
+        match target {
+            Target::Linux => {
+                linker
+                    .args([
+                        "-static",
+                        "-nostdlib",
+                        "--gc-sections",
+                        "--strip-debug",
+                        "-z",
+                        "noexecstack",
+                        "-o",
+                    ])
+                    .arg(out)
+                    .arg(&object_path)
+                    .arg(&library_path);
+            }
+            Target::AetherOs { sources, .. } => {
+                let (crt0, libc) = tinylibc(sources, &dir)?;
+                // As AetherOS links its own programs, and without what
+                // nothing refers to. The runtime comes before the C
+                // library, which it calls.
+                linker
+                    .args([
+                        "-m",
+                        "elf_x86_64",
+                        "-static",
+                        "-nostdlib",
+                        "-Ttext=0x400000",
+                        "-e",
+                        "_start",
+                        "--build-id=none",
+                        "--gc-sections",
+                        "--strip-debug",
+                        "-z",
+                        "noexecstack",
+                        "-o",
+                    ])
+                    .arg(out)
+                    .arg(&crt0)
+                    .arg(&object_path)
+                    .arg(&library_path)
+                    .arg(&libc);
+            }
+        }
+        tool(&mut linker, "the linker")?;
+        if matches!(target, Target::AetherOs { .. }) {
+            let size = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
+            if size > AETHEROS_LARGEST_IMAGE {
+                let _ = std::fs::remove_file(out);
+                return Err(format!(
+                    "the program is {size} bytes long; AetherOS loads programs of at most {AETHEROS_LARGEST_IMAGE} bytes"
+                ));
+            }
         }
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result
+}
+
+/// Compiles AetherOS's C library from its sources into `dir`, the way the
+/// system's own build does, and returns the startup object and the library.
+/// Nothing is written to the source tree.
+fn tinylibc(sources: &Path, dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+    // The C compiler runs in `dir`, so the path must not depend on where
+    // this process is.
+    let sources = std::path::absolute(sources).unwrap_or_else(|_| sources.to_path_buf());
+    let libc = sources.join("user/libc");
+    let start = libc.join("src/crt0.asm");
+    if !start.is_file() {
+        return Err(format!(
+            "{} does not hold the AetherOS sources: there is no user/libc/src/crt0.asm in it",
+            sources.display()
+        ));
+    }
+    let mut units: Vec<PathBuf> = std::fs::read_dir(libc.join("src"))
+        .map_err(|e| format!("{}: {e}", libc.join("src").display()))?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "c"))
+        .collect();
+    units.sort();
+
+    let crt0 = dir.join("crt0.o");
+    tool(
+        std::process::Command::new(tool_name("TARN_NASM", "nasm"))
+            .args(["-f", "elf64", "-o"])
+            .arg(&crt0)
+            .arg(&start),
+        "the assembler",
+    )?;
+    // One compiler for each file, all at once: they are most of the time
+    // an AetherOS build takes.
+    let compiler = tool_name("TARN_CC", "gcc");
+    let mut running = Vec::new();
+    for unit in &units {
+        let object = dir
+            .join(unit.file_stem().unwrap_or_default())
+            .with_extension("o");
+        let child = std::process::Command::new(&compiler)
+            .args([
+                "-std=c11",
+                "-ffreestanding",
+                "-fno-builtin",
+                "-fno-stack-protector",
+                "-fno-stack-check",
+                "-m64",
+                "-mno-red-zone",
+                "-mgeneral-regs-only",
+                "-O2",
+                "-fno-pie",
+                "-fcf-protection=none",
+                "-w",
+                "-I",
+            ])
+            .arg(libc.join("include"))
+            .arg("-c")
+            .arg(unit)
+            .arg("-o")
+            .arg(&object)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                format!(
+                    "cannot run the C compiler `{}`: {e}",
+                    compiler.to_string_lossy()
+                )
+            });
+        running.push((object, child));
+    }
+    let mut objects = Vec::new();
+    let mut failure = None;
+    for (object, child) in running {
+        // Every compiler that was started is waited for, also after a
+        // failure.
+        match child.and_then(|c| c.wait_with_output().map_err(|e| e.to_string())) {
+            Ok(output) if output.status.success() => objects.push(object),
+            Ok(output) => {
+                failure.get_or_insert(format!(
+                    "the C compiler failed:\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            Err(e) => {
+                failure.get_or_insert(e);
+            }
+        }
+    }
+    if let Some(failure) = failure {
+        return Err(failure);
+    }
+    let archive = dir.join("libc.a");
+    tool(
+        std::process::Command::new(tool_name("TARN_AR", "ar"))
+            .arg("rcs")
+            .arg(&archive)
+            .args(&objects),
+        "the archiver",
+    )?;
+    Ok((crt0, archive))
 }

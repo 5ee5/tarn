@@ -327,3 +327,175 @@ fn test_runs_the_tests_of_each_file() {
     assert_eq!(tarn(&["test"]).status.code(), Some(2));
     assert_eq!(tarn(&["test", "no/such/dir"]).status.code(), Some(2));
 }
+
+#[test]
+fn build_takes_a_target_and_says_what_does_not_fit_it() {
+    let dir = scratch("build-target");
+    let file = dir.join("hi.tarn");
+    std::fs::write(&file, TIDY).expect("write");
+    let file = file.to_str().expect("a UTF-8 path");
+
+    // Linux is the target when none is named, and can be named.
+    for (name, extra) in [("plain", &[][..]), ("named", &["--target", "linux"][..])] {
+        let exe = dir.join(name);
+        let mut args = vec!["build"];
+        args.extend(extra);
+        args.extend([file, "-o", exe.to_str().expect("a UTF-8 path")]);
+        let built = tarn(&args);
+        assert_eq!(built.status.code(), Some(0), "{}", text(&built.stderr));
+        let ran = Command::new(&exe).output().expect("run the program");
+        assert_eq!(text(&ran.stdout), "hi\n");
+    }
+
+    let wrong: [(&[&str], &str); 8] = [
+        (
+            &["build", "--target", "plan9", file],
+            "tarn build: unknown target `plan9`; there are `linux` and `aetheros`\n",
+        ),
+        (
+            &["build", file, "--target"],
+            "tarn build: `--target` needs a target: `linux` or `aetheros`\n",
+        ),
+        (
+            &["build", "--memory", "32", file],
+            "tarn build: `--aetheros` and `--memory` go with `--target aetheros` only\n",
+        ),
+        (
+            &["build", "--target", "linux", "--aetheros", ".", file],
+            "tarn build: `--aetheros` and `--memory` go with `--target aetheros` only\n",
+        ),
+        (
+            &["build", "--target", "aetheros", "--memory", "4", file],
+            "tarn build: `--memory` takes a number of MiB from 8 to 1024, not `4`\n",
+        ),
+        (
+            &["build", "--target", "aetheros", "--memory", "lots", file],
+            "tarn build: `--memory` takes a number of MiB from 8 to 1024, not `lots`\n",
+        ),
+        (
+            &["build", "--frobnicate", file],
+            "tarn build: unknown option `--frobnicate`\n",
+        ),
+        (
+            &["build", file, "-o"],
+            "tarn build: `-o` needs a file name\n",
+        ),
+    ];
+    for (args, message) in wrong {
+        let out = tarn(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(text(&out.stderr), message, "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+
+    // The AetherOS target needs that system's sources. A directory that
+    // does not hold them is no help, and neither is none at all.
+    let exe = dir.join("for-aetheros");
+    let exe = exe.to_str().expect("a UTF-8 path");
+    let empty = dir.join("empty");
+    std::fs::create_dir_all(empty.join("inner")).expect("create directories");
+    let out = tarn(&[
+        "build",
+        "--target",
+        "aetheros",
+        "--aetheros",
+        empty.to_str().expect("a UTF-8 path"),
+        file,
+        "-o",
+        exe,
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        format!(
+            "tarn build: {} does not hold the AetherOS sources: there is no user/libc/src/crt0.asm in it\n",
+            empty.display()
+        )
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn"))
+        .args(["build", "--target", "aetheros", file, "-o", exe])
+        .current_dir(empty.join("inner"))
+        .env_remove("TARN_AETHEROS")
+        .output()
+        .expect("run tarn");
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        text(&out.stderr),
+        "tarn build: the AetherOS target needs the AetherOS sources, whose C library programs are linked with\n  \
+         help: pass `--aetheros DIR`, or set TARN_AETHEROS to the directory of the checkout\n"
+    );
+    assert!(!std::path::Path::new(exe).exists());
+}
+
+/// A program built for AetherOS is what that system's loader takes: a
+/// static executable at a fixed address that brings its memory with it.
+/// (`tests/aetheros.rs` boots such programs.)
+#[test]
+fn a_program_for_aetheros_is_a_static_executable_with_its_memory() {
+    let sources = match std::env::var_os("TARN_AETHEROS").filter(|d| !d.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from("../aetheros"),
+    };
+    let tools = ["gcc", "nasm", "ar", "ld"].iter().all(|tool| {
+        std::env::var_os("PATH")
+            .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(tool).is_file()))
+    });
+    if !sources.join("user/libc/src/crt0.asm").is_file() || !tools {
+        println!("skipped: this test needs the AetherOS sources, `gcc`, `nasm`, `ar` and `ld`");
+        return;
+    }
+    let dir = scratch("build-aetheros");
+    let file = dir.join("hi.tarn");
+    std::fs::write(&file, TIDY).expect("write");
+    let word = |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let half = |bytes: &[u8], at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    for memory in [8u64, 64] {
+        let exe = dir.join(format!("hi-{memory}"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+        command.args(["build", "--target", "aetheros", "--aetheros"]);
+        command.arg(&sources).arg(&file).arg("-o").arg(&exe);
+        if memory != 64 {
+            command.args(["--memory", &memory.to_string()]);
+        }
+        let built = command.output().expect("run tarn");
+        assert_eq!(built.status.code(), Some(0), "{}", text(&built.stderr));
+        let elf = std::fs::read(&exe).expect("read the program");
+        assert_eq!(
+            &elf[..6],
+            b"\x7fELF\x02\x01",
+            "a 64-bit little-endian ELF file"
+        );
+        assert_eq!(half(&elf, 16), 2, "ET_EXEC");
+        assert_eq!(half(&elf, 18), 62, "x86-64");
+        assert!(elf.len() < 4 << 20, "the system loads at most 4 MiB");
+        // The program headers: nothing but what the loader maps and notes it
+        // skips, all above the first page, and the memory asked for.
+        let (table, size, count) = (
+            word(&elf, 32) as usize,
+            half(&elf, 54) as usize,
+            half(&elf, 56),
+        );
+        let (mut memory_size, mut entry_is_code) = (0, false);
+        let entry = word(&elf, 24);
+        for i in 0..count as usize {
+            let at = table + i * size;
+            let kind = u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+            let flags = u32::from_le_bytes(elf[at + 4..at + 8].try_into().unwrap());
+            assert_ne!(kind, 3, "no interpreter: the program is static");
+            assert_ne!(kind, 2, "nothing dynamic");
+            if kind != 1 {
+                continue;
+            }
+            let (address, in_memory) = (word(&elf, at + 16), word(&elf, at + 40));
+            assert!(address >= 4096);
+            memory_size += in_memory;
+            if flags & 1 != 0 && (address..address + in_memory).contains(&entry) {
+                entry_is_code = true;
+                assert_eq!(address, 0x400000, "code is where AetherOS programs have it");
+            }
+        }
+        assert!(entry_is_code, "the entry point lies in code");
+        assert!(memory_size >= memory << 20, "{memory} MiB of memory");
+        assert!(memory_size < (memory + 1) << 20, "and little else");
+    }
+}

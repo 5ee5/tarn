@@ -1,0 +1,12 @@
+// AetherOS has no clock to ask: time counts from the start of the program.
+
+fn main(w: World) {
+  let before = w.clock.now_ms()
+  w.clock.sleep_ms(60)
+  let after = w.clock.now_ms()
+  w.out.print("counts from the start: {before >= 0 and before < 2000}")
+  w.out.print("slept at least 60 ms: {after - before >= 55}")
+  w.out.print("slept less than 1 s: {after - before < 1000}")
+  let later = w.clock.now_ms()
+  w.out.print("never runs backwards: {later >= after}")
+}

@@ -1,0 +1,4 @@
+counts from the start: true
+slept at least 60 ms: true
+slept less than 1 s: true
+never runs backwards: true

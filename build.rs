@@ -17,26 +17,35 @@ fn main() {
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    // A target directory of its own: the outer build holds the lock on the
-    // usual one. The flags and wrappers of the outer build (clippy's, for
-    // one) are not meant for the runtime.
-    let target = out.join("runtime");
-    let status = Command::new(cargo)
-        .args([
-            "build",
-            "--release",
-            "--manifest-path",
-            "runtime/Cargo.toml",
-            "--target-dir",
-        ])
-        .arg(&target)
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .env_remove("CLIPPY_ARGS")
-        .env_remove("CARGO_TARGET_DIR")
-        .status()
-        .expect("run cargo to build the runtime");
-    assert!(status.success(), "the runtime library did not build");
-    let library = target.join("release/libtarn_rt.a");
-    std::fs::copy(&library, out.join("libtarn_rt.a")).expect("copy the runtime library");
+    // Once for Linux, once for AetherOS.
+    for (features, name) in [("", "libtarn_rt.a"), ("aetheros", "libtarn_rt_aetheros.a")] {
+        // A target directory of its own: the outer build holds the lock on
+        // the usual one. The flags and wrappers of the outer build
+        // (clippy's, for one) are not meant for the runtime.
+        let target = out.join(if features.is_empty() {
+            "runtime".to_string()
+        } else {
+            format!("runtime-{features}")
+        });
+        let status = Command::new(&cargo)
+            .args([
+                "build",
+                "--release",
+                "--manifest-path",
+                "runtime/Cargo.toml",
+                "--features",
+                features,
+                "--target-dir",
+            ])
+            .arg(&target)
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .env_remove("CLIPPY_ARGS")
+            .env_remove("CARGO_TARGET_DIR")
+            .status()
+            .expect("run cargo to build the runtime");
+        assert!(status.success(), "the runtime library did not build");
+        let library = target.join("release/libtarn_rt.a");
+        std::fs::copy(&library, out.join(name)).expect("copy the runtime library");
+    }
 }

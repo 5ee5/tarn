@@ -189,9 +189,9 @@ source ──lexer──> tokens ──parser──> AST ──checker──> HI
   is one 64-bit word (an `Int`, a `Float`, or a pointer to a heap object). Type descriptors
   emitted as data tell the runtime how to free, compare, hash and print each type.
 - **Runtime** is a small `no_std` Rust library (allocator, reference counting, strings,
-  lists, maps, formatting, system calls) linked statically into every program. It uses raw
-  system calls, not libc, so the output is a static executable. The same runtime builds for
-  AetherOS with a different system-call layer.
+  lists, maps, formatting, system calls) linked statically into every program. On Linux it
+  uses raw system calls, not libc, so the output is a static executable. The same runtime
+  builds for AetherOS with a different system layer, which calls that system's C library.
 - **Standard library** is written in Tarn on top of a few dozen intrinsics, and is the same
   code on both backends.
 

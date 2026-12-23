@@ -17,10 +17,8 @@ pub static tarn_stack_limit: Global<usize> = Global::new(0);
 /// Arguments consumed by the runtime itself (the number of a test).
 pub static SKIPPED_ARGS: Global<usize> = Global::new(0);
 
-/// The stack a program gets, and what is kept free below the limit for the
-/// runtime's own functions, which do not check.
-const STACK: usize = 1 << 30;
-const SMALLEST_STACK: usize = 8 << 20;
+/// What is kept free below the stack limit for the runtime's own functions,
+/// which do not check.
 const MARGIN: usize = 256 << 10;
 
 /// The tests of a program compiled for `tarn test`: a count, then that
@@ -39,6 +37,9 @@ unsafe extern "C" {
     fn tarn_on_stack(f: extern "C" fn() -> i64, top: *mut u8) -> i64;
 }
 
+// On Linux the program starts here. On AetherOS it starts in the system's
+// own `crt0`, which calls `main` below.
+#[cfg(not(feature = "aetheros"))]
 core::arch::global_asm!(
     r#"
     .globl _start
@@ -48,7 +49,11 @@ _start:
     and rsp, -16
     call tarn_rt_start
     ud2
+"#
+);
 
+core::arch::global_asm!(
+    r#"
     .globl tarn_on_stack
 tarn_on_stack:
     push rbp
@@ -96,6 +101,7 @@ extern "C" fn run() -> i64 {
     }
 }
 
+#[cfg(not(feature = "aetheros"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn tarn_rt_start(sp: *const usize) -> ! {
     unsafe {
@@ -106,18 +112,25 @@ unsafe extern "C" fn tarn_rt_start(sp: *const usize) -> ! {
         io::ARGV.set(argv);
         io::ENVP.set(argv.add(argc + 1));
     }
+    start()
+}
+
+/// Called by tinylibc's `crt0`. AetherOS passes arguments and nothing else:
+/// there is no environment.
+#[cfg(feature = "aetheros")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn main(argc: i32, argv: *const *const u8) -> i32 {
+    io::ARGC.set(argc.max(0) as usize);
+    io::ARGV.set(argv);
+    start()
+}
+
+fn start() -> ! {
+    os::init();
     let leaks = io::env(b"TARN_LEAKS").is_some_and(|v| !v.is_empty() && v != b"0");
     obj::CHECKING.set(leaks);
 
-    // Recursion is limited by memory alone, so the program gets a large
-    // stack of its own. It is only reserved; the system backs the pages
-    // that are touched.
-    let mut size = STACK;
-    let mut stack = os::map(size);
-    while stack.is_null() && size > SMALLEST_STACK {
-        size /= 2;
-        stack = os::map(size);
-    }
+    let (stack, size) = os::program_stack();
     if stack.is_null() {
         fail::out_of_memory();
     }

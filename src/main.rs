@@ -22,8 +22,12 @@ usage:
   tarn run   [--native] FILE [ARGS...]
                                  run a program: with the interpreter, or
                                  compiled to machine code
-  tarn build FILE [-o OUT]       compile a program to an executable file
-                                 (x86-64 Linux, statically linked)
+  tarn build [--target linux|aetheros] FILE [-o OUT]
+                                 compile a program to a statically linked
+                                 x86-64 executable file; for AetherOS also
+                                 --aetheros DIR (its sources; else
+                                 TARN_AETHEROS, else ../aetheros) and
+                                 --memory MIB (heap and stack, 64 if not given)
   tarn test  [--native] PATH...  run the `test` blocks of files and directories
   tarn repl                      interactive session
   tarn lsp                       language server for editors, on standard
@@ -234,41 +238,127 @@ fn scratch_file() -> PathBuf {
 
 /// Compiles the program in `file` to the executable `out`. The error value
 /// is the exit status.
-fn build_program(command: &str, file: &str, mode: native::Mode, out: &Path) -> Result<(), u8> {
+fn build_program(
+    command: &str,
+    file: &str,
+    mode: native::Mode,
+    target: &native::Target,
+    out: &Path,
+) -> Result<(), u8> {
     let mut map = SourceMap::new();
     let checked = load_program(command, Path::new(file), &mut map)?;
     if mode == native::Mode::Program && checked.program.entry.is_none() {
         eprintln!("tarn {command}: {file} has no `main` function");
         return Err(1);
     }
-    native::build(&checked.program, &map, checked.root_file, mode, out).map_err(|e| {
+    native::build(&checked.program, &map, checked.root_file, mode, target, out).map_err(|e| {
         eprintln!("tarn {command}: {e}");
         1
     })
 }
 
+/// Where the AetherOS sources are: as the option says, or the environment,
+/// or a checkout next to the current directory.
+fn aetheros_sources(option: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(dir) = option {
+        return Ok(dir);
+    }
+    if let Some(dir) = std::env::var_os("TARN_AETHEROS").filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
+    let beside = PathBuf::from("../aetheros");
+    if beside.join("user/libc/src/crt0.asm").is_file() {
+        return Ok(beside);
+    }
+    Err(
+        "the AetherOS target needs the AetherOS sources, whose C library programs are linked with\n  \
+         help: pass `--aetheros DIR`, or set TARN_AETHEROS to the directory of the checkout"
+            .to_string(),
+    )
+}
+
 fn cmd_build(args: &[String]) -> ExitCode {
     let (mut file, mut out) = (None, None);
+    let (mut target, mut sources, mut memory) = (None, None, None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        if arg == "-o" {
-            match rest.next() {
-                Some(path) => out = Some(PathBuf::from(path)),
-                None => {
-                    eprintln!("tarn build: `-o` needs a file name");
-                    return ExitCode::from(2);
-                }
+        // An option's value: the next argument, or an error.
+        let mut value = |what: &str| match rest.next() {
+            Some(value) => Ok(value.clone()),
+            None => {
+                eprintln!("tarn build: `{arg}` needs {what}");
+                Err(ExitCode::from(2))
             }
-        } else if file.is_none() {
-            file = Some(arg);
-        } else {
-            eprintln!("tarn build: one file at a time; `{arg}` is one too many");
-            return ExitCode::from(2);
+        };
+        match arg.as_str() {
+            "-o" => match value("a file name") {
+                Ok(path) => out = Some(PathBuf::from(path)),
+                Err(status) => return status,
+            },
+            "--target" => match value("a target: `linux` or `aetheros`") {
+                Ok(name) => target = Some(name),
+                Err(status) => return status,
+            },
+            "--aetheros" => match value("the directory of the AetherOS sources") {
+                Ok(dir) => sources = Some(PathBuf::from(dir)),
+                Err(status) => return status,
+            },
+            "--memory" => match value("a number of MiB") {
+                Ok(amount) => memory = Some(amount),
+                Err(status) => return status,
+            },
+            option if option.starts_with("--") => {
+                eprintln!("tarn build: unknown option `{option}`");
+                return ExitCode::from(2);
+            }
+            _ if file.is_none() => file = Some(arg),
+            _ => {
+                eprintln!("tarn build: one file at a time; `{arg}` is one too many");
+                return ExitCode::from(2);
+            }
         }
     }
     let Some(file) = file else {
         eprintln!("tarn build: no file given");
         return ExitCode::from(2);
+    };
+    let target = match target.as_deref() {
+        None | Some("linux") => {
+            if sources.is_some() || memory.is_some() {
+                eprintln!(
+                    "tarn build: `--aetheros` and `--memory` go with `--target aetheros` only"
+                );
+                return ExitCode::from(2);
+            }
+            native::Target::Linux
+        }
+        Some("aetheros") => {
+            let memory = match memory.as_deref() {
+                None => native::AETHEROS_MEMORY,
+                Some(text) => match text.parse::<usize>() {
+                    Ok(n) if native::AETHEROS_MEMORY_RANGE.contains(&n) => n,
+                    _ => {
+                        eprintln!(
+                            "tarn build: `--memory` takes a number of MiB from {} to {}, not `{text}`",
+                            native::AETHEROS_MEMORY_RANGE.start(),
+                            native::AETHEROS_MEMORY_RANGE.end()
+                        );
+                        return ExitCode::from(2);
+                    }
+                },
+            };
+            match aetheros_sources(sources) {
+                Ok(sources) => native::Target::AetherOs { sources, memory },
+                Err(e) => {
+                    eprintln!("tarn build: {e}");
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("tarn build: unknown target `{other}`; there are `linux` and `aetheros`");
+            return ExitCode::from(2);
+        }
     };
     // `tools/wc.tarn` becomes `wc` in the current directory.
     let out = out.unwrap_or_else(|| {
@@ -278,7 +368,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
         eprintln!("tarn build: the output would replace {file}; name another with `-o`");
         return ExitCode::from(2);
     }
-    match build_program("build", file, native::Mode::Program, &out) {
+    match build_program("build", file, native::Mode::Program, &target, &out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(status) => ExitCode::from(status),
     }
@@ -296,7 +386,13 @@ fn status_of(status: std::process::ExitStatus) -> u8 {
 
 fn run_native(file: &str, args: &[String]) -> ExitCode {
     let exe = scratch_file();
-    if let Err(status) = build_program("run", file, native::Mode::Program, &exe) {
+    if let Err(status) = build_program(
+        "run",
+        file,
+        native::Mode::Program,
+        &native::Target::Linux,
+        &exe,
+    ) {
         return ExitCode::from(status);
     }
     let status = std::process::Command::new(&exe).args(args).status();
@@ -365,6 +461,7 @@ fn native_tests(
         map,
         checked.root_file,
         native::Mode::Tests,
+        &native::Target::Linux,
         &exe,
     )?;
     let mut results = Vec::new();
