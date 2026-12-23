@@ -1,6 +1,7 @@
 //! Shared helpers for the integration tests.
 #![allow(dead_code)]
 
+pub mod generic;
 pub mod programs;
 pub mod typed;
 

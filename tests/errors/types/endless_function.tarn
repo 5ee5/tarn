@@ -1,0 +1,5 @@
+fn grow[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { grow(n - 1, (x, x)) }
+
+fn main(w: World) {
+  w.out.print("{grow(3, 1)}")
+}

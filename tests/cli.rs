@@ -218,6 +218,50 @@ fn run_reports_errors_instead_of_running() {
     assert_eq!(tarn(&["run", "no/such/file.tarn"]).status.code(), Some(2));
 }
 
+/// Generic recursion with a growing type (SPEC 5.7) has no machine code,
+/// so no command may accept it: not `check`, not the interpreter, which
+/// could run it, and not `build`, which used to work on it until the
+/// memory was gone.
+#[test]
+fn endless_generic_recursion_is_refused_by_every_command() {
+    let dir = scratch("endless");
+    let file = dir.join("grow.tarn");
+    std::fs::write(
+        &file,
+        "fn grow[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { grow(n - 1, (x, x)) }\nfn main(w: World) { w.out.print(\"{grow(3, 1)}\") }\n",
+    )
+    .unwrap();
+    let path = file.to_str().unwrap();
+    let out_file = dir.join("grow");
+    let mut reports = Vec::new();
+    for command in [
+        vec!["check", path],
+        vec!["run", path],
+        vec!["run", "--native", path],
+        vec!["build", path, "-o", out_file.to_str().unwrap()],
+        vec!["test", path],
+        vec!["test", "--native", path],
+    ] {
+        let out = tarn(&command);
+        assert_eq!(out.status.code(), Some(1), "{command:?}");
+        // `test` writes its summary there, the others nothing.
+        if command[0] != "test" {
+            assert_eq!(text(&out.stdout), "", "{command:?}");
+        }
+        let err = text(&out.stderr);
+        assert!(
+            err.contains("error: `grow` calls itself with a type that grows every time")
+                && err.contains("grow.tarn:1:59")
+                && err.contains("`grow[T]` needs `grow[(T, T)]`"),
+            "{command:?}:\n{err}"
+        );
+        reports.push(err);
+    }
+    assert!(!out_file.exists());
+    // The same report from all of them.
+    assert!(reports.iter().all(|r| *r == reports[0]), "{reports:#?}");
+}
+
 #[test]
 fn run_gives_the_program_its_files() {
     let dir = scratch("run-files");

@@ -1,0 +1,9 @@
+struct Nest[T] {
+  value: T
+  next: Nest[(T, T)]?
+}
+
+fn main(w: World) {
+  let n = Nest(value: 1, next: None)
+  w.out.print("{n}")
+}

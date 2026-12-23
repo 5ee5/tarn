@@ -1,0 +1,13 @@
+enum Tree[T] {
+  Leaf(T)
+  Node(Deep[T])
+}
+
+struct Deep[T] {
+  kids: List[Tree[Map[Str, T]]]
+}
+
+fn main(w: World) {
+  let t: Tree[Int] = Leaf(1)
+  w.out.print("{t}")
+}

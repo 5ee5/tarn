@@ -1,0 +1,17 @@
+error: `ping`, `pong` and `pang` call each other with a type that grows every time
+ --> tests/errors/types/endless_mutual.tarn:1:59
+  |
+1 | fn ping[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { pong(n - 1, [x]) }
+  |                                                           ^^^^^^^^^^^^^^^^ `T` becomes `List[T]` here
+note: and `pong` calls `pang` here
+ --> tests/errors/types/endless_mutual.tarn:3:36
+  |
+3 | fn pong[U](n: Int, y: U) -> Int => pang(n, y, 1)
+  |                                    ^^^^^^^^^^^^^
+note: and `pang` calls `ping` here
+ --> tests/errors/types/endless_mutual.tarn:5:45
+  |
+5 | fn pang[A, B](n: Int, a: A, b: B) -> Int => ping(n, a)
+  |                                             ^^^^^^^^^^
+note: `ping[T]` needs `pong[List[T]]`, which needs `pang[List[T], Int]`, which needs `ping[List[T]]`, which needs `pong[List[List[T]]]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`

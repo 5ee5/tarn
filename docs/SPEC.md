@@ -284,7 +284,8 @@ a block containing only `expr`. Parameters are immutable bindings.
 
 A function may have type parameters: `fn first[T](xs: List[T]) -> T?`. Type parameters
 have no bounds; see 10 for what generic code may do with a value of unknown type. Type
-arguments are never written at a call; they are inferred (9).
+arguments are never written at a call; they are inferred (9). A generic function may call
+itself, with one limit (5.7).
 
 ### 5.2 Methods and associated functions
 
@@ -331,7 +332,8 @@ enum Shape {
 
 Each variant has zero or more fields. Field names are optional and are documentation only:
 variants are constructed and matched by position. Enums may be generic and recursive
-(`enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`). Enum values are immutable.
+(`enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`), within the limit of 5.7. Enum values
+are immutable.
 
 ### 5.5 Constants
 
@@ -345,6 +347,64 @@ would be a runtime error is a compile error.
 
 `test "description" { ... }` declares a test. Tests are run by `tarn test` (13.3) and
 ignored otherwise. The body is an ordinary block of type `()`.
+
+### 5.7 Generic recursion
+
+A generic function or type is used with lists of type arguments: `first` with `[Int]`,
+`Pair` with `[Str, Float]`. Each list is an *instance*, and a program must need only
+finitely many of them. Ordinary generic recursion does: `fn count[T](xs: List[T], from:
+Int) -> Int` may call `count(xs, from + 1)`, which is the instance it is already in, and
+`enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }` contains only itself. What is not
+allowed is recursion in which a type argument grows on the way round:
+
+```tarn
+fn grow[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { grow(n - 1, (x, x)) }
+
+struct Nest[T] {
+  value: T
+  next: Nest[List[T]]?
+}
+```
+
+`grow[Int]` needs `grow[(Int, Int)]`, which needs `grow[((Int, Int), (Int, Int))]`, and so
+on without end; `Nest[Int]` contains `Nest[List[Int]]`, which contains
+`Nest[List[List[Int]]]`. Both are compile errors.
+
+The rule is about the declarations, not about what runs. One declaration *uses* another
+with certain type arguments in these places:
+
+- a function uses a function it calls or names as a value (7.7), with the type arguments
+  inferred there, and a type that appears in it (as the type of a parameter, a binding or
+  an expression), with the arguments written or inferred;
+- a struct or enum uses every struct or enum type that appears in the types of its fields,
+  also inside another type: a field of type `List[Nest[T]]` uses `Nest[T]`;
+- a lambda is part of the function it is written in.
+
+Take every type parameter of every function, struct and enum. Draw an arrow from the
+parameter `P` of `f` to the parameter `Q` of `g` wherever `f` uses `g` with a type argument
+for `Q` in which `P` occurs. The arrow is *growing* when that argument is more than `P`
+alone: `List[P]`, `(P, P)`, `P?`, `fn() -> P`, `Pair[P, Int]`. **A program is rejected if
+a growing arrow lies on a cycle of arrows.** Without such a cycle the instances are
+finitely many, whatever the program is called with; with one they never are.
+
+So these are all accepted:
+
+```tarn
+// A cycle without growth: two instances.
+fn swap[A, B](n: Int, a: A, b: B) -> Str => if n == 0 { "{a} {b}" } else { swap(n - 1, b, a) }
+
+// Growth that is not on a cycle: `B` gets `List[A]`, and nothing leads from `B` to `A`.
+fn once[A, B](n: Int, a: A, b: B) -> Str => if n == 0 { "{a} {b}" } else { once(n - 1, a, [a]) }
+
+// A larger type without a type parameter in it: no arrow at all.
+fn fixed[T](n: Int, x: T) -> Str => if n == 0 { "{x}" } else { fixed(n - 1, [n]) }
+```
+
+The rule does not look at whether the function is ever called, or whether the call can be
+reached: `grow` above is an error in a program that never uses it. The error is reported
+at the first growing use on the cycle, and shows the instances that follow from each other.
+A program that needs data nested to a depth known only when it runs keeps it in a type
+that stays the same, a list or a recursive enum.
 
 ## 6 Statements
 

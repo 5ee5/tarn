@@ -74,7 +74,7 @@ cargo test
 
 Every program under `tests/run`, every example and every app runs on the interpreter,
 as machine code, and as machine code that checks its own reference counting; all three
-must print the same and end with the same status. Besides that: snapshots of 175 error
+must print the same and end with the same status. Besides that: snapshots of 181 error
 messages, formatter round trips, fuzzing of the parser, checker, formatter and language
 server, generated programs compared between the backends, and the standard library's
 own tests (`tarn test tests/std`).

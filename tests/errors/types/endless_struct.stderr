@@ -1,0 +1,7 @@
+error: `Nest` contains itself with a type that grows every time
+ --> tests/errors/types/endless_struct.tarn:3:3
+  |
+3 |   next: Nest[(T, T)]?
+  |   ^^^^ `T` becomes `(T, T)` here
+note: `Nest[T]` contains `Nest[(T, T)]`, which contains `Nest[((T, T), (T, T))]`, and so on without end
+help: every list of type arguments is a type of its own, so it must not grow from one level to the next; hold the values in a type that stays the same, such as a `List`

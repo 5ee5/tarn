@@ -1,0 +1,15 @@
+error: `Stack.wrap` calls itself with a type that grows every time
+ --> tests/errors/types/endless_method.tarn:6:26
+  |
+6 |   if n == 0 { 0 } else { Stack(items: [self]).wrap(n - 1, extra) }
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `T` becomes `Stack[T]` here
+note: `Stack[T].wrap[U]` needs `Stack[Stack[T]].wrap[U]`, which needs `Stack[Stack[Stack[T]]].wrap[U]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`
+
+error: `unused` calls itself with a type that grows every time
+  --> tests/errors/types/endless_method.tarn:10:39
+   |
+10 | fn unused[A, B](a: A, b: B) -> Int => unused(b, [a])
+   |                                       ^^^^^^^^^^^^^^ `A` becomes `List[A]` here
+note: `unused[A, B]` needs `unused[B, List[A]]`, which needs `unused[List[A], List[B]]`, which needs `unused[List[B], List[List[A]]]`, which needs `unused[List[List[A]], List[List[B]]]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`

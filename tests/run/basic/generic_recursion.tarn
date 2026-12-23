@@ -1,0 +1,71 @@
+// Generic recursion that needs only finitely many instances (SPEC 5.7).
+
+struct Pair[A, B] {
+  first: A
+  second: B
+}
+
+enum Tree[T] {
+  Leaf
+  Node(Tree[T], T, Tree[T])
+}
+
+// The same instance all the way down.
+fn count[T](xs: List[T], from: Int) -> Int {
+  if from >= xs.len() {
+    0
+  } else {
+    1 + count(xs, from + 1)
+  }
+}
+
+fn insert[T](t: Tree[T], x: T) -> Tree[T] {
+  match t {
+    Leaf => Node(Leaf, x, Leaf)
+    Node(l, v, r) => if x < v { Node(insert(l, x), v, r) } else { Node(l, v, insert(r, x)) }
+  }
+}
+
+// Two instances that call each other: the parameters change places.
+fn swap[A, B](n: Int, a: A, b: B) -> Str => if n == 0 { "{a} {b}" } else { swap(n - 1, b, a) }
+
+// `B` gets a larger type once, and nothing comes back from it to `A`.
+fn once[A, B](n: Int, a: A, b: B) -> Str => if n == 0 { "{a} {b}" } else { once(n - 1, a, [a]) }
+
+// The larger type has no type parameter in it.
+fn fixed[T](n: Int, x: T) -> Str => if n == 0 { "{x}" } else { fixed(n - 1, [n]) }
+
+// Three instances: `even[Float]`, `odd[Pair[Float, Int]]`, `even[Int]`,
+// and from there `odd[Pair[Int, Int]]`.
+fn even[T](n: Int, x: T) -> Str {
+  if n == 0 {
+    "even {x}"
+  } else {
+    odd(n - 1, Pair(first: x, second: n))
+  }
+}
+
+fn odd[T](n: Int, x: T) -> Str => if n == 0 { "odd {x}" } else { even(n - 1, n) }
+
+// Through a lambda and through a function value.
+fn relay[A, B](n: Int, a: A, b: B) -> Str {
+  if n == 0 {
+    return "{a} {b}"
+  }
+  let again = fn() => relay(n - 1, b, a)
+  let other: fn(Int, A, B?) -> Str = last
+  again() + " | " + other(n, a, Some(b))
+}
+
+fn last[A, B](n: Int, a: A, b: B) -> Str => "{n} {a} {b}"
+
+fn main(w: World) {
+  w.out.print("{count([1, 2, 3], 0)} {count(["a"], 0)}")
+  w.out.print("{insert(insert(insert(Leaf, 2), 1), 3)}")
+  w.out.print(swap(3, 1, "a"))
+  w.out.print(once(2, 1, "b"))
+  w.out.print(fixed(2, "s"))
+  w.out.print(even(3, 1.5))
+  w.out.print(even(4, "x"))
+  w.out.print(relay(2, 1, "z"))
+}

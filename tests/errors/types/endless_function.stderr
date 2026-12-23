@@ -1,0 +1,7 @@
+error: `grow` calls itself with a type that grows every time
+ --> tests/errors/types/endless_function.tarn:1:59
+  |
+1 | fn grow[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { grow(n - 1, (x, x)) }
+  |                                                           ^^^^^^^^^^^^^^^^^^^ `T` becomes `(T, T)` here
+note: `grow[T]` needs `grow[(T, T)]`, which needs `grow[((T, T), (T, T))]`, and so on without end
+help: every list of type arguments is compiled as a function of its own, so it must not grow from one call to the next; pass a value whose type stays the same, such as a `List`

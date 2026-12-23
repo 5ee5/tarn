@@ -15,7 +15,7 @@ mod support;
 
 use std::path::Path;
 
-use support::{Rng, fuzz, programs, rounds, tarn_files, verify};
+use support::{Rng, fuzz, generic, programs, rounds, tarn_files, verify};
 use tarn::check;
 use tarn::diag;
 use tarn::fmt;
@@ -542,6 +542,72 @@ fn generated_programs_stay_within_the_line_width() {
         long * 200 <= total,
         "{long} of {total} lines are longer than {} columns",
         fmt::WIDTH
+    );
+}
+
+/// Generic functions that call each other, and generic types that contain
+/// each other, with type arguments made of their own parameters. Some such
+/// families need endlessly many instances (SPEC 5.7). Whether one does is
+/// found here by making instances until the types are deeper than a finite
+/// family could make them; the checker must come to the same verdict by its
+/// rule, and what it accepts the native backend must be able to compile.
+#[test]
+fn generic_recursion_is_refused_exactly_when_it_is_endless() {
+    let message = "with a type that grows every time";
+    let counts = std::sync::Mutex::new((0u64, 0u64));
+    fuzz(
+        "generic recursion",
+        rounds(300),
+        |seed| {
+            let family = generic::Family::random(&mut Rng::new(seed));
+            let endless = family.endless();
+            format!("// endless: {endless}\n{}", family.program(!endless))
+        },
+        |text| {
+            // A shrunk input has lost its first line, or its meaning.
+            let Some(endless) = text
+                .strip_prefix("// endless: ")
+                .and_then(|rest| rest.split_once('\n'))
+                .and_then(|(word, _)| word.parse::<bool>().ok())
+            else {
+                return;
+            };
+            let mut map = SourceMap::new();
+            let checked = check::check(&mut map, "family.tarn", text, &|_| None);
+            let rendered = diag::render_all(&checked.diags, &map, false);
+            let refused = checked.diags.iter().any(|d| d.message.contains(message));
+            assert_eq!(
+                refused, endless,
+                "the checker and the instances made by hand disagree:\n{rendered}"
+            );
+            if endless {
+                assert!(
+                    checked.diags.iter().all(|d| d.message.contains(message)),
+                    "an endless family has other errors too:\n{rendered}"
+                );
+                counts.lock().unwrap().0 += 1;
+            } else {
+                assert!(
+                    rendered.is_empty(),
+                    "a finite family has errors:\n{rendered}"
+                );
+                tarn::native::compile(
+                    &checked.program,
+                    &map,
+                    checked.root_file,
+                    tarn::native::Mode::Program,
+                    &tarn::native::Target::Linux,
+                )
+                .expect("a finite family compiles");
+                counts.lock().unwrap().1 += 1;
+            }
+        },
+    );
+    // The test is worth something only if both kinds come up.
+    let (endless, finite) = *counts.lock().unwrap();
+    assert!(
+        endless * 5 >= finite && finite * 5 >= endless,
+        "{endless} endless families and {finite} finite ones"
     );
 }
 

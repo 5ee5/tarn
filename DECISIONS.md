@@ -535,3 +535,48 @@ says so where it is a guess, since no profiler is installed (D15). I did not the
 make the slow things fast before publishing the numbers: the list of what would help is
 in PROGRESS.md.
 
+## After the nine phases
+
+**D75. In this round commits are made without waiting for a go-ahead.** D16 says the
+author identity is shown and confirmed before each commit. The instruction for this round
+is "don't ask me anything", and the two cannot both be followed. What D16 protects is the
+identity, so that is kept: before each commit the name and address git will use are read
+and shown, and the commit is made only if they are the ones every earlier commit carries
+(`e5 <e5@5ee5.dev>`). D16 applies again when the round is over.
+
+**D76. Generic recursion that grows a type is a compile error, by an exact rule.** `fn
+grow[T](n: Int, x: T) -> Int` calling `grow(n - 1, (x, x))` passed `check`, ran in the
+interpreter (which has no instances, D41) and made `tarn build` compile `grow[Int]`,
+`grow[(Int, Int)]`, ... until the memory was gone; a struct with a field of type
+`Nest[(T, T)]?` did the same to the type descriptions. Considered:
+
+- *A limit in the native backend* (so many instances, or types so deep, as Rust does). A
+  dozen lines, but `check` would say nothing, the interpreter would go on running what
+  cannot be built, the error would come and go with what `main` happens to reach, and the
+  specification would have a number in it that means nothing.
+- *Passing types at run time* for such functions. That is the design D52 rejected, kept
+  alive for a case nobody has asked for.
+- *The rule of ECMA-335 (II.9.2) for generic types*, applied to functions as well: an
+  arrow between type parameters wherever one declaration uses another, a growing arrow
+  where the argument is more than the parameter alone, an error exactly when a growing
+  arrow lies on a cycle. Chosen. It is exact (no cycle: finitely many instances; a cycle:
+  never finitely many), it needs no number, and it is decided on the checked tree, so
+  `check`, `run`, `build`, `test`, the session and the editor all report the same thing.
+
+The rule ignores whether the code is reached: a function that could not be compiled for
+any type argument is wrong where it stands, like a type error in a function nobody calls,
+and `tarn check` of a module without `main` must be able to say so. A lambda belongs to
+its function, since its code is compiled with that function's type arguments. Types that
+a function mentions and the three functions a `Map` description names are arrows too:
+they cannot close a cycle in a user's program today, but they are what the backend
+follows, and the check should not depend on my having thought of every case. The rule is
+SPEC 5.7; the pass is `src/check/instances.rs`.
+
+The message names the functions, points at the growing call with "`T` becomes `(T, T)`
+here", and spells out the instances that follow from each other. It is tested against a
+second opinion that knows nothing of arrows: `tests/support/generic.rs` makes random
+families of generic functions or types and decides whether they are endless by making
+instances until a type is deeper than a finite family could make it. Checker and
+instances agreed on 12,000 families, and replacing "grows" by a wrong test in the
+checker fails at the 24th.
+

@@ -1,0 +1,12 @@
+error: `Deep` and `Tree` contain each other with a type that grows every time
+ --> tests/errors/types/endless_enum.tarn:7:3
+  |
+7 |   kids: List[Tree[Map[Str, T]]]
+  |   ^^^^ `T` becomes `Map[Str, T]` here
+note: and `Tree` contains `Deep` here
+ --> tests/errors/types/endless_enum.tarn:3:3
+  |
+3 |   Node(Deep[T])
+  |   ^^^^
+note: `Deep[T]` contains `Tree[Map[Str, T]]`, which contains `Deep[Map[Str, T]]`, which contains `Tree[Map[Str, Map[Str, T]]]`, which contains `Deep[Map[Str, Map[Str, T]]]`, and so on without end
+help: every list of type arguments is a type of its own, so it must not grow from one level to the next; hold the values in a type that stays the same, such as a `List`

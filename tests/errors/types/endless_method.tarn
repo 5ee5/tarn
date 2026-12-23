@@ -1,0 +1,14 @@
+struct Stack[T] {
+  items: List[T]
+}
+
+fn Stack[T].wrap[U](self, n: Int, extra: U) -> Int {
+  if n == 0 { 0 } else { Stack(items: [self]).wrap(n - 1, extra) }
+}
+
+// Never called, and still an error: no list of type arguments would do.
+fn unused[A, B](a: A, b: B) -> Int => unused(b, [a])
+
+fn main(w: World) {
+  w.out.print("{Stack(items: [1]).wrap(2, "x")}")
+}

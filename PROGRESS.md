@@ -423,3 +423,27 @@ test tests/std` on both backends. Things given up after three attempts: one, the
 sampling profiler built on gdb in phase 7 (logged there). `../aetheros` was never
 written to.
 
+## After the nine phases
+
+**Endless generic instances (2026-12-23).** `tarn build` no longer runs out of memory on
+generic recursion that grows a type; such a program is a compile error everywhere (SPEC
+5.7, D76).
+
+- `src/check/instances.rs`: the pass, run at the end of every check. Functions (also
+  through lambdas, function values and methods), structs and enums, alone or in a ring.
+- Tests: six error snapshots (`tests/errors/types/endless_*`), accepted and refused
+  programs in `tests/check.rs`, a program test of recursion that is allowed
+  (`tests/run/basic/generic_recursion.tarn`: the same instance, parameters changing
+  places, growth off the cycle, through a lambda and a function value), and a
+  command-line test that `check`, `run`, `run --native`, `build`, `test` and `test
+  --native` all refuse the program from the report with the same message.
+- Fuzzing: `generic_recursion_is_refused_exactly_when_it_is_endless` in `tests/fuzz.rs`
+  compares the checker with instances made by hand on random families and compiles every
+  accepted one; and the generator of programs for the backend comparison now puts such a
+  family (a finite one) into half of its programs, so polymorphic recursion runs on the
+  interpreter, as machine code and under the leak check.
+
+What the tests found: nothing in the pass; two expectations of mine were wrong (which
+function of a ring is named first, and that `tarn test` writes its summary to standard
+output even when the file has errors).
+

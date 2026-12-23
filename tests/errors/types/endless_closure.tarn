@@ -1,0 +1,15 @@
+// The call is in a lambda, and the lambda belongs to `grow`.
+fn grow[T](n: Int, x: T) -> Int {
+  let again = fn() => grow(n - 1, Some(x))
+  if n == 0 { 0 } else { again() }
+}
+
+// No call at all: the function is used as a value.
+fn value[T](n: Int, x: T) -> Int {
+  let f: fn(Int, fn() -> T) -> Int = value
+  if n == 0 { 0 } else { f(n - 1, fn() => x) }
+}
+
+fn main(w: World) {
+  w.out.print("{grow(3, 1)} {value(2, 1)}")
+}

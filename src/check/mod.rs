@@ -15,6 +15,7 @@ mod consts;
 mod exhaust;
 mod expr;
 pub mod infer;
+mod instances;
 mod pat;
 
 use std::collections::HashMap;
@@ -267,6 +268,7 @@ impl<'a> Checker<'a> {
         for m in 0..self.modules.len() {
             self.check_bodies(m);
         }
+        self.check_instances();
         let has_main = self.modules[ROOT].values.contains_key("main");
         self.describe_declarations();
         self.make_entry();

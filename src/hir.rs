@@ -544,6 +544,13 @@ impl Expr {
         }
     }
 
+    /// Calls `f` on this expression and everything inside it, without
+    /// changing anything.
+    pub fn walk<'e>(&'e self, f: &mut dyn FnMut(&'e Expr)) {
+        f(self);
+        self.each_child(&mut |e| e.walk(f));
+    }
+
     /// Calls `f` on this expression and everything inside it.
     pub fn walk_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         f(self);

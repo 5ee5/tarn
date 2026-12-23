@@ -136,6 +136,74 @@ fn generic_types_carry_their_arguments() {
     );
 }
 
+/// SPEC 5.7: a program must need only finitely many instances of its
+/// generic functions and types.
+#[test]
+fn generic_recursion_may_not_grow_its_types() {
+    let grows = "with a type that grows every time";
+    // The same instance, or finitely many.
+    accepts("fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, x) }\n");
+    accepts("fn f[A, B](n: Int, a: A, b: B) -> Int => if n == 0 { 0 } else { f(n - 1, b, a) }\n");
+    accepts("fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, [n]) }\n");
+    accepts("fn f[A, B](n: Int, a: A, b: B) -> Int => if n == 0 { 0 } else { f(n - 1, a, [a]) }\n");
+    accepts(
+        "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { g(n - 1, [x]) }\nfn g[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, n) }\n",
+    );
+    accepts("fn f[T](xs: List[T]) -> List[List[T]] => xs.map(fn(x) => [x])\n");
+    accepts("enum Tree[T] {\n  Leaf\n  Node(Tree[T], T, Tree[T])\n}\n");
+    accepts("struct A[T] {\n  b: B[T]?\n}\n\nstruct B[T] {\n  a: A[T]?\n  more: A[Int]?\n}\n");
+    accepts("struct Twice[T] {\n  inner: List[(T, T)]\n  next: Twice[T]?\n}\n");
+
+    // One more level on every round.
+    rejects(
+        "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, [x]) }\n",
+        "`f` calls itself with a type that grows every time",
+    );
+    rejects(
+        "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, Some(x)) }\n",
+        "`T` becomes `T?` here",
+    );
+    rejects(
+        "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, fn() => x) }\n",
+        "`f[T]` needs `f[fn() -> T]`, which needs `f[fn() -> fn() -> T]`, and so on without end",
+    );
+    rejects(
+        "fn f[A, B](n: Int, a: A, b: B) -> Int => if n == 0 { 0 } else { f(n - 1, b, [a]) }\n",
+        grows,
+    );
+    rejects(
+        "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { g(n - 1, [x]) }\nfn g[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, x) }\n",
+        "`f` and `g` call each other with a type that grows every time",
+    );
+    // In a lambda, as a value, in a method, in a test.
+    rejects(
+        "fn f[T](n: Int, x: T) -> List[Int] => [n].map(fn(m) => f(m, [x]).len())\n",
+        grows,
+    );
+    rejects(
+        "fn f[T](n: Int, x: T) -> Int {\n  let g: fn(Int, List[T]) -> Int = f\n  g(n, [x])\n}\n",
+        "`f` uses itself with a type that grows every time",
+    );
+    rejects(
+        "struct S[T] {\n  x: T\n}\n\nfn S[T].deeper(self, n: Int) -> Int => if n == 0 { 0 } else { S(x: self).deeper(n - 1) }\n",
+        "`S.deeper` calls itself",
+    );
+    // Types.
+    rejects(
+        "struct Nest[T] {\n  next: Nest[List[T]]?\n}\n",
+        "`Nest` contains itself with a type that grows every time",
+    );
+    rejects(
+        "enum E[T] {\n  End\n  More(List[F[T]])\n}\n\nstruct F[T] {\n  e: E[(T, Int)]\n}\n",
+        "`F` and `E` contain each other",
+    );
+    // One message for one fault, whatever else uses the function.
+    let got = errors(
+        "fn f[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { f(n - 1, [x]) }\nfn g[T](x: T) -> Int => f(1, x) + f(2, [x])\nfn main() -> Int => g(1)\n",
+    );
+    assert_eq!(got.matches("error").count(), 1, "{got}");
+}
+
 #[test]
 fn the_last_expression_is_dropped_where_nothing_is_expected() {
     // SPEC 7.12: a function without `->`, a loop body and an `if` without

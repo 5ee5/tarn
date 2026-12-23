@@ -8,8 +8,12 @@
 //! functions only call functions declared before them, and no list grows
 //! inside a loop over a list. Strings are clipped wherever they are
 //! bound, so that doubling one in a loop cannot use up the memory.
+//!
+//! The types of those programs are a fixed handful. Generic functions and
+//! types come from `generic.rs` and are added to half of the programs.
 
 use super::Rng;
+use super::generic::Family;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum T {
@@ -133,11 +137,26 @@ pub fn program(seed: u64) -> String {
         in_main: false,
     };
     let mut out = String::from(PRELUDE);
+    // Half of the programs also have generic functions that call each other
+    // with types made of their own type parameters, or generic types that
+    // contain each other so: polymorphic recursion, of the kind that needs
+    // only finitely many instances (SPEC 5.7).
+    let family = g.rng.chance(50).then(|| Family::finite(&mut g.rng));
+    if let Some(family) = &family {
+        out += &family.declarations();
+    }
     for _ in 0..g.rng.range(1, 4) {
         out += &g.function();
         out.push('\n');
     }
-    out += &g.main();
+    let mut main = g.main();
+    if let Some(family) = &family {
+        // Before the closing brace of `main`.
+        main.truncate(main.len() - 2);
+        main += &family.statements();
+        main += "}\n";
+    }
+    out += &main;
     out
 }
 

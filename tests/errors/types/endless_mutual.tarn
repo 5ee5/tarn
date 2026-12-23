@@ -1,0 +1,9 @@
+fn ping[T](n: Int, x: T) -> Int => if n == 0 { 0 } else { pong(n - 1, [x]) }
+
+fn pong[U](n: Int, y: U) -> Int => pang(n, y, 1)
+
+fn pang[A, B](n: Int, a: A, b: B) -> Int => ping(n, a)
+
+fn main(w: World) {
+  w.out.print("{ping(3, 1)}")
+}
