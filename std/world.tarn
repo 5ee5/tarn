@@ -65,9 +65,11 @@ fn arg_at(index: Int) -> Str
 
 fn reason(code: Int) -> Str {
   match code {
+    1 => "operation not permitted"
     2 => "no such file or directory"
     7 => "argument list too long"
     8 => "not a program"
+    11 => "try again"
     13 => "permission denied"
     17 => "already exists"
     18 => "symbolic link leaves the sandbox"
@@ -208,6 +210,19 @@ struct MemFs {
 
 fn MemFs.has_dir(self, path: Str) -> Bool => path.is_empty() or self.dirs.has(path)
 
+// Why nothing is at `path`: 20 if a file stands where a directory on the
+// way should be, 2 if something is just not there.
+fn MemFs.missing(self, path: Str) -> Int {
+  var at = parent(path)
+  while not at.is_empty() {
+    if self.files.has(at) {
+      return 20
+    }
+    at = parent(at)
+  }
+  2
+}
+
 // True if something in the directory would be left behind.
 fn MemFs.has_children(self, dir: Str) -> Bool {
   for name in self.files.keys() {
@@ -274,16 +289,33 @@ fn Fs.locate(self, path: Str) -> Result[Str, Str] {
   }
 }
 
+// A file system made by `sub` in a sandbox works in a directory, as one
+// on a real file system does: 0 if it is there, or the number of the error
+// that every operation fails with.
+fn Fs.no_directory(self, mem: MemFs) -> Int {
+  if mem.has_dir(self.root) {
+    0
+  } else if mem.files.has(self.root) {
+    20
+  } else {
+    mem.missing(self.root)
+  }
+}
+
 pub fn Fs.read(self, path: Str) -> Result[Str, Str] {
   let p = self.locate(path)?
   match self.mem {
     Some(mem) => {
+      let code = self.no_directory(mem)
+      if code != 0 {
+        return Err(failure(path, code))
+      }
       if mem.has_dir(p) {
         return Err(failure(path, 21))
       }
       match mem.files.get(p) {
         Some(data) => Ok(data)
-        None => Err(failure(path, 2))
+        None => Err(failure(path, mem.missing(p)))
       }
     }
     None => {
@@ -309,14 +341,15 @@ fn Fs.store(self, path: Str, data: Str, append: Bool) -> Result[(), Str] {
   }
   match self.mem {
     Some(mem) => {
+      let code = self.no_directory(mem)
+      if code != 0 {
+        return Err(failure(path, code))
+      }
       if mem.has_dir(p) {
         return Err(failure(path, 21))
       }
-      if mem.files.has(parent(p)) {
-        return Err(failure(path, 20))
-      }
       if not mem.has_dir(parent(p)) {
-        return Err(failure(path, 2))
+        return Err(failure(path, mem.missing(p)))
       }
       if append {
         mem.files[p] = mem.files.get_or(p, "") + data
@@ -342,7 +375,17 @@ fn Fs.kind(self, path: Str) -> Int {
     return 0
   }
   match self.mem {
-    Some(mem) => if mem.has_dir(p) { 2 } else if mem.files.has(p) { 1 } else { 0 }
+    Some(mem) => {
+      if self.no_directory(mem) != 0 {
+        0
+      } else if mem.has_dir(p) {
+        2
+      } else if mem.files.has(p) {
+        1
+      } else {
+        0
+      }
+    }
     None => fs_kind(self.jail, p)
   }
 }
@@ -355,11 +398,15 @@ pub fn Fs.list(self, path: Str) -> Result[List[Str], Str] {
   let p = self.locate(path)?
   match self.mem {
     Some(mem) => {
+      let code = self.no_directory(mem)
+      if code != 0 {
+        return Err(failure(path, code))
+      }
       if mem.files.has(p) {
         return Err(failure(path, 20))
       }
       if not mem.has_dir(p) {
-        return Err(failure(path, 2))
+        return Err(failure(path, mem.missing(p)))
       }
       let names: List[Str] = []
       for name in mem.files.keys() {
@@ -394,14 +441,15 @@ pub fn Fs.make_dir(self, path: Str) -> Result[(), Str] {
   }
   match self.mem {
     Some(mem) => {
+      let code = self.no_directory(mem)
+      if code != 0 {
+        return Err(failure(path, code))
+      }
       if mem.has_dir(p) or mem.files.has(p) {
         return Err(failure(path, 17))
       }
-      if mem.files.has(parent(p)) {
-        return Err(failure(path, 20))
-      }
       if not mem.has_dir(parent(p)) {
-        return Err(failure(path, 2))
+        return Err(failure(path, mem.missing(p)))
       }
       mem.dirs[p] = true
       Ok(())
@@ -425,6 +473,10 @@ pub fn Fs.remove(self, path: Str) -> Result[(), Str] {
   }
   match self.mem {
     Some(mem) => {
+      let code = self.no_directory(mem)
+      if code != 0 {
+        return Err(failure(path, code))
+      }
       // The name of the directory itself is not in the directory.
       if self.jailed and p == self.root {
         return Err(failure(path, 13))
@@ -434,7 +486,7 @@ pub fn Fs.remove(self, path: Str) -> Result[(), Str] {
         return Ok(())
       }
       if p.is_empty() or not mem.dirs.has(p) {
-        return Err(failure(path, 2))
+        return Err(failure(path, mem.missing(p)))
       }
       if mem.has_children(p) {
         return Err(failure(path, 39))

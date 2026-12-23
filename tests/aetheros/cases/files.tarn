@@ -69,6 +69,35 @@ fn main(w: World) -> Result[(), Str] {
   say("ro make_dir", str(ro.make_dir("d")))
   say("unchanged", str(fs.read("{dir}/sub/new.txt")))
 
+  // The directory of a part is not a name in the part, and it must be a
+  // directory: nothing is done to the name itself.
+  say("itself", "{sub.exists("")} {sub.is_dir("")} {str(sub.read(""))}")
+  say("itself write", "{str(sub.write("", "x"))} {str(sub.append("", "x"))}")
+  say("itself make_dir", str(sub.make_dir("")))
+  say("itself remove", str(sub.remove("")))
+  let on_file = fs.sub("{dir}/a.txt")
+  say("on a file", "{on_file.exists("")} {on_file.is_dir("")} {str(on_file.read(""))}")
+  say("on a file write", "{str(on_file.write("", "x"))} {str(on_file.append("", "x"))}")
+  say("on a file list", str(on_file.list("")))
+  say("on a file make_dir", str(on_file.make_dir("")))
+  say("on a file remove", str(on_file.remove("")))
+  say("on a file inside", "{str(on_file.read("x"))} {str(on_file.write("x", "x"))}")
+  let missing = fs.sub("{dir}/missing")
+  say("missing", "{missing.exists("")} {missing.is_dir("")} {str(missing.read(""))}")
+  say("missing write", "{str(missing.write("", "x"))} {str(missing.append("", "x"))}")
+  say("missing list", str(missing.list("")))
+  say("missing make_dir", str(missing.make_dir("")))
+  say("missing remove", str(missing.remove("")))
+  say("missing inside", "{str(missing.write("x", "x"))} {str(missing.make_dir("d"))}")
+  // The same one level down: a part of a part.
+  let outer = fs.sub(dir)
+  let inner = outer.sub("a.txt")
+  say("inner on a file", "{str(inner.read(""))} {str(inner.write("", "x"))} {inner.exists("")}")
+  let gone = outer.sub("missing")
+  say("inner missing", "{str(gone.write("", "x"))} {str(gone.make_dir(""))} {gone.exists("")}")
+  say("a.txt", str(fs.read("{dir}/a.txt")))
+  say("nothing made", str(fs.list(dir)))
+
   for name in ["sub/deep.txt", "sub/new.txt", "sub", "a.txt", "b.txt", "bytes", "big", "pieces"] {
     say("remove {name}", str(fs.remove("{dir}/{name}")))
   }

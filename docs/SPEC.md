@@ -970,8 +970,8 @@ Error strings have the form `path: reason`, where the reason is one of
 `already exists`, `directory not empty`, `read-only file system`, `no space left`,
 `name too long`, `argument list too long`, `not a program`,
 `path leaves the sandbox`, `symbolic link leaves the sandbox`,
-`too many symbolic links`, `not supported by this system`, or `error N` with the system
-error number.
+`too many symbolic links`, `not supported by this system`, `operation not permitted`,
+`try again`, or `error N` with the system error number.
 
 **Restricted file systems.** `fs.sub(dir)` is a file system that reaches what is in
 `dir` and nothing else. This holds for every operation, for every path, and for
@@ -988,21 +988,29 @@ whatever is in the directory, at the time of the operation:
   directory on the way, and whether what it points to exists or not: the operation fails
   with `symbolic link leaves the sandbox`, and `exists` and `is_dir` are false. So
   nothing outside is read, listed, written, made or removed, and `write` and `append`
-  create no file outside through a link to a name that is not there yet. A link whose
-  target begins with `/` counts as leading out, even if the target lies in `dir`. A link
-  itself is a name in the directory: `remove` removes the link and never what it points
-  to, and `list` gives its name.
+  create no file outside through a link to a name that is not there yet. What counts is
+  every step of the way, not where it ends: a link whose target begins with `/` leads
+  out, even if the target lies in `dir`, and so does one that climbs above `dir` and
+  comes back (`../dir/file`), and so do the links of `/proc` that stand for a place
+  (`/proc/self/cwd`, `/proc/self/root`). A link itself is a name in the directory:
+  `remove` removes the link and never what it points to, and `list` gives its name.
 - *No moment in between.* The path is not examined first and used afterwards. The
   system itself resolves it from the open directory and refuses the step that would lead
   out, so a link put in place while the operation runs is refused like one that was
-  there before. On Linux this is `openat2` with `RESOLVE_BENEATH`, which needs Linux
-  5.6; on an older system every operation of a restricted file system fails with `not
-  supported by this system`, and nothing weaker is tried instead.
+  there before, and a link that stays inside works whatever else is renamed meanwhile.
+  On Linux this is `openat2` with `RESOLVE_BENEATH`, which needs Linux 5.6; on an older
+  system every operation of a restricted file system fails with `not supported by this
+  system` (with `operation not permitted` where the system forbids the call instead),
+  `exists` and `is_dir` are false, and nothing weaker is tried instead.
 - *The directory.* `dir` is named by the file system `sub` is called on. On the file
   system `main` is given it is an ordinary path, which may itself go through links.
-  `sub` does not look at it: it is looked up at each operation, so a directory that is
-  not there gives `no such file or directory` then. `remove("")` fails with `permission
-  denied`, since the name of the directory is not in the directory.
+  `sub` does not look at it: it is looked up at each operation, and it must be a
+  directory then. If nothing is there, every operation fails with `no such file or
+  directory`, and if a file is there, with `not a directory`, whatever the path;
+  `exists` and `is_dir` are false. The empty path is the directory itself, and its name
+  is not in the directory: no operation makes, reads, replaces or removes what has that
+  name. `read("")`, `write("", ..)` and `append("", ..)` fail with `is a directory`,
+  `make_dir("")` with `already exists`, and `remove("")` with `permission denied`.
 - *A part of a part.* `fs.sub(a).sub(b)` is held by both: `b` is looked up in `a` by
   these rules, and the paths in `b`. If `b` climbs above `a` as written, the result is a
   file system that is empty and cannot be written.

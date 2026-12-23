@@ -474,6 +474,28 @@ operation, so someone who can rename it from outside can change what it means. T
 AetherOS build was checked by the `aetheros` suite only as far as that suite uses `sub`
 (`tests/aetheros/cases/files.tarn`).
 
+**`Fs.sub`, reviewed (2026-12-23).** A second reader tried to break the above and found
+no way out through links, and five other faults; all are fixed or decided (D79).
+
+- A restricted file system needs its directory and never acts on its name: the same on
+  Linux, in a `Sandbox` and on AetherOS. Before, the last two made, read and replaced
+  what had the directory's name. `tests/std/world.tarn` (two new tests),
+  `tests/run/basic/fs_real.tarn` and `tests/aetheros/cases/files.tarn` (the same twenty
+  lines of output on Linux and on AetherOS).
+- Links written with many `..` work while files are renamed: 100,000 tries instead of
+  128. `tests/cli.rs`, `links_that_stay_inside_work_while_files_are_renamed`: with the
+  old bound nine lookups in ten fail in it.
+- The links of `/proc` are refused as links that leave: `fs_jail.tarn` now goes through
+  `/proc/self/root` itself with every operation.
+- With `openat2` refused, every operation says so. `tests/cli.rs`,
+  `without_openat2_a_restricted_file_system_does_nothing`, runs both backends under a
+  system call filter, once with `ENOSYS` and once with `EPERM`.
+- The in-memory file system says `not a directory` for a path through a file.
+
+Known gaps: a link that stays inside by an absolute target or by leaving and coming
+back is refused (D77, D79). The lookup of a link with hundreds of `..` can take
+milliseconds while other processes rename files without pause.
+
 **Licence, CI and the oldest Rust (2026-12-23).** D78.
 
 - `LICENSE` (MIT) and `license` in both manifests.

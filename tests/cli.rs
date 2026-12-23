@@ -551,6 +551,260 @@ fn a_program_for_aetheros_is_a_static_executable_with_its_memory() {
     }
 }
 
+/// What `without_openat2_a_restricted_file_system_does_nothing` runs.
+const REFUSED: &str = r#"fn main(w: World) -> Result[(), Str] {
+  let dir = w.env.get("TARN_SCRATCH").ok_or("TARN_SCRATCH is not set")?
+  let jail = w.fs.sub("{dir}/jail")
+  w.out.print("read: {str(jail.read("plain.txt"))}")
+  w.out.print("write: {str(jail.write("new.txt", "x"))} {str(jail.write("", "x"))}")
+  w.out.print("append: {str(jail.append("plain.txt", "x"))}")
+  w.out.print("list: {str(jail.list(""))}")
+  w.out.print("make_dir: {str(jail.make_dir("d"))} {str(jail.make_dir(""))}")
+  w.out.print("remove: {str(jail.remove("plain.txt"))} {str(jail.remove(""))}")
+  w.out.print("exists: {jail.exists("plain.txt")} {jail.is_dir("")}")
+  w.out.print("sub: {str(jail.sub("a").read("x"))} {str(jail.read_only().read("plain.txt"))}")
+  w.out.print("not restricted: {str(w.fs.read("{dir}/jail/plain.txt"))}")
+  Ok(())
+}
+"#;
+
+/// Makes the `openat2` system call fail with `error` in this process and
+/// in every program it starts, as on a Linux before 5.6 (`ENOSYS`) or under
+/// a filter that does not know the call (`EPERM`). For a child process,
+/// between `fork` and `exec`.
+fn refuse_openat2(error: u32) -> std::io::Result<()> {
+    #[repr(C)]
+    struct Instruction {
+        code: u16,
+        jump_true: u8,
+        jump_false: u8,
+        k: u32,
+    }
+    #[repr(C)]
+    struct Program {
+        len: u16,
+        filter: *const Instruction,
+    }
+    unsafe extern "C" {
+        fn prctl(option: i32, ...) -> i32;
+    }
+    const PR_SET_SECCOMP: i32 = 22;
+    const PR_SET_NO_NEW_PRIVS: i32 = 38;
+    const SECCOMP_MODE_FILTER: usize = 2;
+    const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
+    const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+    let filter = [
+        // Load the number of the system call.
+        Instruction {
+            code: 0x20,
+            jump_true: 0,
+            jump_false: 0,
+            k: 0,
+        },
+        // openat2 goes on to the next instruction, the rest skip it.
+        Instruction {
+            code: 0x15,
+            jump_true: 0,
+            jump_false: 1,
+            k: 437,
+        },
+        Instruction {
+            code: 0x06,
+            jump_true: 0,
+            jump_false: 0,
+            k: SECCOMP_RET_ERRNO | error,
+        },
+        Instruction {
+            code: 0x06,
+            jump_true: 0,
+            jump_false: 0,
+            k: SECCOMP_RET_ALLOW,
+        },
+    ];
+    let program = Program {
+        len: filter.len() as u16,
+        filter: filter.as_ptr(),
+    };
+    // SAFETY: the kernel copies the program before the call returns.
+    let failed = unsafe {
+        prctl(PR_SET_NO_NEW_PRIVS, 1usize, 0usize, 0usize, 0usize) != 0
+            || prctl(
+                PR_SET_SECCOMP,
+                SECCOMP_MODE_FILTER,
+                &program as *const Program,
+            ) != 0
+    };
+    if failed {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// `Fs.sub` stands on `openat2`, and where the system does not have it,
+/// nothing weaker is tried instead (SPEC 14.6): every operation of a
+/// restricted file system fails and says why, also the ones that are
+/// answered without looking anything up, and nothing is read or changed.
+/// The file system that is not restricted works as ever.
+#[test]
+fn without_openat2_a_restricted_file_system_does_nothing() {
+    use std::os::unix::process::CommandExt;
+
+    const EPERM: u32 = 1;
+    const ENOSYS: u32 = 38;
+    for (error, said) in [
+        (ENOSYS, "not supported by this system"),
+        (EPERM, "operation not permitted"),
+    ] {
+        for backend in [&["run"][..], &["run", "--native"]] {
+            let dir = scratch(&format!("refused-{error}-{}", backend.len()));
+            let program = dir.join("refused.tarn");
+            std::fs::write(&program, REFUSED).unwrap();
+            let jail = dir.join("jail");
+            std::fs::create_dir_all(jail.join("a")).unwrap();
+            std::fs::write(jail.join("plain.txt"), "plain").unwrap();
+
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            command
+                .args(backend)
+                .arg(&program)
+                .env("TARN_SCRATCH", &dir);
+            // SAFETY: between `fork` and `exec` this makes two system calls
+            // and touches no memory but its own.
+            unsafe {
+                command.pre_exec(move || refuse_openat2(error));
+            }
+            let output = command
+                .output()
+                .expect("run tarn with a system call filter");
+
+            assert_eq!(text(&output.stderr), "", "{backend:?}");
+            let no = |path: &str| format!("Err(\"{path}: {said}\")");
+            assert_eq!(
+                text(&output.stdout),
+                format!(
+                    "read: {}\nwrite: {} {}\nappend: {}\nlist: {}\nmake_dir: {} {}\n\
+                     remove: {} {}\nexists: false false\nsub: {} {}\n\
+                     not restricted: Ok(\"plain\")\n",
+                    no("plain.txt"),
+                    no("new.txt"),
+                    no(""),
+                    no("plain.txt"),
+                    no(""),
+                    no("d"),
+                    no(""),
+                    no("plain.txt"),
+                    no(""),
+                    no("x"),
+                    no("plain.txt"),
+                ),
+                "{backend:?}"
+            );
+            let mut names: Vec<String> = std::fs::read_dir(&jail)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["a", "plain.txt"], "{backend:?}");
+            assert_eq!(
+                std::fs::read_to_string(jail.join("plain.txt")).unwrap(),
+                "plain"
+            );
+        }
+    }
+}
+
+/// What `links_that_stay_inside_work_while_files_are_renamed` runs.
+const BUSY: &str = r#"fn main(w: World) -> Result[(), Str] {
+  let dir = w.env.get("TARN_SCRATCH").ok_or("TARN_SCRATCH is not set")?
+  let jail = w.fs.sub("{dir}/jail")
+  var read = 0
+  var there = 0
+  var listed = 0
+  var failed = ""
+  for _ in 0..200 {
+    match jail.read("far") {
+      Ok(_) => {
+        read += 1
+      }
+      Err(e) => {
+        failed = e
+      }
+    }
+    if jail.exists("far") {
+      there += 1
+    }
+    match jail.list("far_dir") {
+      Ok(_) => {
+        listed += 1
+      }
+      Err(e) => {
+        failed = e
+      }
+    }
+  }
+  w.out.print("read {read}, there {there}, listed {listed}, failed: {failed}")
+  Ok(())
+}
+"#;
+
+/// A link that stays in the directory may be written with `..` (SPEC 14.6).
+/// The system can only follow such a link beneath a directory if no file
+/// was renamed meanwhile, anywhere on the machine, and gives up if one was;
+/// the lookup is then tried again (`src/beneath.rs`). Here other threads do
+/// nothing but rename files in another directory, and every lookup through
+/// a link with five hundred `..` in it must still succeed. (With the 128
+/// tries of the first version, nine in ten of these lookups failed.)
+#[test]
+fn links_that_stay_inside_work_while_files_are_renamed() {
+    use std::os::unix::fs::symlink;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    for backend in [&["run"][..], &["run", "--native"]] {
+        let dir = scratch(&format!("busy-{}", backend.len()));
+        let program = dir.join("busy.tarn");
+        std::fs::write(&program, BUSY).unwrap();
+        let (jail, elsewhere) = (dir.join("jail"), dir.join("elsewhere"));
+        std::fs::create_dir_all(jail.join("a")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(jail.join("plain.txt"), "plain").unwrap();
+        symlink("a/../".repeat(500) + "plain.txt", jail.join("far")).unwrap();
+        symlink("a/../".repeat(500) + "a", jail.join("far_dir")).unwrap();
+
+        let stop = AtomicBool::new(false);
+        let output = std::thread::scope(|scope| {
+            for i in 0..4 {
+                let (stop, elsewhere) = (&stop, &elsewhere);
+                scope.spawn(move || {
+                    let (a, b) = (
+                        elsewhere.join(format!("a{i}")),
+                        elsewhere.join(format!("b{i}")),
+                    );
+                    std::fs::write(&a, "").unwrap();
+                    while !stop.load(Ordering::Relaxed) {
+                        std::fs::rename(&a, &b).unwrap();
+                        std::fs::rename(&b, &a).unwrap();
+                    }
+                });
+            }
+            let output = Command::new(env!("CARGO_BIN_EXE_tarn"))
+                .args(backend)
+                .arg(&program)
+                .env("TARN_SCRATCH", &dir)
+                .output()
+                .expect("run tarn");
+            stop.store(true, Ordering::Relaxed);
+            output
+        });
+
+        assert_eq!(text(&output.stderr), "", "{backend:?}");
+        assert_eq!(
+            text(&output.stdout),
+            "read 200, there 200, listed 200, failed: \n",
+            "{backend:?}"
+        );
+    }
+}
+
 /// What `a_restricted_file_system_cannot_be_raced_out_of_its_directory`
 /// runs: every operation of a file system made by `Fs.sub`, again and again,
 /// on names that are being changed under it.

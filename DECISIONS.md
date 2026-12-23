@@ -683,3 +683,44 @@ everything builds and every test passes, AetherOS and editors included. With 1.9
 anything in this code, and 1.98.0 is the oldest version with which the ordinary
 commands work. The runtime's manifest says the same, since the build script builds it
 with the same Rust. Older would need an older Cranelift.
+
+**D79. What the review of `Fs.sub` found, and what was done about each.** A reviewer
+who had not written D77's code tried to get out of a restricted file system. Through
+links it could not: 25,875 cases of operation, link and path, and races and exhausted
+descriptors, all held. It found five other things.
+
+- *A restricted file system acted on the name of its own directory*, in a `Sandbox` and
+  on AetherOS: with no directory `part`, `fs.sub("part").write("", ..)` made a file
+  `part` beside the sandbox, and with a file there, `read("")` read it and `write("")`
+  replaced it. On Linux the directory is opened first, so none of this could happen
+  there, and the three disagreed. Now the rule is in SPEC 14.6 and holds everywhere: the
+  directory must be a directory at each operation (`no such file or directory`, `not a
+  directory`), and the empty path is the directory itself, which no operation makes,
+  reads, replaces or removes. The in-memory file system checks this at the start of
+  every operation (`Fs.no_directory`); the AetherOS side of the runtime asks for the
+  kind of the directory before it joins the path. Along the way the in-memory file
+  system learnt to say `not a directory` for a path through a file, as both systems do.
+- *`error 11` under renames.* The kernel gives up a walk through `..` beneath a
+  directory when any file on the machine is renamed meanwhile, and asks to be called
+  again. 128 tries were not enough: with four processes that only rename, a link with
+  20 `..` failed 3% of the time and one with 500 `..` nine times in ten. Considered:
+  trying without end (a program that cannot be stopped by a kernel that keeps saying
+  no), a time limit (a clock in code that has none), a larger bound. Chosen: 100,000
+  tries. One walk through 500 `..` succeeds about once in 770 tries under that load, so
+  the bound is not reached, and the loop still ends. Should it ever be reached, the
+  text is `try again` and no longer a number.
+- *The links of `/proc` were refused with the wrong reason*, `too many symbolic links`:
+  `RESOLVE_NO_MAGICLINKS` answers `ELOOP`. The flag stays, since it is what keeps a
+  descriptor-like link from being followed at all. When a walk ends in `ELOOP` it is
+  asked once more with `RESOLVE_BENEATH` alone and `O_PATH`, which opens nothing that
+  can be read or written and makes nothing: if that says the link leaves, that is the
+  reason given. A real loop still says `too many symbolic links`.
+- *Links that stay inside by an absolute target, or by going out and coming back*, are
+  refused. That is D77's choice and stays: the kernel judges each step, and a rule that
+  judged the end of the way instead would have to be built on something else. SPEC 14.6
+  now names the second kind too.
+- *Without `openat2`*, `remove("")` said `permission denied` and `make_dir("")`
+  `already exists`, the two answers given without a lookup. Both now ask the system
+  first, so every operation says `not supported by this system`. A filter that answers
+  `EPERM` instead of `ENOSYS` (older container runtimes) gave `error 1`; it is now
+  `operation not permitted`.

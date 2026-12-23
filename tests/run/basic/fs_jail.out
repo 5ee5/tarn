@@ -4,6 +4,13 @@ read through link out: Err("dir_out/secret.txt: symbolic link leaves the sandbox
 read deeper: Err("dir_out/dir/inner.txt: symbolic link leaves the sandbox")
 read absolute link: Err("absolute: symbolic link leaves the sandbox")
 read magic link: Err("magic/Cargo.toml: symbolic link leaves the sandbox")
+read by /proc: Err("rootDIR/out/secret.txt: symbolic link leaves the sandbox")
+write by /proc: Err("rootDIR/out/made.txt: symbolic link leaves the sandbox")
+append by /proc: Err("rootDIR/out/secret.txt: symbolic link leaves the sandbox")
+list by /proc: Err("rootDIR/out: symbolic link leaves the sandbox")
+make_dir by /proc: Err("rootDIR/out/made: symbolic link leaves the sandbox")
+remove by /proc: Err("rootDIR/out/secret.txt: symbolic link leaves the sandbox")
+exists by /proc: false false false false
 read two links: Err("twice/secret.txt: symbolic link leaves the sandbox")
 read up and out: Err("a/up_out/secret.txt: symbolic link leaves the sandbox")
 read loop: Err("loop: too many symbolic links")

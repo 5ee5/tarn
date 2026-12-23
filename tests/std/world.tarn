@@ -128,6 +128,69 @@ test "a sub file system cannot remove its own directory" {
   assert data.write("x", "y") == Err("x: no such file or directory")
 }
 
+test "a sub file system needs its directory, and is not its name" {
+  let box = Sandbox.new()
+  let fs = box.world.fs
+  assert fs.write("notes.txt", "old") == Ok(())
+  // No directory: nothing is made under that name, by any operation.
+  let part = fs.sub("part")
+  assert part.write("", "made") == Err(": no such file or directory")
+  assert part.append("", "made") == Err(": no such file or directory")
+  assert part.make_dir("") == Err(": no such file or directory")
+  assert part.remove("") == Err(": no such file or directory")
+  assert part.read("") == Err(": no such file or directory")
+  assert part.list("") == Err(": no such file or directory")
+  assert part.write("x", "y") == Err("x: no such file or directory")
+  assert part.make_dir("d") == Err("d: no such file or directory")
+  assert not part.exists("") and not part.is_dir("")
+  assert fs.list("") == Ok(["notes.txt"])
+  // A file where the directory should be: it is not read, replaced,
+  // added to or removed through its own name.
+  let on_file = fs.sub("notes.txt")
+  assert on_file.read("") == Err(": not a directory")
+  assert on_file.write("", "new") == Err(": not a directory")
+  assert on_file.append("", "new") == Err(": not a directory")
+  assert on_file.make_dir("") == Err(": not a directory")
+  assert on_file.remove("") == Err(": not a directory")
+  assert on_file.list("") == Err(": not a directory")
+  assert on_file.read("x") == Err("x: not a directory")
+  assert on_file.write("x", "y") == Err("x: not a directory")
+  assert not on_file.exists("") and not on_file.is_dir("")
+  assert fs.read("notes.txt") == Ok("old")
+  // The same one level down, and below a file.
+  assert fs.make_dir("data") == Ok(())
+  assert fs.write("data/file", "kept") == Ok(())
+  let data = fs.sub("data")
+  assert data.sub("none").write("", "x") == Err(": no such file or directory")
+  assert data.sub("file").write("", "x") == Err(": not a directory")
+  assert data.sub("file").read("") == Err(": not a directory")
+  assert data.sub("file/below").read("") == Err(": not a directory")
+  assert data.sub("file/below").make_dir("") == Err(": not a directory")
+  assert data.list("") == Ok(["file"])
+  assert fs.read("data/file") == Ok("kept")
+  // The directory itself, when it is one.
+  assert data.exists("") and data.is_dir("")
+  assert data.read("") == Err(": is a directory")
+  assert data.write("", "x") == Err(": is a directory")
+  // The directory may come later: it is looked up at each operation.
+  assert fs.make_dir("part") == Ok(())
+  assert part.write("x", "y") == Ok(())
+  assert fs.read("part/x") == Ok("y")
+}
+
+test "a path through a file is not a directory" {
+  let fs = Sandbox.new().world.fs
+  assert fs.write("file", "text") == Ok(())
+  assert fs.read("file/x") == Err("file/x: not a directory")
+  assert fs.read("file/x/y") == Err("file/x/y: not a directory")
+  assert fs.write("file/x/y", "") == Err("file/x/y: not a directory")
+  assert fs.make_dir("file/x/y") == Err("file/x/y: not a directory")
+  assert fs.list("file/x") == Err("file/x: not a directory")
+  assert fs.remove("file/x") == Err("file/x: not a directory")
+  assert fs.read("none/x") == Err("none/x: no such file or directory")
+  assert not fs.exists("file/x")
+}
+
 test "a sub file system of a sub file system is held by both" {
   let box = Sandbox.new()
   let fs = box.world.fs

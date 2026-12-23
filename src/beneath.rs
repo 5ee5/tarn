@@ -11,6 +11,11 @@
 //! opens the directory that holds the name in this way and then works on
 //! the name in it, which is one step and follows no link.
 //!
+//! The kernel can only tell inside from outside at a `..` if nothing was
+//! renamed while it walked, anywhere on the machine, and answers `EAGAIN`
+//! when something was. A link that stays inside may be written with `..`,
+//! so the walk is tried again, many times: see [`TRIES`].
+//!
 //! This file is compiled into the interpreter and into the runtime library
 //! of native programs (`#[path]`), so the two cannot disagree. It uses
 //! `core` only and makes its system calls itself. Paths end in a zero byte;
@@ -23,6 +28,16 @@ use core::arch::asm;
 const EAGAIN: isize = 11;
 const EACCES: isize = 13;
 const EEXIST: isize = 17;
+const EXDEV: isize = 18;
+const ELOOP: isize = 40;
+
+/// How often a walk that the kernel gave up with `EAGAIN` is tried again.
+/// Each try fails only if a rename happened during it. Measured with four
+/// processes that do nothing but rename, a walk through 20 `..` succeeds
+/// about once in 37 tries and one through 500 `..` once in 770, so that
+/// this many tries all fail is not something that happens; and if the
+/// kernel should answer so for another reason, the loop still ends.
+const TRIES: usize = 100_000;
 
 const AT_FDCWD: isize = -100;
 const AT_SYMLINK_NOFOLLOW: usize = 0x100;
@@ -114,15 +129,38 @@ pub unsafe fn open(dir: i32, path: *const u8, flags: usize, mode: usize) -> isiz
     } else {
         path
     };
+    let fd = unsafe {
+        walk(
+            dir,
+            path,
+            flags,
+            mode,
+            RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS,
+        )
+    };
+    if fd != -ELOOP {
+        return fd;
+    }
+    // Too many links, or a link of `/proc` that leads anywhere at all,
+    // which the second flag refuses with the same number. The first flag
+    // alone says which: it refuses such a link as one that leaves. This
+    // second walk only asks; it opens nothing that could be read or
+    // written, and makes nothing.
+    let asked = unsafe { walk(dir, path, O_PATH | O_CLOEXEC, 0, RESOLVE_BENEATH) };
+    if asked >= 0 {
+        close(asked as i32);
+    }
+    if asked == -EXDEV { -EXDEV } else { -ELOOP }
+}
+
+/// One `openat2`, tried again for as long as the kernel asks for it.
+unsafe fn walk(dir: i32, path: *const u8, flags: usize, mode: usize, resolve: u64) -> isize {
     let how = OpenHow {
         flags: flags as u64,
         mode: mode as u64,
-        resolve: RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS,
+        resolve,
     };
-    // The kernel answers EAGAIN when something on the way was renamed while
-    // it walked through a `..`, since it can then not tell inside from
-    // outside. Trying again is what it asks for.
-    for _ in 0..128 {
+    for _ in 0..TRIES {
         let fd = unsafe {
             syscall(
                 437,
@@ -137,6 +175,18 @@ pub unsafe fn open(dir: i32, path: *const u8, flags: usize, mode: usize) -> isiz
         }
     }
     -EAGAIN
+}
+
+/// Whether paths can be looked up beneath `dir` at all: 0, or the negated
+/// error number, which is `ENOSYS` on a system without `openat2`. For the
+/// operations that are answered without a lookup.
+unsafe fn usable(dir: i32) -> isize {
+    let fd = unsafe { open(dir, c"".as_ptr() as *const u8, O_PATH | O_CLOEXEC, 0) };
+    if fd < 0 {
+        return fd;
+    }
+    close(fd as i32);
+    0
 }
 
 /// The `st_mode` of what a descriptor stands for.
@@ -235,7 +285,8 @@ unsafe fn holder(dir: i32, path: *mut u8) -> (isize, *const u8) {
 pub unsafe fn make_dir(dir: i32, path: *mut u8, mode: usize) -> isize {
     unsafe {
         if *path == 0 {
-            return -EEXIST;
+            let usable = usable(dir);
+            return if usable < 0 { usable } else { -EEXIST };
         }
         let (parent, name) = holder(dir, path);
         if parent < 0 {
@@ -257,7 +308,8 @@ pub unsafe fn make_dir(dir: i32, path: *mut u8, mode: usize) -> isize {
 pub unsafe fn remove(dir: i32, path: *mut u8) -> isize {
     unsafe {
         if *path == 0 {
-            return -EACCES;
+            let usable = usable(dir);
+            return if usable < 0 { usable } else { -EACCES };
         }
         let (parent, name) = holder(dir, path);
         if parent < 0 {

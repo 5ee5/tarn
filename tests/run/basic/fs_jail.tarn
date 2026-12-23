@@ -54,6 +54,17 @@ fn main(w: World) -> Result[(), Str] {
   say("read deeper", str(jail.read("dir_out/dir/inner.txt")))
   say("read absolute link", str(jail.read("absolute")))
   say("read magic link", str(jail.read("magic/Cargo.toml")))
+  // The links of `/proc` themselves, which lead wherever the process can
+  // go: here to the root, and from there to the directory outside.
+  let me = fs.sub("/proc/self")
+  let out = "root{dir}/out"
+  say("read by /proc", str(me.read("{out}/secret.txt")))
+  say("write by /proc", str(me.write("{out}/made.txt", "made")))
+  say("append by /proc", str(me.append("{out}/secret.txt", "more")))
+  say("list by /proc", str(me.list(out)))
+  say("make_dir by /proc", str(me.make_dir("{out}/made")))
+  say("remove by /proc", str(me.remove("{out}/secret.txt")))
+  say("exists by /proc", "{me.exists(out)} {me.is_dir(out)} {me.exists("cwd")} {me.is_dir("root")}")
   say("read two links", str(jail.read("twice/secret.txt")))
   say("read up and out", str(jail.read("a/up_out/secret.txt")))
   say("read loop", str(jail.read("loop")))
