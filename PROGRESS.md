@@ -694,8 +694,8 @@ name, a lambda, a function as a value, a `main`, a test; each on the interpreter
 machine code and with `TARN_LEAKS=1`). On AetherOS the same programs were run once by
 hand in the `aetheros` suite.
 
-Known gaps: a `main` or a test with a frame that does not fit the stack at all reports
-`stack overflow` without a position; a frame of more than 1 GiB is an error of the
+Known gaps: a test with a frame that does not fit the stack at all reports `stack
+overflow` without a position (a `main` reports it at its own name); a frame of more than 1 GiB is an error of the
 native compiler only; what the runtime needs below a frame (9 KiB of the 128 KiB it
 has) was measured by hand and nothing checks it again, and there is still no guard
 page below the stack; no case in `tests/aetheros` has a large frame; a function that
@@ -763,3 +763,16 @@ output stands elsewhere in the C version (its library writes every 4,096 bytes).
 version needs the GNU C library (`ucontext.h`); built with AddressSanitizer it has the
 first stack only, and LeakSanitizer reports the nodes its parser drops at a syntax
 error. Scripts over 2 GiB were run in Tarn and C only.
+
+**The frame check, read by a second reader (2026-12-23).** None of its four claims
+broke: the entry bytes decoded and tried at their edges in a debugger, 44 functions
+with large frames and every number of argument and result words, the lowest byte
+written (66,384 below the limit, of 262,144), every way into such a function, 2,000
+generated programs, 114 executables identical to those of the compiler before, six
+cases on AetherOS. Three small things: the test of D92 looked for the removed
+executable a moment too early and failed under load (it waits now); a `main` with a
+frame larger than the stack does get a position, its own name, and only a test gets
+none (comment and entry above corrected); and "the same bytes" of D94 is true of
+executables, not of object files, in which the code now comes after the data. Not
+looked at: a function that becomes deep only on its second compiling, frames near
+1 GiB, what the runtime's deepest paths write on AetherOS.

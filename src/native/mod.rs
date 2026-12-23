@@ -743,8 +743,10 @@ impl<'p> Gen<'p> {
     /// that would reach below it is never made, as if the caller had found
     /// the stack used up before the call, and the error is reported at the
     /// call that was noted: by `Call` for a function called by name, by
-    /// `CallValue` for a lambda or a function used as a value. For `main`
-    /// and for a test nothing was noted, and the error has no position.
+    /// `CallValue` for a lambda or a function used as a value. `main` is
+    /// called by name too, from the entry of the program, so for it the
+    /// position is its own name. For a test nothing was noted, and the
+    /// error has no position.
     /// (The runtime notes nothing either when it calls a hook of `Map`;
     /// those are functions of the library, whose frames are small.)
     fn enter_checked(&mut self, id: FuncId, frame: u32) -> Result<FuncId, String> {

@@ -977,8 +977,14 @@ fn a_program_ends_with_the_tarn_that_runs_it() {
         let mut line = String::new();
         output.read_line(&mut line).unwrap();
         assert_eq!(line, "started\n", "native: {native}");
-        // The executable is gone once the program runs.
+        // The executable goes once the program runs: `tarn` removes it
+        // right after starting it, which may be a moment after the
+        // program's first line.
         let exe = std::env::temp_dir().join(format!("tarn-run-{}", tarn.id()));
+        let waited = std::time::Instant::now();
+        while exe.exists() && waited.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(!exe.exists(), "{} is still there", exe.display());
 
         tarn.kill().unwrap();
