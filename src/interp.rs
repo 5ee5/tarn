@@ -1243,22 +1243,42 @@ impl<'p> Interp<'p> {
         Ok(())
     }
 
-    fn same(a: &Value, b: &Value) -> bool {
-        match (a, b) {
+    /// Identity (SPEC 10.1). What cannot change has none: strings are
+    /// compared by their bytes, tuples and enum values part by part.
+    fn same(&mut self, a: &Value, b: &Value, at: At) -> Res<bool> {
+        Ok(match (a, b) {
             (Value::Unit, Value::Unit) => true,
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
             (Value::Bool(a), Value::Bool(b)) => a == b,
-            // Strings cannot change, so two with the same bytes are one value.
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Tag(_, a), Value::Tag(_, b)) => a == b,
-            (Value::Enum(a), Value::Enum(b)) => Rc::ptr_eq(a, b),
-            (Value::Tuple(a), Value::Tuple(b)) => Rc::ptr_eq(a, b),
+            (Value::Enum(a), Value::Enum(b)) => {
+                if a.variant != b.variant {
+                    return Ok(false);
+                }
+                self.check_stack(at)?;
+                for (x, y) in a.fields.iter().zip(&b.fields) {
+                    if !self.same(x, y, at)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Value::Tuple(a), Value::Tuple(b)) => {
+                self.check_stack(at)?;
+                for (x, y) in a.0.iter().zip(&b.0) {
+                    if !self.same(x, y, at)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
             (Value::List(a), Value::List(b)) => Rc::ptr_eq(a, b),
             (Value::Struct(a), Value::Struct(b)) => Rc::ptr_eq(a, b),
             (Value::Fn(a), Value::Fn(b)) => Rc::ptr_eq(a, b),
             _ => false,
-        }
+        })
     }
 
     // ---- Intrinsics ----
@@ -1291,7 +1311,7 @@ impl<'p> Interp<'p> {
                 self.write_text(&args[0], which == Intrinsic::Repr, &mut out, at)?;
                 Value::bytes(out)
             }
-            Intrinsic::Same => Value::Bool(Self::same(&args[0], &args[1])),
+            Intrinsic::Same => Value::Bool(self.same(&args[0], &args[1], at)?),
             Intrinsic::Hash => Value::Int(self.hash(&args[0], at)? as i64),
             Intrinsic::Caller => Value::str(&self.position(self.entry)),
 

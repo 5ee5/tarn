@@ -1,0 +1,557 @@
+// Options, results and tuples in every place a value can be: results and
+// arguments, locals, fields, lists, maps, closures and patterns, with parts
+// that are counted and parts that are not, from two words to more than fit
+// in registers.
+
+struct Entry {
+  name: Str
+  var span: (Int, Int)
+  var note: Str?
+  var last: Result[(Str, Int), Str]
+  var deep: ((Str, Str), Int?)?
+}
+
+enum Shape {
+  Dot
+  Named(name: (Str, Str), size: Int?)
+  Boxed(corner: (Float, Float), other: (Float, Float), label: Result[Str, Int])
+}
+
+fn label(n: Int) -> Str => "item-{n}"
+
+// ---- Results and arguments ----
+
+fn pair(n: Int) -> (Str, Int) => (label(n), n)
+
+fn triple(n: Int) -> (Str, Int, Str) => (label(n), n, label(n + 1))
+
+fn four(n: Int) -> (Int, Str, Float, Bool) => (n, label(n), n.to_float() / 2.0, n % 2 == 0)
+
+fn five(n: Int) -> (Int, Str, Int, Str, Int) => (n, label(n), n + 1, label(n + 1), n + 2)
+
+fn nested(n: Int) -> ((Str, Int), (Int, Str)) => (pair(n), (n, label(n)))
+
+fn find(n: Int) -> Str? {
+  if n % 3 == 0 {
+    None
+  } else {
+    Some(label(n))
+  }
+}
+
+fn find_pair(n: Int) -> (Str, Int)? {
+  if n < 0 {
+    return None
+  }
+  Some(pair(n))
+}
+
+fn find_wide(n: Int) -> (Int, Int, Int, Str)? {
+  if n == 0 {
+    None
+  } else {
+    Some((n, n * 2, n * 3, label(n)))
+  }
+}
+
+fn twice(n: Int) -> Int?? {
+  if n < 0 {
+    None
+  } else if n == 0 {
+    Some(None)
+  } else {
+    Some(Some(n))
+  }
+}
+
+fn parse(text: Str) -> Result[Int, Str] {
+  match text.to_int() {
+    Some(n) => Ok(n)
+    None => Err("not a number: {text}")
+  }
+}
+
+fn parse_pair(a: Str, b: Str) -> Result[(Int, Int), Str] {
+  Ok((parse(a)?, parse(b)?))
+}
+
+fn both(a: Str, b: Str) -> Result[(Str, Int), (Int, Str)] {
+  let (x, y) = match parse_pair(a, b) {
+    Ok(p) => p
+    Err(e) => {
+      return Err((e.len(), e))
+    }
+  }
+  Ok(("{a}+{b}", x + y))
+}
+
+fn check(n: Int) -> Result[(), Str] {
+  if n > 2 {
+    return Err("too large: {n}")
+  }
+  Ok(())
+}
+
+fn first_of(p: (Str, Int)) -> Str => p.0
+
+fn describe(o: Str?, r: Result[Int, Str], t: (Int, Str, Float, Bool)) -> Str {
+  let a = match o {
+    Some(s) => s
+    None => "-"
+  }
+  let b = match r {
+    Ok(n) => "ok {n}"
+    Err(e) => "err {e}"
+  }
+  let (n, s, x, f) = t
+  "{a} | {b} | {n} {s} {x} {f}"
+}
+
+// ---- Generics ----
+
+fn id[T](x: T) -> T => x
+
+fn swap[A, B](p: (A, B)) -> (B, A) => (p.1, p.0)
+
+fn wrap[T](x: T) -> T? => Some(x)
+
+fn dup[T](x: T) -> (T, T) => (x, x)
+
+fn or_else[T](o: T?, fallback: T) -> T {
+  match o {
+    Some(x) => x
+    None => fallback
+  }
+}
+
+fn collect[T](n: Int, make: fn(Int) -> T) -> List[T] {
+  let out: List[T] = []
+  for i in 0..n {
+    out.push(make(i))
+  }
+  out
+}
+
+fn last_two[T](xs: List[T]) -> (T, T)? {
+  let n = xs.len()
+  if n < 2 {
+    return None
+  }
+  Some((xs[n - 2], xs[n - 1]))
+}
+
+fn apply[A, B](f: fn(A) -> B, x: A) -> B => f(x)
+
+// ---- Parts of the program ----
+
+fn results(w: World) {
+  w.out.print("{pair(1)} {triple(2)} {four(3)} {five(4)} {nested(5)}")
+  w.out.print("{find(1)} {find(3)} {find_pair(2)} {find_pair(-2)} {find_wide(0)} {find_wide(2)}")
+  w.out.print("{twice(-1)} {twice(0)} {twice(4)}")
+  w.out.print("{parse("12")} {parse("x")} {parse_pair("1", "2")} {parse_pair("1", "b")}")
+  w.out.print("{both("3", "4")} {both("3", "four")} {check(1)} {check(3)}")
+  w.out.print(first_of(pair(6)))
+  w.out.print(first_of(("lit", 0)))
+  w.out.print(describe(find(1), parse("9"), four(4)))
+  w.out.print(describe(None, Err("no"), (0, "", 0.0, false)))
+  // Values that are made and never looked at.
+  pair(7)
+  find(7)
+  parse("seven")
+  five(7)
+  let _ = nested(8)
+}
+
+fn locals(w: World) {
+  var p = pair(1)
+  let q = p
+  p = pair(2)
+  w.out.print("{p} {q}")
+  p = q
+  p = (p.0 + "!", p.1 + 1)
+  w.out.print("{p} {q} {p.0} {q.1}")
+  var o = find(1)
+  for i in 0..5 {
+    let before = o
+    o = find(i)
+    if i == 3 {
+      w.out.print("{before} -> {o}")
+    }
+  }
+  var r: Result[(Str, Int), Str] = Err("first")
+  var log = ""
+  for i in 0..4 {
+    r = match r {
+      Ok((s, n)) => {
+        if n > 1 {
+          Err(s)
+        } else {
+          Ok((s + ".", n + 1))
+        }
+      }
+      Err(e) => Ok((e, 0))
+    }
+    log = "{log}{r};"
+  }
+  w.out.print(log)
+  // A local that is bound on one way only.
+  for i in 0..3 {
+    if i == 1 {
+      let only = triple(i)
+      w.out.print("{only}")
+    }
+  }
+  let t = five(1)
+  let u = t
+  w.out.print("{t.1} {u.3} {t == u} {t.0 + u.4}")
+  let (a, (b, c)) = (label(1), (label(2), 3))
+  let ((d, e), _) = nested(9)
+  w.out.print("{a} {b} {c} {d} {e}")
+}
+
+fn fields(w: World) {
+  let e = Entry(name: "e", span: (1, 2), note: None, last: Err("nothing yet"), deep: None)
+  w.out.print("{e}")
+  e.span = (e.span.1, e.span.0 + 10)
+  e.note = Some(label(1))
+  e.last = Ok(pair(2))
+  e.deep = Some(((label(3), label(4)), Some(5)))
+  w.out.print("{e}")
+  let note = e.note
+  let last = e.last
+  let deep = e.deep
+  e.note = None
+  e.last = Err(label(6))
+  e.deep = Some((("a", "b"), None))
+  w.out.print("{note} {last} {deep}")
+  w.out.print("{e.span.0} {e.span.1} {e.note} {e.last} {e.deep}")
+  let f = Entry(name: "f", span: e.span, note: note, last: last, deep: deep)
+  w.out.print("{f == e} {f < e} {f.note == note} {f.deep == deep}")
+  f.note = e.note
+  f.last = e.last
+  f.deep = e.deep
+  w.out.print("{f == e} {f.name < e.name}")
+
+  let shapes = [
+    Dot,
+    Named(("a", "b"), Some(3)),
+    Named((label(1), label(2)), None),
+    Boxed((0.0, 1.5), (2.0, -0.0), Ok(label(3))),
+    Boxed((0.0, 1.5), (2.0, 0.0), Err(4)),
+  ]
+  for s in shapes {
+    let text = match s {
+      Dot => "dot"
+      Named((first, _), Some(n)) => "{first} of {n}"
+      Named((_, second), None) => "{second} of none"
+      Boxed((x, _), (_, y), Ok(name)) => "{name} {x} {y}"
+      Boxed(corner, other, Err(code)) => "{corner} {other} {code}"
+    }
+    w.out.print(text)
+  }
+  w.out.print("{shapes[3] == shapes[4]} {shapes[1] < shapes[2]} {shapes}")
+}
+
+fn lists(w: World) {
+  let pairs: List[(Str, Int)] = []
+  for i in 0..6 {
+    pairs.push((label(6 - i), i * i))
+  }
+  pairs.sort()
+  w.out.print("{pairs}")
+  pairs.sort_by(fn(a, b) => a.1 > b.1)
+  w.out.print("{pairs[0]} {pairs[5].0} {pairs.len()}")
+  pairs[2] = pairs[4]
+  pairs[0] = ("first", -1)
+  let third = pairs[2]
+  pairs.insert(1, third)
+  let gone = pairs.remove(3)
+  w.out.print("{pairs} {gone} {pairs.pop()} {pairs.first()} {pairs.last()} {pairs.get(9)}")
+  w.out.print(
+    "{pairs.index_of(third)} {pairs.contains(("first", -1))} {pairs.contains(("first", 1))}",
+  )
+  pairs.reverse()
+  let part = pairs.slice(1, 3)
+  pairs.extend(part)
+  w.out.print("{part} {pairs.copy() == pairs} {pairs.len()}")
+  var total = 0
+  var names = ""
+  for (name, n) in pairs {
+    total += n
+    names = names + name.slice(5, name.len())
+  }
+  w.out.print("{total} {names}")
+  pairs.clear()
+  w.out.print("{pairs} {pairs.pop()}")
+
+  let options: List[Str?] = [None, Some("a"), find(2), find(3)]
+  options.push(Some(label(9)))
+  options[0] = options[4]
+  var seen = 0
+  for o in options {
+    if let Some(text) = o {
+      seen += text.len()
+    }
+  }
+  w.out.print(
+    "{options} {seen} {options.index_of(None)} {options.filter(fn(o) => o.is_some()).len()}",
+  )
+
+  let results = collect(5, fn(i) => parse(if i % 2 == 0 { "{i}" } else { "n{i}" }))
+  let good = results.filter(fn(r) => r.is_ok()).map(fn(r) => r.unwrap())
+  let bad = results.map(fn(r) => r.map_err(fn(e) => e.len()))
+  w.out.print("{results}")
+  w.out.print("{good} {bad} {results.find(fn(r) => r.is_err())}")
+
+  let wide = collect(4, four)
+  let wider = collect(3, five)
+  let filled = List.filled(3, (label(0), Some(0)))
+  filled[1] = (label(1), None)
+  w.out.print("{wide}")
+  w.out.print("{wider} {filled}")
+  w.out.print("{last_two(wide)} {last_two(wider)} {last_two(filled)} {last_two([1])}")
+  let sums = wide.fold((0, ""), fn(acc, t) => (acc.0 + t.0, acc.1 + t.1.slice(5, t.1.len())))
+  w.out.print("{sums} {wide.any(fn(t) => t.3)} {wide.all(fn(t) => t.3)}")
+
+  let grid: List[List[(Int, Int)?]] = []
+  for y in 0..3 {
+    let row: List[(Int, Int)?] = []
+    for x in 0..3 {
+      row.push(if x == y { None } else { Some((x, y)) })
+    }
+    grid.push(row)
+  }
+  grid[1][1] = grid[0][2]
+  grid[2] = grid[0]
+  w.out.print("{grid}")
+}
+
+fn maps(w: World) {
+  let by_pair: Map[(Int, Str), Int?] = [:]
+  for i in 0..12 {
+    let key = (i % 3, label(i % 2))
+    let old = by_pair.get(key)
+    by_pair[key] = match old {
+      Some(Some(n)) => Some(n + i)
+      Some(None) => Some(i)
+      None => None
+    }
+  }
+  w.out.print("{by_pair}")
+  w.out.print("{by_pair.get((0, "item-0"))} {by_pair.get((7, ""))} {by_pair.has((2, "item-1"))}")
+  w.out.print("{by_pair.remove((1, "item-1"))} {by_pair.remove((1, "item-1"))} {by_pair.len()}")
+  let entries = by_pair.entries()
+  entries.sort()
+  w.out.print("{entries} {by_pair.keys()} {by_pair.values()}")
+
+  let by_result: Map[Result[Int, Str], (Str, Str)] = [:]
+  for text in ["1", "x", "2", "x", "1"] {
+    let key = parse(text)
+    let (count, _) = by_result.get_or(key, ("", ""))
+    by_result[key] = (count + "+", text)
+  }
+  w.out.print("{by_result} {by_result[Ok(1)]} {by_result.get(Err("?"))}")
+  let copy: Map[Result[Int, Str], (Str, Str)] = [:]
+  for (k, v) in by_result.entries() {
+    copy[k] = v
+  }
+  w.out.print(
+    "{copy == by_result} {["a": Some(1)] == ["a": None]} {["a": (1, 2)] == ["a": (1, 2)]}",
+  )
+}
+
+fn counter(start: (Int, Str)) -> fn() -> (Int, Str) {
+  let state = [start]
+  fn() {
+    state[0] = (state[0].0 + 1, state[0].1 + "'")
+    state[0]
+  }
+}
+
+fn closures(w: World) {
+  let p = pair(1)
+  let o = find(2)
+  let r = parse_pair("3", "4")
+  let t = five(5)
+  let show = fn(extra: Str?) => "{p} {o} {r} {t.3} {extra}"
+  w.out.print(show(None))
+  w.out.print(show(Some("more")))
+  let next = counter((0, "c"))
+  next()
+  w.out.print("{next()} {next()}")
+  let make = fn(n: Int) => fn(m: Int) => (find(n), find(m), p)
+  w.out.print("{make(1)(3)} {make(3)(1)}")
+  // Named functions as values, through their wrappers.
+  let f = find_pair
+  let g = both
+  let h: fn((Str, Int)) -> (Int, Str) = swap
+  let d: fn(Str?) -> (Str?, Str?) = dup
+  w.out.print("{f(1)} {f(-1)} {g("1", "2")} {g("1", "x")} {h(p)} {d(o)} {d(None)}")
+  w.out.print(
+    "{apply(five, 6)} {apply(twice, 0)} {apply(first_of, p)} {apply(fn(q: (Str, Int)) => q.1, p)}",
+  )
+  let steps: List[fn(Int?) -> Int?] = [
+    fn(x) => x,
+    fn(x) => x.map(fn(n) => n + 1),
+    fn(x) => match x {
+      Some(n) if n > 1 => None
+      other => other
+    },
+  ]
+  var value = Some(0)
+  var trace = ""
+  for i in 0..5 {
+    value = steps[i % 3](value)
+    trace = "{trace}{value} "
+  }
+  w.out.print(trace)
+}
+
+fn classify(v: (Int?, Result[Str, Int])) -> Str {
+  match v {
+    (None, Ok("zero")) | (Some(0), Ok(_)) => "zero"
+    (Some(n), Ok(text)) if n == text.len() => "length of {text}"
+    (Some(1 | 2), Err(code)) => "small, {code}"
+    (Some(n), Err(3)) => "three for {n}"
+    (None, Err(code)) => "nothing, {code}"
+    (first, second) => "other: {first} {second}"
+  }
+}
+
+fn patterns(w: World) {
+  let cases = [
+    (None, Ok("zero")),
+    (Some(0), Ok("anything")),
+    (Some(4), Ok("four")),
+    (Some(2), Err(7)),
+    (Some(9), Err(3)),
+    (None, Err(-1)),
+    (Some(5), Ok("five?")),
+    (None, Ok("none")),
+  ]
+  for c in cases {
+    w.out.print(classify(c))
+  }
+  let Some((name, n)) = find_pair(3) else {
+    return
+  }
+  let Ok((x, y)) = parse_pair("5", "6") else {
+    return
+  }
+  w.out.print("{name} {n} {x} {y}")
+  if let Some(Some(inner)) = twice(8) {
+    w.out.print("inner {inner}")
+  }
+  if let Some(None) = twice(0) {
+    w.out.print("some none")
+  }
+  var o = find_wide(3)
+  var steps = 0
+  while let Some((a, _, _, text)) = o {
+    steps += a
+    o = if a > 1 { find_wide(a - 1) } else { None }
+    w.out.print("{text} {steps}")
+  }
+  let Err(why) = both("1", "y") else {
+    return
+  }
+  w.out.print("{why} {why.0}")
+  let Some(missing) = find(3) else {
+    w.out.print("nothing at 3")
+    return
+  }
+  w.out.print(missing)
+}
+
+fn universal(w: World) {
+  let a = (label(1), Some(2), parse("x"))
+  let b = (label(1), Some(2), parse("x"))
+  let c = (label(1), None, parse("3"))
+  w.out.print("{a == b} {a != c} {a < c} {c < a} {a <= b} {[a, c] == [b, c]}")
+  w.out.print(
+    "{Some(1) < None} {None < Some(1)} {Some(1) < Some(2)} {Some((1, "b")) < Some((1, "a"))}",
+  )
+  let e: Result[Int, Str] = Err("e")
+  let u: Result[((), Int), Str] = Ok(((), 1))
+  w.out.print("{Ok(5) < e} {e < Ok(5)} {e == Err("e")} {u == Ok(((), 1))} {u < Err("")}")
+  let nan = 0.0 / 0.0
+  w.out.print(
+    "{Some(nan) == Some(nan)} {(nan, 1) == (nan, 1)} {Some(0.0) == Some(-0.0)} {(1.5, "x") < (2.5, "a")}",
+  )
+  w.out.print(
+    "{str(a)} {str(Some("q"))} {str(("q", 'q'))} {[Some("q")]} {Some(Some("q"))} {((), Some(()))}",
+  )
+  let units: Result[(), ()] = Ok(())
+  w.out.print("{units} {units == Err(())} {Some(()) == Some(())} {((), ()) == ((), ())}")
+  let keys: Map[(Str, Int?), Int] = [:]
+  keys[("a", Some(1))] = 1
+  keys[("a", None)] = 2
+  keys[("a", Some(1))] = 3
+  keys[(label(1), twice(3).unwrap())] = 4
+  keys[(label(1), None)] = 5
+  w.out.print("{keys}")
+}
+
+fn early(text: Str, items: List[(Str, Int)]) -> Result[(Str, Int), Str] {
+  var best = (label(0), 0)
+  for (name, n) in items {
+    if n < 0 {
+      continue
+    }
+    let limit = parse(text)?
+    if n > limit {
+      break
+    }
+    best = (name + text, n + parse(name.slice(5, name.len()))?)
+  }
+  Ok(best)
+}
+
+fn counting(w: World) {
+  let items = [pair(1), pair(-1), pair(2), pair(3)]
+  w.out.print("{early("2", items)} {early("two", items)} {early("9", items)}")
+  items.push(("item-x", 1))
+  w.out.print("{early("9", items)}")
+  // The same value in many places, and the places emptied one by one.
+  let shared = (label(1), Some(label(2)))
+  let all = List.filled(4, shared)
+  let holder = Entry(name: "h", span: (0, 0), note: shared.1, last: Ok((shared.0, 1)), deep: None)
+  let keep = fn() => shared
+  all[0] = (label(3), None)
+  all.pop()
+  holder.note = None
+  holder.last = Err("gone")
+  w.out.print("{all} {holder.note} {keep()}")
+  var chain: (Str, Str?)? = None
+  for i in 0..4 {
+    chain = match chain {
+      None => Some((label(i), None))
+      Some((name, _)) => Some((label(i), Some(name)))
+    }
+  }
+  w.out.print("{chain}")
+  let unused: (Int, Str) = if items.len() > 100 {
+    return
+  } else {
+    (items.len(), label(items.len()))
+  }
+  w.out.print("{unused}")
+}
+
+fn main(w: World) {
+  results(w)
+  locals(w)
+  fields(w)
+  lists(w)
+  maps(w)
+  closures(w)
+  patterns(w)
+  universal(w)
+  counting(w)
+  w.out.print(
+    "{id(pair(1))} {swap(pair(2))} {wrap(pair(3))} {dup(find(4))} {or_else(find(3), "?")}",
+  )
+  w.out.print(
+    "{id(five(1))} {swap((five(2), find(2)))} {wrap(wrap(1))} {dup(dup(1))} {or_else(None, (1, 2))}",
+  )
+}

@@ -199,13 +199,39 @@ test "same on values that cannot change" {
   assert same(true, true)
   assert not same(1, 2)
   assert same((), ())
-  // Every construction of a value with fields is a new object.
-  assert not same(Some(1), Some(1))
-  assert not same((1, 2), (1, 2))
-  let pair = (1, 2)
-  assert same(pair, pair)
   let none: Int? = None
   assert same(none, None)
+}
+
+test "same on tuples and enum values goes by their parts" {
+  assert same(Some(1), Some(1))
+  assert same((1, 2), (1, 2))
+  assert not same((1, 2), (1, 3))
+  assert not same(Some(1), None)
+  let pair = (1, 2)
+  assert same(pair, pair)
+  assert same(Rect(1.0, 2.0), Rect(1.0, 2.0))
+  assert not same(Rect(1.0, 2.0), Rect(1.0, 2.5))
+  assert not same(Circle(1.0), Rect(1.0, 1.0))
+  // A part that is an object must be the same object.
+  let xs = [1]
+  assert same((xs, "a"), (xs, "a"))
+  assert not same((xs, "a"), ([1], "a"))
+  assert (xs, "a") == ([1], "a")
+  assert same(Some(xs), Some(xs))
+  assert not same(Some(xs), Some([1]))
+  let p = Point(x: 1, y: 2)
+  let ok: Result[Point, Str] = Ok(p)
+  assert same(ok, Ok(p))
+  assert not same(ok, Ok(Point(x: 1, y: 2)))
+  assert same((1, (p, Some(xs))), (1, (p, Some(xs))))
+  assert not same((1, (p, Some(xs))), (1, (p, Some([1]))))
+  // Floats go by their bits, as they do alone.
+  let nan = 0.0 / 0.0
+  assert same(Some(nan), Some(nan))
+  assert Some(nan) != Some(nan)
+  assert not same((0.0, 1), (-0.0, 1))
+  assert (0.0, 1) == (-0.0, 1)
 }
 
 test "equality is structural and deep" {

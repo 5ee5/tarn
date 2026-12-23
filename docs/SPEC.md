@@ -259,9 +259,10 @@ There are no implicit conversions between types. `Never` is the one exception: a
 expression of type `Never` (`return`, `break`, `continue`, a call to `panic`) is accepted
 where any type is expected.
 
-`Int`, `Float`, `Bool` and `()` are plain values. All other values are references to
-objects: assigning one or passing it to a function shares the object, it does not copy it.
-`Str`, tuples and enum values are immutable, so sharing is not observable for them.
+`Int`, `Float`, `Bool` and `()` are plain values. Lists, maps, structs and functions are
+references to objects: assigning one or passing it to a function shares the object, it
+does not copy it. `Str`, tuples and enum values cannot change, so whether they are shared
+or copied cannot be observed, and an implementation may do either (10.1).
 
 Two types are the same if they have the same constructor and the same arguments. Named
 types are distinct by declaration; there are no type aliases.
@@ -681,11 +682,13 @@ by element (enum values must also be the same variant); maps are equal when they
 same keys with equal values, in any order. Two function values are equal only if they are
 the same object. `a != b` is `not (a == b)`.
 
-`same(a, b)` tests identity instead: it is `true` when `a` and `b` are the same object.
-Every evaluation of a list or map literal, a struct construction, a tuple, a variant with
-fields or a lambda makes a new object. `Int`, `Float`, `Bool`, `Str`, `()` and variants
-without fields have no identity: for them `same` compares values (bit patterns for floats,
-bytes for strings).
+`same(a, b)` tests identity instead. Lists, maps, structs and functions are objects: every
+evaluation of a list or map literal, a struct construction or a lambda makes a new one,
+and `same` is `true` when `a` and `b` are the same object. Values that cannot change have
+no identity, and `same` compares what they are: `Int`, `Bool` and `()` by value, `Float` by
+bit pattern, `Str` by bytes, and tuples and enum values part by part, each part with
+`same`. So `same((1, xs), (1, xs))` is `true`, and `same((1, [2]), (1, [2]))` is `false`
+because the two lists are different objects.
 
 Comparing structures that contain themselves does not terminate.
 

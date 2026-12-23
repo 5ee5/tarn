@@ -1494,11 +1494,24 @@ impl<'a, 'p> Cx<'a, 'p> {
                 self.rt("tarn_text", &[desc, a[0], quoted, here])
             }
             Same => {
-                // Strings cannot change, so two with the same bytes are
-                // one value. Everything else is one word: a number, or the
-                // address of an object.
-                if targs[0] == Ty::Str {
+                // What cannot change has no identity: strings are compared
+                // by their bytes, tuples and enum values part by part.
+                // Everything else is a number, or the address of an object.
+                let ty = &targs[0];
+                let parts = match ty {
+                    Ty::Tuple(_) => true,
+                    Ty::Adt(id, ..) => match &self.g.program.adts[id.0 as usize].kind {
+                        AdtKind::Enum(variants) => variants.iter().any(|v| !v.fields.is_empty()),
+                        AdtKind::Struct(_) => false,
+                    },
+                    _ => false,
+                };
+                if *ty == Ty::Str {
                     self.rt("tarn_str_eq", &[a[0], a[1]])
+                } else if parts {
+                    let desc = self.desc(ty);
+                    let here = pos(self);
+                    self.rt("tarn_same", &[desc, a[0], a[1], here])
                 } else {
                     let same = self.b.ins().icmp(IntCC::Equal, a[0], a[1]);
                     self.bool(same)

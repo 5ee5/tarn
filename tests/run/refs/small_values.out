@@ -1,0 +1,86 @@
+("item-1", 1) ("item-2", 2, "item-3") (3, "item-3", 1.5, false) (4, "item-4", 5, "item-5", 6) (("item-5", 5), (5, "item-5"))
+Some("item-1") None Some(("item-2", 2)) None None Some((2, 4, 6, "item-2"))
+None Some(None) Some(Some(4))
+Ok(12) Err("not a number: x") Ok((1, 2)) Err("not a number: b")
+Ok(("3+4", 7)) Err((18, "not a number: four")) Ok(()) Err("too large: 3")
+item-6
+lit
+item-1 | ok 9 | 4 item-4 2.0 true
+- | err no | 0  0.0 false
+("item-2", 2) ("item-1", 1)
+("item-1!", 2) ("item-1", 1) item-1! 1
+Some("item-2") -> None
+Ok(("first", 0));Ok(("first.", 1));Ok(("first..", 2));Err("first..");
+("item-1", 1, "item-2")
+item-1 item-2 true 4
+item-1 item-2 3 item-9 9
+Entry(name: "e", span: (1, 2), note: None, last: Err("nothing yet"), deep: None)
+Entry(name: "e", span: (2, 11), note: Some("item-1"), last: Ok(("item-2", 2)), deep: Some((("item-3", "item-4"), Some(5))))
+Some("item-1") Ok(("item-2", 2)) Some((("item-3", "item-4"), Some(5)))
+2 11 None Err("item-6") Some((("a", "b"), None))
+false false true true
+false false
+dot
+a of 3
+item-2 of none
+item-3 0.0 -0.0
+(0.0, 1.5) (2.0, 0.0) 4
+false true [Dot, Named(("a", "b"), Some(3)), Named(("item-1", "item-2"), None), Boxed((0.0, 1.5), (2.0, -0.0), Ok("item-3")), Boxed((0.0, 1.5), (2.0, 0.0), Err(4))]
+[("item-1", 25), ("item-2", 16), ("item-3", 9), ("item-4", 4), ("item-5", 1), ("item-6", 0)]
+("item-1", 25) item-6 6
+[("first", -1), ("item-5", 1), ("item-2", 16), ("item-4", 4), ("item-5", 1), ("item-6", 0)] ("item-5", 1) Some(("item-6", 0)) Some(("first", -1)) Some(("item-5", 1)) None
+Some(1) true false
+[("item-4", 4), ("item-2", 16)] true 7
+41 542542
+[] None
+[Some("item-9"), Some("a"), Some("item-2"), None, Some("item-9")] 19 Some(3) 4
+[Ok(0), Err("not a number: n1"), Ok(2), Err("not a number: n3"), Ok(4)]
+[0, 2, 4] [Ok(0), Err(16), Ok(2), Err(16), Ok(4)] Some(Err("not a number: n1"))
+[(0, "item-0", 0.0, true), (1, "item-1", 0.5, false), (2, "item-2", 1.0, true), (3, "item-3", 1.5, false)]
+[(0, "item-0", 1, "item-1", 2), (1, "item-1", 2, "item-2", 3), (2, "item-2", 3, "item-3", 4)] [("item-0", Some(0)), ("item-1", None), ("item-0", Some(0))]
+Some(((2, "item-2", 1.0, true), (3, "item-3", 1.5, false))) Some(((1, "item-1", 2, "item-2", 3), (2, "item-2", 3, "item-3", 4))) Some((("item-1", None), ("item-0", Some(0)))) None
+(6, "0123") true false
+[[None, Some((1, 0)), Some((2, 0))], [Some((0, 1)), Some((2, 0)), Some((2, 1))], [None, Some((1, 0)), Some((2, 0))]]
+[(0, "item-0"): Some(6), (1, "item-1"): Some(7), (2, "item-0"): Some(8), (0, "item-1"): Some(9), (1, "item-0"): Some(10), (2, "item-1"): Some(11)]
+Some(Some(6)) None true
+Some(Some(7)) None 5
+[((0, "item-0"), Some(6)), ((0, "item-1"), Some(9)), ((1, "item-0"), Some(10)), ((2, "item-0"), Some(8)), ((2, "item-1"), Some(11))] [(0, "item-0"), (2, "item-0"), (0, "item-1"), (1, "item-0"), (2, "item-1")] [Some(6), Some(8), Some(9), Some(10), Some(11)]
+[Ok(1): ("++", "1"), Err("not a number: x"): ("++", "x"), Ok(2): ("+", "2")] ("++", "1") None
+true false true
+("item-1", 1) Some("item-2") Ok((3, 4)) item-6 None
+("item-1", 1) Some("item-2") Ok((3, 4)) item-6 Some("more")
+(2, "c''") (3, "c'''")
+(Some("item-1"), None, ("item-1", 1)) (None, Some("item-1"), ("item-1", 1))
+Some(("item-1", 1)) None Ok(("1+2", 3)) Err((15, "not a number: x")) (1, "item-1") (Some("item-2"), Some("item-2")) (None, None)
+(6, "item-6", 7, "item-7", 8) Some(None) item-1 1
+Some(0) Some(1) Some(1) Some(1) Some(2) 
+zero
+zero
+length of four
+small, 7
+three for 9
+nothing, -1
+length of five?
+other: None Ok("none")
+item-3 3 5 6
+inner 8
+some none
+item-3 3
+item-2 5
+item-1 6
+(15, "not a number: y") 15
+nothing at 3
+true true true false true true
+true false true false
+true false true true true
+false false true true
+("item-1", Some(2), Err("not a number: x")) Some("q") ("q", 113) [Some("q")] Some(Some("q")) ((), Some(()))
+Ok(()) false true true
+[("a", Some(1)): 3, ("a", None): 2, ("item-1", Some(3)): 4, ("item-1", None): 5]
+Ok(("item-22", 4)) Err("not a number: two") Ok(("item-39", 6))
+Err("not a number: x")
+[("item-3", None), ("item-1", Some("item-2")), ("item-1", Some("item-2"))] None ("item-1", Some("item-2"))
+Some(("item-3", Some("item-2")))
+(5, "item-5")
+("item-1", 1) (2, "item-2") Some(("item-3", 3)) (Some("item-4"), Some("item-4")) ?
+(1, "item-1", 2, "item-2", 3) (Some("item-2"), (2, "item-2", 3, "item-3", 4)) Some(Some(1)) ((1, 1), (1, 1)) (1, 2)

@@ -129,6 +129,60 @@ unsafe fn eq(desc: &Desc, a: u64, b: u64, pos: u64) -> bool {
     }
 }
 
+/// Identity (SPEC 10.1). What cannot change has none: strings are compared
+/// by their bytes, tuples and enum values part by part.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tarn_same(desc: &Desc, a: u64, b: u64, pos: u64) -> i64 {
+    unsafe { same(desc, a, b, pos) as i64 }
+}
+
+unsafe fn same(desc: &Desc, a: u64, b: u64, pos: u64) -> bool {
+    unsafe {
+        match desc.kind {
+            STR => (*(a as *const Str)).bytes() == (*(b as *const Str)).bytes(),
+            TUPLE => {
+                check_stack(pos);
+                for i in 0..desc.n as usize {
+                    if !same(
+                        desc.field(i),
+                        *slots(a, FIELDS).add(i),
+                        *slots(b, FIELDS).add(i),
+                        pos,
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            }
+            ENUM => {
+                let t = tag(a);
+                if t != tag(b) {
+                    return false;
+                }
+                if a < FIRST_POINTER {
+                    return true;
+                }
+                check_stack(pos);
+                let variant = desc.variant(t as usize);
+                for i in 0..variant.n as usize {
+                    if !same(
+                        variant.field(i),
+                        *slots(a, ENUM_FIELDS).add(i),
+                        *slots(b, ENUM_FIELDS).add(i),
+                        pos,
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            }
+            // Numbers by their bits, floats too; lists, structs and
+            // functions are objects.
+            _ => a == b,
+        }
+    }
+}
+
 /// -1, 0 or 1. Inside a structure a NaN counts as equal to everything.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tarn_cmp(desc: &Desc, a: u64, b: u64, pos: u64) -> i64 {
