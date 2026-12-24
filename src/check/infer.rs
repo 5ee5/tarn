@@ -40,7 +40,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::instances::MAX_PARTS;
-use super::large::{FULL, SHOWN, brief, cut};
+use super::large::{FULL, SHOWN, WAY, clip, written};
 use crate::types::Ty;
 
 /// Counting for a message stops here.
@@ -69,6 +69,12 @@ pub struct Infer {
     /// the order in which they were, for undoing.
     given_up: HashSet<u32>,
     gave_up: Vec<u32>,
+    /// The unknowns that were parts of a type when it was refused for its
+    /// size, and the order in which they were noted, for undoing. They are
+    /// unknowns like the others; only, if they stay unknown, that is not
+    /// an error of its own ([`Infer::excuse`]).
+    excused: HashSet<u32>,
+    excusing: Vec<u32>,
 }
 
 struct Watched {
@@ -137,6 +143,56 @@ impl Size {
         } else {
             format!("{} parts, {limit}", self.parts)
         }
+    }
+}
+
+/// The note of a message that shows two types at the place where they
+/// differ ([`Infer::texts`]).
+pub const AROUND: &str = "the types are long: each is shown at the first place where they differ, with `...` for what is beside it";
+
+/// A type as it is written around one place inside it ([`Infer::around`]).
+pub struct Around {
+    pub text: String,
+    /// The number of types that the place is inside of.
+    pub depth: usize,
+    /// How many of those, from the top, are not written.
+    pub left_out: usize,
+    /// Whether the type at the place is cut short.
+    pub cut: bool,
+}
+
+impl Around {
+    /// The note for a way that is not written from the top.
+    pub fn left_out(&self) -> Option<String> {
+        (self.left_out > 0).then(|| {
+            format!(
+                "that place is {} types deep, and the `...` at the start stands for the outer {} of them",
+                self.depth, self.left_out
+            )
+        })
+    }
+}
+
+/// Takes the way that unification goes into two types, so that the place
+/// where it stops can be told. Unification itself goes without one.
+pub trait Way {
+    fn down(&mut self, at: usize);
+    fn up(&mut self);
+}
+
+impl Way for () {
+    #[inline(always)]
+    fn down(&mut self, _: usize) {}
+    #[inline(always)]
+    fn up(&mut self) {}
+}
+
+impl Way for Vec<u32> {
+    fn down(&mut self, at: usize) {
+        self.push(at as u32);
+    }
+    fn up(&mut self) {
+        self.pop();
     }
 }
 
@@ -244,10 +300,22 @@ impl Infer {
     /// its first [`SHOWN`] otherwise. A type that is too large to write out
     /// is not written out for this.
     pub fn text(&self, ty: &Ty) -> String {
+        self.beginning(ty, FULL).0
+    }
+
+    /// The text of a type, whole if that is at most `whole` characters and
+    /// the type no larger than a type may be, and its first [`SHOWN`]
+    /// characters otherwise; and whether it was cut.
+    fn beginning(&self, ty: &Ty, whole: usize) -> (String, bool) {
         if self.is_too_large(ty) {
-            brief(self.start(ty, &mut { SHOWN }).to_string(), SHOWN)
+            let start = written(&self.start(ty, &mut { SHOWN }));
+            return (clip(start, SHOWN), true);
+        }
+        let text = written(&self.zonk(ty));
+        if text.chars().count() <= whole {
+            (text, false)
         } else {
-            cut(self.zonk(ty).to_string())
+            (clip(text, SHOWN), true)
         }
     }
 
@@ -257,21 +325,87 @@ impl Infer {
         if self.is_too_large(ty) {
             return None;
         }
-        let text = self.zonk(ty).to_string();
+        let text = written(&self.zonk(ty));
         (text.chars().count() <= FULL).then_some(text)
     }
 
-    /// Two types that are not the same, as a message shows them: both in
-    /// full if they are short, and otherwise both as they are at the first
-    /// place where they differ, with `...` for what is around it, so that
-    /// a cut never hides the difference. The third is whether it is so.
-    pub fn texts(&self, a: &Ty, b: &Ty) -> (String, String, bool) {
+    /// Two types that are not the same, as a message shows them, and what
+    /// the message has to say in notes about how they are shown. Both are
+    /// in full if they are short. Otherwise each is shown at the place
+    /// where the two cannot be made the same, with `...` for what is
+    /// around it, so that a cut never hides the difference.
+    ///
+    /// The place is the one at which unification stops, and it is found
+    /// by unifying again: what was learned about the unknowns on the way
+    /// there is what makes the two differ where one of them is written
+    /// with unknowns, `(T, T)` against a pair of two types, and it is
+    /// shown as it is known at that place. Nothing of it is kept.
+    pub fn texts(&mut self, a: &Ty, b: &Ty) -> (String, String, Vec<String>) {
         if let (Some(a), Some(b)) = (self.whole(a), self.whole(b)) {
-            return (a, b, false);
+            return (a, b, Vec::new());
         }
-        match self.differ(a, b) {
-            Some(way) if !way.is_empty() => (self.around(a, &way), self.around(b, &way), true),
-            _ => (self.text(a), self.text(b), false),
+        let before = self.begin();
+        let mut way: Vec<u32> = Vec::new();
+        let apart = if self.unify_inner(a, b, &mut way) {
+            // They are the same, or can be: there is no such place.
+            None
+        } else {
+            let (left, right) = (self.around(a, &way), self.around(b, &way));
+            let lengths = Infer::lengths(self.place(a, &way), self.place(b, &way));
+            Some((left, right, lengths))
+        };
+        self.undo_to(before);
+        let Some((left, right, lengths)) = apart else {
+            return (self.text(a), self.text(b), Vec::new());
+        };
+        let mut notes = Vec::new();
+        if !way.is_empty() {
+            notes.push(AROUND.to_string());
+            if let Some(note) = left.left_out().or(right.left_out()) {
+                notes.push(note);
+            }
+        }
+        // Two beginnings that are cut say nothing of how many follow.
+        if let Some((what, part, x, y)) = lengths
+            && (left.cut || right.cut)
+        {
+            notes.push(format!(
+                "{} differ in length: {what} of {x} {part}{} against one of {y}",
+                if way.is_empty() {
+                    "the types"
+                } else {
+                    "at that place they"
+                },
+                if x == 1 { "" } else { "s" },
+            ));
+        }
+        (left.text, right.text, notes)
+    }
+
+    /// The type at the end of a way into a type.
+    fn place<'t>(&'t self, ty: &'t Ty, way: &[u32]) -> &'t Ty {
+        let mut ty = self.head(ty);
+        for at in way {
+            match Infer::inside(ty).nth(*at as usize) {
+                Some(inner) => ty = self.head(inner),
+                None => break,
+            }
+        }
+        ty
+    }
+
+    /// For two types that differ in how many types they have inside them
+    /// and in nothing above that: what they are, what is counted, and the
+    /// two numbers.
+    fn lengths(a: &Ty, b: &Ty) -> Option<(&'static str, &'static str, usize, usize)> {
+        match (a, b) {
+            (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() != ys.len() => {
+                Some(("a tuple", "element", xs.len(), ys.len()))
+            }
+            (Ty::Fn(xs, _), Ty::Fn(ys, _)) if xs.len() != ys.len() => {
+                Some(("a function", "parameter", xs.len(), ys.len()))
+            }
+            _ => None,
         }
     }
 
@@ -284,62 +418,6 @@ impl Infer {
             _ => (&[], None),
         };
         list.iter().chain(last)
-    }
-
-    /// The way to the first place where two types differ: which of the
-    /// types inside to go into, at each level. The place is the first at
-    /// which one type cannot be the other, whatever the unknowns turn out
-    /// to be; if there is none, the first at which they are not written
-    /// the same. `None` if they are the same, or if that was not found out
-    /// in the number of steps that the smaller of two types of the largest
-    /// size takes.
-    pub fn differ(&self, a: &Ty, b: &Ty) -> Option<Vec<u32>> {
-        fn go(
-            inf: &Infer,
-            a: &Ty,
-            b: &Ty,
-            way: &mut Vec<u32>,
-            soft: &mut Option<Vec<u32>>,
-            left: &mut usize,
-        ) -> bool {
-            if *left == 0 {
-                return false;
-            }
-            *left -= 1;
-            let (a, b) = (inf.head(a), inf.head(b));
-            let alike = match (a, b) {
-                (Ty::List(_), Ty::List(_)) => true,
-                (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len(),
-                (Ty::Fn(xs, _), Ty::Fn(ys, _)) => xs.len() == ys.len(),
-                (Ty::Adt(x, _, xs), Ty::Adt(y, _, ys)) => x == y && xs.len() == ys.len(),
-                (Ty::Var(_) | Ty::Error, _) | (_, Ty::Var(_) | Ty::Error) => {
-                    // These can be anything, so the fault is not here; but
-                    // they are not written as the other is.
-                    if a != b && soft.is_none() {
-                        *soft = Some(way.clone());
-                    }
-                    return false;
-                }
-                _ => a == b,
-            };
-            if !alike {
-                return true;
-            }
-            for (i, (x, y)) in Infer::inside(a).zip(Infer::inside(b)).enumerate() {
-                way.push(i as u32);
-                if go(inf, x, y, way, soft, left) {
-                    return true;
-                }
-                way.pop();
-            }
-            false
-        }
-        let (mut way, mut soft) = (Vec::new(), None);
-        if go(self, a, b, &mut way, &mut soft, &mut { 4 * MAX_PARTS }) {
-            Some(way)
-        } else {
-            soft
-        }
     }
 
     /// The way to the first unknown of a type that is no larger than a
@@ -364,71 +442,92 @@ impl Infer {
     }
 
     /// A type as it is written on the way to one place inside it, with
-    /// `...` for the types beside the way, and at the place as
-    /// [`Infer::text`] has it.
-    pub fn around(&self, ty: &Ty, way: &[u32]) -> String {
-        let Some((&at, rest)) = way.split_first() else {
-            return self.text(ty);
-        };
-        let ty = self.head(ty);
-        let at = at as usize;
-        // One of a list of types, and what stands for the others.
-        let one = |ts: &[Ty], text: &mut String| match ts.get(at) {
-            Some(t) => {
-                if at > 0 {
-                    text.push_str("..., ");
+    /// `...` for the types beside the way, and at the place its beginning:
+    /// all of it if that is short.
+    ///
+    /// The text has a length that does not depend on the type. The way can
+    /// be as long as a type has parts, and each level of it is some
+    /// characters, so of a long way only the end is written, the levels
+    /// next to the place that take no more than [`WAY`] characters, after
+    /// a `...` for the levels above them ([`Around::left_out`] says how
+    /// many those are).
+    pub fn around(&self, ty: &Ty, way: &[u32]) -> Around {
+        let mut ty = self.head(ty);
+        // What is written before and after the type inside, level by
+        // level. Not by recursion: the way can be ten thousand levels.
+        let mut levels: Vec<(String, String)> = Vec::new();
+        for &at in way {
+            let at = at as usize;
+            // `...` for the types before and after one of a list.
+            let before = if at > 0 { "..., " } else { "" };
+            let after = |n: usize| if at + 1 < n { ", ..." } else { "" };
+            let (open, close, inner) = match ty {
+                Ty::List(t) => ("List[".to_string(), "]".to_string(), &**t),
+                Ty::Tuple(ts) if at < ts.len() => (
+                    format!("({before}"),
+                    format!("{})", after(ts.len())),
+                    &ts[at],
+                ),
+                Ty::Fn(ps, r) if at < ps.len() => {
+                    let result = match self.head(r) {
+                        Ty::Unit => "",
+                        _ => " -> ...",
+                    };
+                    let close = format!("{}){result}", after(ps.len()));
+                    (format!("fn({before}"), close, &ps[at])
                 }
-                text.push_str(&self.around(t, rest));
-                if at + 1 < ts.len() {
-                    text.push_str(", ...");
+                // The way leads to the result of a function.
+                Ty::Fn(ps, r) => {
+                    let params = if ps.is_empty() { "" } else { "..." };
+                    (format!("fn({params}) -> "), String::new(), &**r)
                 }
-            }
-            // The way leads to the result of a function.
-            None if !ts.is_empty() => text.push_str("..."),
-            None => {}
-        };
-        let mut text = String::new();
-        match ty {
-            Ty::List(t) => {
-                text.push_str("List[");
-                text.push_str(&self.around(t, rest));
-                text.push(']');
-            }
-            Ty::Tuple(ts) => {
-                text.push('(');
-                one(ts, &mut text);
-                text.push(')');
-            }
-            Ty::Fn(ps, r) => {
-                text.push_str("fn(");
-                one(ps, &mut text);
-                text.push(')');
-                if at == ps.len() {
-                    text.push_str(" -> ");
-                    text.push_str(&self.around(r, rest));
-                } else if *self.head(r) != Ty::Unit {
-                    text.push_str(" -> ...");
+                Ty::Adt(_, name, ts) if &**name == "Option" && ts.len() == 1 => {
+                    match self.head(&ts[0]) {
+                        Ty::Fn(..) => ("(".to_string(), ")?".to_string(), &ts[0]),
+                        _ => (String::new(), "?".to_string(), &ts[0]),
+                    }
                 }
-            }
-            Ty::Adt(_, name, ts) if &**name == "Option" && ts.len() == 1 => {
-                let is_fn = matches!(self.head(&ts[0]), Ty::Fn(..));
-                let inner = self.around(&ts[0], rest);
-                text.push_str(&if is_fn {
-                    format!("({inner})?")
-                } else {
-                    format!("{inner}?")
-                });
-            }
-            Ty::Adt(_, name, ts) => {
-                text.push_str(name);
-                text.push('[');
-                one(ts, &mut text);
-                text.push(']');
-            }
-            // Nothing else has types inside it.
-            _ => return self.text(ty),
+                Ty::Adt(_, name, ts) if at < ts.len() => (
+                    format!("{name}[{before}"),
+                    format!("{}]", after(ts.len())),
+                    &ts[at],
+                ),
+                // Nothing else has types inside it.
+                _ => break,
+            };
+            levels.push((open, close));
+            ty = self.head(inner);
         }
-        text
+        // At the top a type is shown as anywhere else. Inside, where the
+        // two differ in what they are, the beginning tells them apart.
+        let whole = if levels.is_empty() { FULL } else { SHOWN };
+        let (place, cut) = self.beginning(ty, whole);
+        let (mut kept, mut used) = (0, 0);
+        for (open, close) in levels.iter().rev() {
+            used += open.chars().count() + close.chars().count();
+            if used > WAY {
+                break;
+            }
+            kept += 1;
+        }
+        let left_out = levels.len() - kept;
+        let mut text = String::new();
+        if left_out > 0 {
+            text.push_str("... ");
+        }
+        for (open, _) in &levels[left_out..] {
+            text.push_str(open);
+        }
+        text.push_str(&place);
+        for (_, close) in levels[left_out..].iter().rev() {
+            text.push_str(close);
+        }
+        Around {
+            text,
+            depth: levels.len(),
+            left_out,
+            cut,
+        }
     }
 
     /// A type with every bound variable replaced, if it is no larger than
@@ -850,24 +949,42 @@ impl Infer {
 
     /// Makes two types equal if that is possible. On failure nothing changes.
     pub fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
-        let mark = self.trail.len();
-        let reported = self.too_large.len();
-        let gave_up = self.gave_up.len();
+        let before = self.begin();
+        if self.unify_inner(a, b, &mut ()) {
+            true
+        } else {
+            self.undo_to(before);
+            false
+        }
+    }
+
+    /// The state that a unification goes back to if it fails: how long
+    /// the lists were of what was bound, reported, given up and excused.
+    fn begin(&mut self) -> [usize; 4] {
         self.undo.watched = self.watched.len();
         self.undo.grown.clear();
         self.undo.added.clear();
-        if self.unify_inner(a, b) {
-            true
-        } else {
-            for var in self.trail.drain(mark..) {
-                self.vars[var as usize] = None;
-            }
-            self.forget(self.undo.watched, 0, 0);
-            self.too_large.truncate(reported);
-            for var in self.gave_up.drain(gave_up..) {
-                self.given_up.remove(&var);
-            }
-            false
+        [
+            self.trail.len(),
+            self.too_large.len(),
+            self.gave_up.len(),
+            self.excusing.len(),
+        ]
+    }
+
+    /// Takes back all that the unification did that began with these
+    /// numbers ([`Infer::begin`]).
+    fn undo_to(&mut self, [mark, reported, gave_up, excused]: [usize; 4]) {
+        for var in self.trail.drain(mark..) {
+            self.vars[var as usize] = None;
+        }
+        self.forget(self.undo.watched, 0, 0);
+        self.too_large.truncate(reported);
+        for var in self.gave_up.drain(gave_up..) {
+            self.given_up.remove(&var);
+        }
+        for var in self.excusing.drain(excused..) {
+            self.excused.remove(&var);
         }
     }
 
@@ -924,17 +1041,44 @@ impl Infer {
         }
     }
 
+    /// Notes the unknowns of a type that is refused for its size: the
+    /// place has no type now, so they are not found out through it, and
+    /// what is not known for that is not said to be a type that cannot be
+    /// told (SPEC 16). They are not given up: another type that they are
+    /// parts of is measured and reported as it would have been, and they
+    /// are known if something else says what they are.
+    pub fn excuse(&mut self, ty: &Ty) {
+        for v in self.open_in(ty) {
+            if self.excused.insert(v) {
+                self.excusing.push(v);
+            }
+        }
+    }
+
+    /// Whether these unknowns, all of them, were parts of types that were
+    /// refused for their size ([`Infer::excuse`]).
+    pub fn excused(&self, open: &[u32]) -> bool {
+        !open.is_empty()
+            && !self.excused.is_empty()
+            && open.iter().all(|v| self.excused.contains(v))
+    }
+
     /// A type meets one that has had its message, in a unification. If
     /// that one was given up for its size, the unknowns of the type are
     /// too: thirty calls inside each other, each with a result twice the
     /// size, are too large at the twelfth, and without this would be again
-    /// at the twenty-fourth. Otherwise the meeting settles an unknown and
-    /// no more, so that what depends on it is not reported a second time.
+    /// at the twenty-fourth. Otherwise the meeting settles an unknown, so
+    /// that what depends on it is not reported a second time, and of a
+    /// type with unknowns inside it, those are excused: `[]` that is given
+    /// to a variable whose written type had an error has elements that
+    /// nothing else may tell, and the error is the one that was reported.
     fn meet_error(&mut self, other: &Ty, given_up: bool) {
         if given_up {
             self.lose_all(other);
         } else if let Ty::Var(x) = other {
             self.bind(*x, Ty::Error);
+        } else {
+            self.excuse(other);
         }
     }
 
@@ -1046,6 +1190,9 @@ impl Infer {
             self.give_up(place, &ty);
             self.forget(before.0, before.1, before.2);
             self.lose(x, other);
+            // What else is not known in the type that is refused is no
+            // longer found out through it.
+            self.excuse(&ty);
             return true;
         }
         // What `x` stands for grows when an unknown in it is bound.
@@ -1070,7 +1217,29 @@ impl Infer {
         }
     }
 
-    fn unify_inner(&mut self, a: &Ty, b: &Ty) -> bool {
+    /// Unifies two types that are the type number `at` inside the types
+    /// that `way` leads to.
+    #[inline]
+    fn unify_at<W: Way>(&mut self, x: &Ty, y: &Ty, at: usize, way: &mut W) -> bool {
+        way.down(at);
+        let same = self.unify_inner(x, y, way);
+        if same {
+            // Otherwise the way stays where it is: this is the place.
+            way.up();
+        }
+        same
+    }
+
+    #[inline]
+    fn unify_all<W: Way>(&mut self, xs: &[Ty], ys: &[Ty], way: &mut W) -> bool {
+        (xs.iter().zip(ys).enumerate()).all(|(i, (x, y))| self.unify_at(x, y, i, way))
+    }
+
+    /// `way` is the way to the two types from those that the unification
+    /// began with, and where this is false, to the place where they
+    /// cannot be the same: the types inside a type are numbered as
+    /// [`Infer::inside`] has them.
+    fn unify_inner<W: Way>(&mut self, a: &Ty, b: &Ty, way: &mut W) -> bool {
         // What a bound unknown stands for is held here by its count, not
         // copied: it is gone through while other unknowns are bound, and
         // a copy at every level of a type is the type many times over.
@@ -1102,19 +1271,15 @@ impl Infer {
             | (Ty::Unit, Ty::Unit)
             | (Ty::Never, Ty::Never) => true,
             (Ty::Param(x, _), Ty::Param(y, _)) => x == y,
-            (Ty::List(x), Ty::List(y)) => self.unify_inner(x, y),
-            (Ty::Tuple(xs), Ty::Tuple(ys)) => {
-                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.unify_inner(x, y))
-            }
+            (Ty::List(x), Ty::List(y)) => self.unify_at(x, y, 0, way),
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && self.unify_all(xs, ys, way),
             (Ty::Fn(xs, xr), Ty::Fn(ys, yr)) => {
                 xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|(x, y)| self.unify_inner(x, y))
-                    && self.unify_inner(xr, yr)
+                    && self.unify_all(xs, ys, way)
+                    && self.unify_at(xr, yr, xs.len(), way)
             }
             (Ty::Adt(x, _, xs), Ty::Adt(y, _, ys)) => {
-                x == y
-                    && xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|(x, y)| self.unify_inner(x, y))
+                x == y && xs.len() == ys.len() && self.unify_all(xs, ys, way)
             }
             _ => false,
         }
@@ -1192,7 +1357,17 @@ mod tests {
                 whole.clone()
             } else {
                 cuts += 1;
-                brief(whole.clone(), SHOWN)
+                // The first characters, but for those of a name that
+                // would not be whole.
+                let shown = clip(whole.clone(), SHOWN);
+                let kept = shown.strip_suffix("...").expect("a cut");
+                let name = |c: char| c.is_alphanumeric() || c == '_';
+                assert!(whole.starts_with(kept), "{shown}\n{whole}");
+                assert!((SHOWN - 6..=SHOWN).contains(&kept.chars().count()));
+                let last = kept.chars().last().expect("a character");
+                let next = whole[kept.len()..].chars().next().expect("a cut");
+                assert!(!(name(last) && name(next)), "{shown}\n{whole}");
+                shown
             };
             assert_eq!(inf.text(&plain), shown);
             assert_eq!(inf.text(&ty), shown);
@@ -1296,10 +1471,13 @@ mod tests {
         let watched: Vec<usize> = inf.watched.iter().map(|w| w.parts).collect();
         let mut given_up: Vec<&u32> = inf.given_up.iter().collect();
         given_up.sort();
+        let mut excused: Vec<&u32> = inf.excused.iter().collect();
+        excused.sort();
         format!(
-            "{vars:?} {watched:?} {:?} {given_up:?} {:?} {}",
+            "{vars:?} {watched:?} {:?} {given_up:?} {:?} {excused:?} {:?} {}",
             inf.trail,
             inf.gave_up,
+            inf.excusing,
             inf.too_large.len()
         )
     }
@@ -1524,19 +1702,21 @@ mod tests {
             items.push(last);
             Ty::Tuple(items)
         };
+        let around = vec![AROUND.to_string()];
         // Short: in full, as they are written.
         let (a, b) = (ints(60, Ty::Str), ints(60, Ty::Int));
-        let (left, right, around) = inf.texts(&a, &b);
-        assert_eq!((left, right, around), (a.to_string(), b.to_string(), false));
+        let (left, right, notes) = inf.texts(&a, &b);
+        assert_eq!((left, right), (a.to_string(), b.to_string()));
+        assert!(notes.is_empty());
 
         // Long: the last of 301 differs.
         let (a, b) = (ints(300, Ty::Str), ints(300, Ty::Int));
-        let (left, right, around) = inf.texts(&a, &b);
+        let (left, right, notes) = inf.texts(&a, &b);
         assert_eq!(
             (left.as_str(), right.as_str()),
             ("(..., Str)", "(..., Int)")
         );
-        assert!(around);
+        assert_eq!(notes, around);
 
         // Deep inside, through an unknown that is bound, and past a place
         // where one of them is not known.
@@ -1557,14 +1737,12 @@ mod tests {
             Ty::Int,
         ]);
         let b = Ty::Tuple(vec![Ty::Int, ints(300, Ty::Int), inner(Ty::Str), Ty::Int]);
-        let (left, right, around) = inf.texts(&a, &b);
+        let (left, right, notes) = inf.texts(&a, &b);
         assert_eq!(left, "(..., Map[..., List[fn(..., Float) -> ...]?], ...)");
         assert_eq!(right, "(..., Map[..., List[fn(..., Str) -> ...]?], ...)");
-        assert!(around);
-        // Nothing but the unknown is different: that is the place.
-        let b = Ty::Tuple(vec![Ty::Int, ints(300, Ty::Int), inner(Ty::Float), Ty::Int]);
-        let (left, right, _) = inf.texts(&a, &b);
-        assert_eq!((left.as_str(), right.as_str()), ("(_, ...)", "(Int, ...)"));
+        assert_eq!(notes, around);
+        // Nothing is kept of what was found out on the way.
+        assert_eq!(inf.shallow(&unknown), unknown);
         // A result, and a function type that is the option's.
         let f = |r: Ty| {
             adt(
@@ -1579,18 +1757,174 @@ mod tests {
         );
 
         // Different at the top: the beginning of each.
-        let (left, right, around) = inf.texts(&ints(300, Ty::Int), &Ty::Int);
-        assert_eq!(left, brief(ints(300, Ty::Int).to_string(), SHOWN));
-        assert_eq!((right.as_str(), around), ("Int", false));
+        let (left, right, notes) = inf.texts(&ints(300, Ty::Int), &Ty::Int);
+        assert_eq!(left, clip(ints(300, Ty::Int).to_string(), SHOWN));
+        assert_eq!(right, "Int");
+        assert!(notes.is_empty());
 
         // The first unknown of a long type.
         let ty = Ty::Tuple(vec![
             ints(300, Ty::Int),
-            Ty::List(Box::new(unknown)),
+            Ty::List(Box::new(unknown.clone())),
             Ty::Int,
         ]);
         let way = inf.first_open(&ty).expect("an unknown");
-        assert_eq!(inf.around(&ty, &way), "(..., List[_], ...)");
+        assert_eq!(inf.around(&ty, &way).text, "(..., List[_], ...)");
         assert_eq!(inf.first_open(&ints(3, Ty::Int)), None);
+    }
+
+    /// An unknown against a type is no difference: the place where two
+    /// types differ is the one where they cannot both be what the unknowns
+    /// before it have made them. Nothing of that is kept.
+    #[test]
+    fn two_types_differ_where_they_cannot_be_the_same() {
+        let mut inf = Infer::default();
+        let ints = |n: usize| Ty::Tuple(vec![Ty::Int; n]);
+        let was = |inf: &Infer| (inf.trail.len(), inf.watched.len(), inf.too_large.len());
+        // `(T, T)` against a long type and an `Int`: the second is where
+        // it goes wrong, and `T` is the long type there.
+        let t = inf.fresh();
+        let (a, b) = (
+            Ty::Tuple(vec![t.clone(), t.clone()]),
+            Ty::Tuple(vec![ints(300), Ty::Int]),
+        );
+        let before = was(&inf);
+        let (left, right, notes) = inf.texts(&a, &b);
+        assert!(left.starts_with("(..., (Int, Int, Int, "), "{left}");
+        assert!(left.ends_with("...)"), "{left}");
+        assert_eq!(right, "(..., Int)");
+        assert_eq!(notes, vec![AROUND.to_string()]);
+        assert_eq!(inf.shallow(&t), t);
+        assert_eq!(was(&inf), before);
+        // An unknown that would be a part of itself.
+        let (a, b) = (
+            Ty::Tuple(vec![t.clone(), Ty::List(Box::new(t.clone())), ints(300)]),
+            Ty::Tuple(vec![t.clone(), t.clone(), ints(300)]),
+        );
+        assert!(!inf.unify(&a, &b));
+        let (left, right, _) = inf.texts(&a, &b);
+        assert_eq!(
+            (left.as_str(), right.as_str()),
+            ("(..., List[_], ...)", "(..., _, ...)")
+        );
+        // Two that can be the same have no such place: the beginning of
+        // each, and no note that says a difference is shown.
+        let (a, b) = (
+            Ty::Tuple(vec![t.clone(), ints(300)]),
+            Ty::Tuple(vec![Ty::Int, ints(300)]),
+        );
+        let (left, right, notes) = inf.texts(&a, &b);
+        assert!(left.starts_with("(_, (Int, ") && right.starts_with("(Int, (Int, "));
+        assert!(notes.is_empty());
+        assert_eq!(inf.shallow(&t), t);
+        assert_eq!(was(&inf), before);
+    }
+
+    /// Where two long types differ in how many types are inside them, the
+    /// beginnings of both are the same text, and a note has the numbers.
+    #[test]
+    fn two_types_of_different_lengths_are_told_apart_by_their_lengths() {
+        let mut inf = Infer::default();
+        let ints = |n: usize| Ty::Tuple(vec![Ty::Int; n]);
+        let (left, right, notes) = inf.texts(&ints(300), &ints(301));
+        assert_eq!(left, right);
+        assert_eq!(
+            notes,
+            vec!["the types differ in length: a tuple of 300 elements against one of 301"]
+        );
+        let pair = |t: Ty| Ty::Tuple(vec![Ty::Str, t]);
+        let (left, right, notes) = inf.texts(&pair(ints(300)), &pair(ints(301)));
+        assert_eq!(left, right);
+        assert!(left.starts_with("(..., (Int, Int, ") && left.ends_with("Int,...)"));
+        assert_eq!(
+            notes,
+            vec![
+                AROUND,
+                "at that place they differ in length: a tuple of 300 elements against one of 301"
+            ]
+        );
+        let f = |n: usize| Ty::List(Box::new(Ty::Fn(vec![Ty::Int; n], Box::new(Ty::Unit))));
+        let (_, _, notes) = inf.texts(&f(1), &f(300));
+        assert_eq!(
+            notes[1],
+            "at that place they differ in length: a function of 1 parameter against one of 300"
+        );
+        // Where both are short at the place, they are there to be read.
+        let (left, right, notes) = inf.texts(
+            &Ty::Tuple(vec![ints(300), ints(2)]),
+            &Ty::Tuple(vec![ints(300), ints(3)]),
+        );
+        assert_eq!(
+            (left.as_str(), right.as_str()),
+            ("(..., (Int, Int))", "(..., (Int, Int, Int))")
+        );
+        assert_eq!(notes, vec![AROUND]);
+    }
+
+    /// No text of a type is longer than a few hundred characters, however
+    /// deep the place is that it is shown at: the levels next to the place
+    /// are written, and a note says how many are not.
+    #[test]
+    fn a_type_is_shown_in_a_text_of_bounded_length() {
+        // The types are deep: made, gone through and let go of on a stack
+        // that has the room.
+        crate::stack::with_deep_stack(|| {
+            for depth in [1, 5, 19, 20, 21, 100, 3_000] {
+                for kind in 0..5 {
+                    for long in [false, true] {
+                        bounded(depth, kind, long);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Lists, pairs, functions, options or all of them in turn, `depth` of
+    /// them around two types that differ: an `Int` and a `Str`, or two long
+    /// tuples that differ in their first elements.
+    fn bounded(depth: usize, kind: usize, long: bool) {
+        let longest = 4 + WAY + SHOWN + 3;
+        let mut inf = Infer::default();
+        let (mut a, mut b) = match long {
+            false => (Ty::Int, Ty::Str),
+            true => (Ty::Tuple(vec![Ty::Int; 300]), Ty::Tuple(vec![Ty::Str; 300])),
+        };
+        let wrap = |t: Ty, i: usize| match (kind + i * (kind / 4)) % 5 {
+            0 => Ty::List(Box::new(t)),
+            1 => Ty::Tuple(vec![Ty::Int, t]),
+            2 => Ty::Fn(vec![Ty::Bool, t, Ty::Bool], Box::new(Ty::Int)),
+            3 => adt("Option", vec![t]),
+            _ => adt("Result", vec![t, Ty::Str]),
+        };
+        for i in 0..depth {
+            (a, b) = (wrap(a, i), wrap(b, i));
+        }
+        let (left, right, notes) = inf.texts(&a, &b);
+        if notes.is_empty() {
+            // Short, and written whole.
+            assert!(!long && left.chars().count() <= FULL, "{depth} {kind}");
+            assert_eq!(left, a.to_string());
+            return;
+        }
+        for text in [&left, &right] {
+            assert!(text.chars().count() <= longest, "{depth} {kind}: {text}");
+        }
+        assert_ne!(left, right, "{depth} {kind}");
+        assert_eq!(notes[0], AROUND);
+        let told = notes.len() == 2;
+        assert_eq!(told, left.starts_with("... "), "{depth} {kind}: {left}");
+        assert_eq!(told, right.starts_with("... "), "{depth} {kind}: {right}");
+        if told {
+            let start = format!(
+                "that place is {} types deep, and the `...` at the start stands for the outer ",
+                depth + long as usize
+            );
+            assert!(notes[1].starts_with(&start), "{}", notes[1]);
+        }
+        let (x, y) = match long {
+            false => ("Int", "Str"),
+            true => ("(Int, ...)", "(Str, ...)"),
+        };
+        assert!(left.contains(x) && right.contains(y), "{left}\n{right}");
     }
 }

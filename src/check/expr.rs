@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::body::{AROUND, Body, DeferredOp, Why};
+use super::body::{Body, DeferredOp, Why};
 use super::exhaust::Space;
 use super::large::{Large, text};
 use super::{Head, plural};
@@ -347,7 +347,7 @@ impl Body<'_, '_> {
                     self.is_never(&l.ty) || self.is_never(&r.ty) || self.inf.unify(&l.ty, &r.ty);
                 if !ok {
                     let (a, b) = (self.inf.zonk(&l.ty), self.inf.zonk(&r.ty));
-                    let (left, right, around) = self.inf.texts(&a, &b);
+                    let (left, right, shown) = self.inf.texts(&a, &b);
                     let mut d =
                         Diagnostic::error(span, format!("cannot compare `{left}` with `{right}`"))
                             .label(format!("`{left}` on the left, `{right}` on the right"))
@@ -355,8 +355,8 @@ impl Body<'_, '_> {
                                 "both sides of `{}` must have the same type",
                                 op.symbol()
                             ));
-                    if around {
-                        d = d.note(AROUND);
+                    for note in shown {
+                        d = d.note(note);
                     }
                     let inner = |t: &Ty| match t {
                         Ty::Adt(id, _, args) if Some(*id) == self.cx.program.lang.option => {
@@ -407,14 +407,14 @@ impl Body<'_, '_> {
         }
         if !self.inf.unify(&lt, &rt) {
             let (a, b) = (self.inf.zonk(&lt), self.inf.zonk(&rt));
-            let (left, right, around) = self.inf.texts(&a, &b);
+            let (left, right, shown) = self.inf.texts(&a, &b);
             let mut d = Diagnostic::error(
                 span,
                 format!("`{}` needs two values of the same type", op.symbol()),
             )
             .label(format!("`{left}` on the left, `{right}` on the right"));
-            if around {
-                d = d.note(AROUND);
+            for note in shown {
+                d = d.note(note);
             }
             if matches!((&a, &b), (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)) {
                 d = d

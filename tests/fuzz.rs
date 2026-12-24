@@ -70,14 +70,27 @@ fn check_any(text: &str) {
     }
 }
 
+/// The most bytes of one diagnostic of the checker, drawn: a type in it is
+/// shown in a text of bounded length, however large or deep it is (SPEC
+/// 16), and a line of the source is shown in part where it is long.
+const LONGEST_DIAGNOSTIC: usize = 8_000;
+
 /// The type checker must accept any text: it reports errors with positions
-/// inside the files, and what it accepts is complete enough to run.
-/// `load` supplies the modules that the text imports.
+/// inside the files, each of them in a few lines, and what it accepts is
+/// complete enough to run. `load` supplies the modules that the text
+/// imports.
 fn check_types_with(text: &str, load: check::Loader) {
     let mut map = SourceMap::new();
     let mut checked = check::check(&mut map, "fuzz.tarn", text, load);
     for d in &checked.diags {
         assert!(!d.message.is_empty());
+        let one = diag::render_all(std::slice::from_ref(d), &map, false);
+        assert!(
+            one.len() <= LONGEST_DIAGNOSTIC,
+            "a diagnostic of {} bytes, which begins:\n{}",
+            one.len(),
+            one.chars().take(1_500).collect::<String>()
+        );
         let spans = std::iter::once(d.span).chain(d.notes.iter().filter_map(|n| n.span));
         for span in spans {
             assert!(
@@ -688,7 +701,9 @@ fn a_type_is_too_large_exactly_when_it_has_too_many_parts() {
 /// left over, and the pattern that is named as not matched matches values
 /// that are left over and no others. The method has shortcuts, for a row
 /// that matches everything and for constructors that leave the same rows;
-/// the watchdog of `fuzz` sees to it that it is not slow either.
+/// the watchdog of `fuzz` sees to it that it is not slow either. What
+/// "every value" is for numbers, strings and types without values is said
+/// in `support/matches.rs`.
 #[test]
 fn a_match_is_judged_as_trying_every_value_would_judge_it() {
     let counts = std::sync::Mutex::new((0u64, 0u64, 0u64));
@@ -700,73 +715,15 @@ fn a_match_is_judged_as_trying_every_value_would_judge_it() {
             format!("// seed {seed}\n{}", found.text())
         },
         |text| {
-            // A shrunk input has lost its first line, or its meaning.
-            let Some(seed) = text
-                .strip_prefix("// seed ")
-                .and_then(|rest| rest.split_once('\n'))
-                .and_then(|(seed, _)| seed.parse::<u64>().ok())
-            else {
-                return;
-            };
-            let found = matches::Match::random(&mut Rng::new(seed));
-            if text != format!("// seed {seed}\n{}", found.text()) {
-                return;
-            }
-            let (unreachable, left) = found.verdict();
-            let mut map = SourceMap::new();
-            let checked = check::check(&mut map, "match.tarn", text, &|_| None);
-            let rendered = diag::render_all(&checked.diags, &map, false);
-
-            // The line after each message is ` --> match.tarn:LINE:COLUMN`.
-            let mut said: Vec<usize> = Vec::new();
-            let mut missing: Vec<String> = Vec::new();
-            for d in &checked.diags {
-                if d.message == "this arm can never be reached" {
-                    let one = diag::render_all(std::slice::from_ref(d), &map, false);
-                    let line = one
-                        .split("match.tarn:")
-                        .nth(1)
-                        .and_then(|rest| rest.split(':').next())
-                        .and_then(|line| line.parse::<usize>().ok())
-                        .expect("a line");
-                    // The file has one line before the program.
-                    said.push(line - 1 - matches::Match::first_arm());
-                } else if d.message == "this `match` does not cover every case" {
-                    let one = diag::render_all(std::slice::from_ref(d), &map, false);
-                    let named = one
-                        .split_once("add an arm for it (`")
-                        .and_then(|(_, rest)| rest.split_once(" => ...`)"))
-                        .map(|(pattern, _)| pattern.to_string());
-                    missing.push(named.unwrap_or_else(|| panic!("no pattern in:\n{one}")));
-                } else {
-                    panic!("another error:\n{rendered}");
+            if let Some((covered, reached)) = judge_match(text) {
+                let mut counts = counts.lock().unwrap();
+                match covered {
+                    true => counts.0 += 1,
+                    false => counts.1 += 1,
                 }
-            }
-            assert_eq!(
-                said, unreachable,
-                "the arms that cannot be reached:\n{rendered}"
-            );
-            if left.is_empty() {
-                assert!(missing.is_empty(), "every value is matched:\n{rendered}");
-                counts.lock().unwrap().0 += 1;
-            } else {
-                assert_eq!(missing.len(), 1, "{left:?} are not matched:\n{rendered}");
-                let pattern = matches::Pattern::parse(&missing[0])
-                    .unwrap_or_else(|| panic!("`{}` is no pattern", missing[0]));
-                let values = found.kind.values();
-                let named: Vec<_> = values.iter().filter(|v| pattern.matches(v)).collect();
-                assert!(!named.is_empty(), "`{}` matches nothing", missing[0]);
-                for value in named {
-                    assert!(
-                        left.contains(value),
-                        "`{}` is named, and {value:?} is matched by an arm",
-                        missing[0]
-                    );
+                if !reached {
+                    counts.2 += 1;
                 }
-                counts.lock().unwrap().1 += 1;
-            }
-            if !unreachable.is_empty() {
-                counts.lock().unwrap().2 += 1;
             }
         },
     );
@@ -776,6 +733,89 @@ fn a_match_is_judged_as_trying_every_value_would_judge_it() {
         covered * 8 >= not_covered && not_covered * 8 >= covered && unreachable * 8 >= covered,
         "{covered} covered, {not_covered} not, {unreachable} with an arm that is not reached"
     );
+}
+
+/// Compares what the checker says about a random `match`, in a program
+/// that begins with the line of its seed, with what trying every value
+/// says. Whether the `match` covers every case, and whether every arm of
+/// it is reached; nothing for a text that is not such a program.
+fn judge_match(text: &str) -> Option<(bool, bool)> {
+    // A shrunk input has lost its first line, or its meaning.
+    let seed = text
+        .strip_prefix("// seed ")
+        .and_then(|rest| rest.split_once('\n'))
+        .and_then(|(seed, _)| seed.parse::<u64>().ok())?;
+    let found = matches::Match::random(&mut Rng::new(seed));
+    if text != format!("// seed {seed}\n{}", found.text()) {
+        return None;
+    }
+    let (unreachable, left) = found.verdict();
+    let mut map = SourceMap::new();
+    let checked = check::check(&mut map, "match.tarn", text, &|_| None);
+    let rendered = diag::render_all(&checked.diags, &map, false);
+
+    // The line after each message is ` --> match.tarn:LINE:COLUMN`.
+    let mut said: Vec<usize> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for d in &checked.diags {
+        let one = diag::render_all(std::slice::from_ref(d), &map, false);
+        assert!(one.len() <= LONGEST_DIAGNOSTIC, "{} bytes", one.len());
+        if d.message == "this arm can never be reached" {
+            let line = one
+                .split("match.tarn:")
+                .nth(1)
+                .and_then(|rest| rest.split(':').next())
+                .and_then(|line| line.parse::<usize>().ok())
+                .expect("a line");
+            // The file has one line before the program.
+            said.push(line - 1 - matches::Match::first_arm());
+        } else if d.message == "this `match` does not cover every case" {
+            let named = one
+                .split_once("add an arm for it (`")
+                .and_then(|(_, rest)| rest.split_once(" => ...`)"))
+                .map(|(pattern, _)| pattern.to_string());
+            // No arm takes a number or a string that none of them names:
+            // the message has no pattern for that.
+            let any = one.contains("some values of `")
+                && one.contains("add a catch-all arm at the end: `_ => ...`");
+            missing.push(match named {
+                Some(named) => named,
+                None if any => "_".to_string(),
+                None => panic!("no pattern in:\n{one}"),
+            });
+        } else {
+            panic!("another error:\n{rendered}");
+        }
+    }
+    assert_eq!(
+        said, unreachable,
+        "the arms that cannot be reached:\n{rendered}"
+    );
+    if left.is_empty() {
+        assert!(missing.is_empty(), "every value is matched:\n{rendered}");
+    } else {
+        assert_eq!(
+            missing.len(),
+            1,
+            "{} cases are not matched, {:?} for one:\n{rendered}",
+            left.len(),
+            left[0]
+        );
+        let pattern = matches::Pattern::parse(&missing[0])
+            .unwrap_or_else(|| panic!("`{}` is no pattern", missing[0]))
+            .named(&found.kind);
+        let cases = found.kind.cases();
+        let named: Vec<_> = cases.iter().filter(|v| pattern.stands_for(v)).collect();
+        assert!(!named.is_empty(), "`{}` matches nothing", missing[0]);
+        for value in named {
+            assert!(
+                left.contains(value),
+                "`{}` is named, and {value:?} is matched by an arm",
+                missing[0]
+            );
+        }
+    }
+    Some((left.is_empty(), unreachable.is_empty()))
 }
 
 /// An editor shows the server every state a text passes through while it is

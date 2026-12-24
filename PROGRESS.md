@@ -787,13 +787,7 @@ generated_programs_run` on 37a6908 (the frame check, `operand_vals` in one pass,
 runtime of D98): every program the same on the interpreter, native code and native
 code with `TARN_LEAKS=1`, 2,034 s.
 
-**The type-size limit after its review (2026-12-23).** D99. STATE: this entry and its
-code are on the branch `type-limit-review-fixes`, not on `main`. The writer's checks
-and the checks of CLAUDE.md passed; nobody but the writer has read the 2,400 lines,
-and the fresh reviewer that every such change gets has not run. Before merging: read
-the diff (above all `src/check/exhaust.rs`, where a wrong shortcut would accept a
-`match` that is not exhaustive, and the places that no longer report "cannot tell
-what type"), have it reviewed, then merge and run all checks.
+**The type-size limit after its review (2026-12-23, on `main` 2026-12-24).** D99.
 The type arguments of all instances of a program together have at most 2,000,000
 parts (`src/check/instances.rs`, SPEC 16): the program of seven type parameters passed
 on in every order is refused in 0.02 s and 12 MB, where it took 11.8 s and 4 GB, and
@@ -807,18 +801,41 @@ too large is one error in the four ways found to get more (`tests/check.rs`,
 `match` is compared with trying every value (`tests/fuzz.rs`,
 `tests/support/matches.rs`). A type nested 9,900 deep takes 193 MB where it took
 3.25 GB. The checker is not slower on `apps/lox/lox.tarn` (median 24.8 ms against
-26.2 ms, 1,000 runs each; the 1.5 to 2% of the entry before no longer holds). All
+26.2 ms, 1,000 runs each; the 1.5 to 2% of the entry before no longer holds). These
 figures are the writer's.
+
+Second review (2026-12-24), by a reader who had not written it: no wrong verdict, crash
+or difference between the backends in 976,000 generated `match`es against the checker
+before, 40,300 programs with size errors and unknown types, and 1.4 million random
+unifications against a full recount; the checker 5 to 8% faster than before the
+branch. What it did find is fixed: a mismatch 9,900 types deep printed 238 KB and
+prints 1 KB; the errors for types that cannot be told inside an expression that had a
+size error are back (four errors where the branch gave one), and an unknown is excused
+only where it is a part of the refused type or meets it; the error for too many parts
+is in the program and not at a line of the library
+(`the_type_arguments_of_all_instances_have_a_limit`); long types that differ in length
+say so, the place shown is one where they cannot be the same, and the parameters note
+is 2.6 KB where it was 39.7 KB (`mismatch_long_deep`). The match comparison fails at
+its 600 rounds for four of five seeded faults (seeds 33, 14, 42, 218; run again on the
+merged code), and the fifth is no fault. `[]` given to a variable, a parameter or a
+field whose type was refused is one error now (`a_type_that_is_too_large_is_one_error`):
+the unknowns of a type that meets a type with an error are excused, whatever the error
+was, and of 14,080 mutants of the repository's programs 35 lose a "cannot tell what
+type" that followed another error, none gets an error or another verdict.
 
 Known gaps: a type is still copied for every use of the local that has it, and so is
 the text of its hover, so 100 lines of `[a12, ...]` with fifty elements take 5.6 s and
-2.5 GB (55 s before); the cure is to share types. Where a variable, a parameter or a
-field has a type that was refused for its size, a value given to it whose own type is
-not known (`[]`) still gets "cannot tell what type this has" as a second error, as
-after any other error in a type. A `Map` of exactly 10,000 parts cannot exist at all,
+2.5 GB (55 s before); the cure is to share types. A `Map` of exactly 10,000 parts cannot exist at all,
 however it is made: the type needs its `text`, and `Map.text` holds a type of one part
 more, so the largest map has 9,999. Exhaustiveness is still exponential where the
-constructors of a column leave different arms. Where the limit on all instances is
-met, the place named is the one that was counted when the sum went over. The tests
-against the minute-long call and the slow `match` are bounds on time, and the bounds
-on memory work on Linux only.
+constructors of a column leave different arms. A native build just under the limit on
+all instances can take 1.94 GB: 199 different flat tuple types of 10,000 parts, 6 MB
+of source, 9 to 15 s; it was the same before the limit. A chain of 100,000 unknowns
+each bound to the next is checked in 69 s and 183 MB where it ran out of memory: the
+end of a chain is found by walking it, so it is still quadratic, and shortening chains
+on the way is not certain to be right with the log that undoes a unification. The
+tests against the minute-long call and the slow `match` are bounds on time, and the
+bounds on memory work on Linux only and read the high-water mark of the whole test
+process (`VmHWM`), so they miss a regression behind a higher peak of an earlier test
+in the same binary. `brief` in `instances.rs` can still cut a text inside a name, and
+two different types of the same name are printed the same, both as before.

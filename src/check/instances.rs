@@ -1077,13 +1077,26 @@ impl<'p> Graph<'p> {
         let roots = (0..program.fns.len())
             .map(|i| Owner::Fn(FnId(i as u32)))
             .chain((0..program.adts.len()).map(|i| Owner::Adt(AdtId(i as u32))));
+        // What the standard library needs for itself is counted first, to
+        // the end, and the declarations of the program after that. The
+        // library fits by itself, so the instance that is too much is one
+        // that the program's own code needs, whatever the order of its
+        // declarations: an error at a line of the library, on the way
+        // from one part of it to another, would name nothing that the
+        // reader has written.
+        let mut own: Vec<Instance> = Vec::new();
         for owner in roots {
             if self.params(owner).is_empty() && !self.sites_of(owner).is_empty() {
-                made.push(Instance {
+                let root = Instance {
                     owner,
                     args: Rc::from([]),
                     from: None,
-                });
+                };
+                if self.is_std(cx, owner) {
+                    made.push(root);
+                } else {
+                    own.push(root);
+                }
             }
         }
         let mut seen: HashSet<(Owner, Rc<[u32]>)> = HashSet::new();
@@ -1106,7 +1119,30 @@ impl<'p> Graph<'p> {
             way.reverse();
             way
         };
-        while at < made.len() {
+        // The place in the program where the standard library was entered
+        // on the way to an instance, if the instance is one of the
+        // library's. A type of the library is not for its user to change,
+        // and a line of it is not where the program is too much: the
+        // place is the one in the program that needs it, as for an error
+        // when the program runs.
+        let entered = |made: &[Instance], at: usize| {
+            let mut inner = at;
+            while self.is_std(cx, made[inner].owner) {
+                let (outer, span) = made[inner].from?;
+                if !self.is_std(cx, made[outer].owner) {
+                    return Some(span);
+                }
+                inner = outer;
+            }
+            None
+        };
+        loop {
+            if at == made.len() {
+                if own.is_empty() {
+                    break;
+                }
+                made.append(&mut own);
+            }
             // The parts of each type argument: no more than `MAX_PARTS`
             // together, or the instance would not have been made.
             let sizes: Vec<usize> = (made[at].args.iter())
@@ -1147,7 +1183,8 @@ impl<'p> Graph<'p> {
                     };
                 }
                 let way = way_to(&types, &made, at);
-                return Some(self.report_too_much(cx, site, &way, too));
+                let entered = entered(&made, at);
+                return Some(self.report_too_much(cx, site, &way, too, entered));
             }
             // What the instance uses is no larger than it may be. Its own
             // types are looked at after that, so that a type argument that
@@ -1162,21 +1199,7 @@ impl<'p> Graph<'p> {
                         .map(|(times, size)| times * size)
                         .sum::<usize>();
                 if parts > MAX_PARTS {
-                    // A type of the standard library is not for its user
-                    // to change: the place is where the library was
-                    // entered, as for an error when the program runs.
-                    let mut entered = None;
-                    let mut inner = at;
-                    while self.is_std(cx, made[inner].owner) {
-                        let Some((outer, span)) = made[inner].from else {
-                            break;
-                        };
-                        if !self.is_std(cx, made[outer].owner) {
-                            entered = Some(span);
-                            break;
-                        }
-                        inner = outer;
-                    }
+                    let entered = entered(&made, at);
                     let way = way_to(&types, &made, at);
                     return Some(self.report_too_wide(cx, grows, parts, &sizes, &way, entered));
                 }
@@ -1263,34 +1286,54 @@ impl<'p> Graph<'p> {
         (story, named.len() - told)
     }
 
-    fn report_too_much(&self, cx: &Checker, site: &Site, way: &[Step], too: Too) -> Diagnostic {
+    /// The error for an instance that cannot be made, which is needed at
+    /// `site` by the last of `way`. `entered` is the place in the program
+    /// that needs it, where `site` is in the standard library.
+    fn report_too_much(
+        &self,
+        cx: &Checker,
+        site: &Site,
+        way: &[Step],
+        too: Too,
+        entered: Option<Span>,
+    ) -> Diagnostic {
         let used = if self.is_lambda(site.used) {
             "a lambda".to_string()
         } else {
             format!("`{}`", self.name(site.used))
         };
         let too_large = matches!(too, Too::Large);
+        let span = entered.unwrap_or(site.span);
+        let needed = match entered {
+            Some(_) => "is needed by the standard library for this",
+            None => "is needed here",
+        };
         let mut d = match too {
             Too::Large => Diagnostic::error(
-                site.span,
-                format!("the type arguments of {used} get too large here"),
+                span,
+                match entered {
+                    Some(_) => {
+                        format!("the type arguments of {used} get too large in the standard library")
+                    }
+                    None => format!("the type arguments of {used} get too large here"),
+                },
             )
             .label(format!("more than {MAX_PARTS} parts")),
             Too::Many => Diagnostic::error(
-                site.span,
+                span,
                 format!(
                     "this program needs more than {MAX_INSTANCES} instances of generic functions and types"
                 ),
             )
-            .label(format!("one more of {used} is needed here")),
+            .label(format!("one more of {used} {needed}")),
             Too::Much(parts) => Diagnostic::error(
-                site.span,
+                span,
                 format!(
                     "this program needs instances of generic functions and types whose type arguments have more than {MAX_TOTAL_PARTS} parts together"
                 ),
             )
             .label(format!(
-                "one more of {used} is needed here, with type arguments of {parts} {}",
+                "one more of {used} {needed}, with type arguments of {parts} {}",
                 if parts == 1 { "part" } else { "parts" }
             )),
         };
@@ -1303,9 +1346,11 @@ impl<'p> Graph<'p> {
             - more;
         if more > 0 {
             let steps = if more == 1 { "step" } else { "steps" };
-            story.push_str(&format!(
-                ", and so on for {more} more {steps} to this place"
-            ));
+            let place = match entered {
+                Some(_) => "the place in the standard library that needs it",
+                None => "this place",
+            };
+            story.push_str(&format!(", and so on for {more} more {steps} to {place}"));
         } else if told > 0 {
             story.push_str(if told == 1 {
                 " needs it"

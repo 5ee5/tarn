@@ -33,10 +33,6 @@ pub(super) enum Why {
     Index,
 }
 
-/// The note under two types that are shown where they differ
-/// (`Infer::texts`).
-pub(super) const AROUND: &str = "the types are long: each is shown at the first place where they differ, with `...` for what is beside it";
-
 /// Where to point when a value has the wrong type: at the last expression
 /// of a block, not at the whole block.
 fn value_span(e: &hir::Expr) -> Span {
@@ -180,6 +176,11 @@ impl<'c, 'a> Body<'c, 'a> {
                 self.cx.err(d);
                 self.too_large.push(span);
             }
+            // The place has no type, and so the unknown parts of the one
+            // it would have had are not found out through it: if they
+            // stay unknown, they are not reported as types that cannot
+            // be told.
+            self.inf.excuse(&ty);
             return Ty::Error;
         }
         if !open.is_empty() {
@@ -443,7 +444,7 @@ impl<'c, 'a> Body<'c, 'a> {
         // What is expected need not be the type of anything, and so it
         // may be larger than a type can be.
         let (want, got) = (self.inf.shown(expected), self.inf.shown(found));
-        let (wanted, given, around) = self.inf.texts(expected, found);
+        let (wanted, given, shown) = self.inf.texts(expected, found);
         let mut d = Diagnostic::error(span, format!("expected `{wanted}`, found `{given}`"))
             .label(format!("this is `{given}`"));
         match why {
@@ -496,8 +497,8 @@ impl<'c, 'a> Body<'c, 'a> {
             }
             Why::Operand(op) => d = d.note(format!("`{op}` works on `Bool` values")),
         }
-        if around {
-            d = d.note(AROUND);
+        for note in shown {
+            d = d.note(note);
         }
         if d.help.is_none()
             && let Some(help) = self.conversion_help(&want, &got)
@@ -1404,6 +1405,14 @@ impl<'c, 'a> Body<'c, 'a> {
             for (i, local) in locals.iter_mut().enumerate() {
                 let mut open = Vec::new();
                 self.inf.unbound(&local.ty, &mut open);
+                // What is not known because the type it is a part of was
+                // refused for its size had its error there (SPEC 16).
+                if self.inf.excused(&open) {
+                    for v in open {
+                        self.inf.bind(v, Ty::Error);
+                    }
+                    continue;
+                }
                 if !open.is_empty() && !local.name.starts_with('<') {
                     let span = self
                         .hovers
@@ -1411,15 +1420,6 @@ impl<'c, 'a> Body<'c, 'a> {
                         .find(|(_, f, l)| f == id && l.0 as usize == i)
                         .map(|h| h.0);
                     if let Some(span) = span {
-                        // What lies inside an expression that was reported
-                        // for the size of its type is not reported as well
-                        // (SPEC 16).
-                        if self.said_too_large(span) {
-                            for v in open {
-                                self.inf.bind(v, Ty::Error);
-                            }
-                            continue;
-                        }
                         let mut d = Diagnostic::error(
                             span,
                             format!("cannot tell what type `{}` has", local.name),
@@ -1440,17 +1440,22 @@ impl<'c, 'a> Body<'c, 'a> {
                                 ))
                             }
                             None => {
-                                let shown = match self.inf.first_open(&local.ty) {
-                                    Some(way) if !self.inf.is_too_large(&local.ty) => {
-                                        self.inf.around(&local.ty, &way)
-                                    }
-                                    _ => self.show(&local.ty),
+                                let way = match self.inf.first_open(&local.ty) {
+                                    Some(way) if !self.inf.is_too_large(&local.ty) => way,
+                                    _ => Vec::new(),
                                 };
-                                d.label(format!(
-                                    "this is a `{shown}`, where `_` is not known"
-                                ))
-                                .note("the type is long: it is shown at the first place that is not known, with `...` for what is beside it")
-                                .help(format!("write the type after the name `{}`", local.name))
+                                let shown = self.inf.around(&local.ty, &way);
+                                d = d.label(format!(
+                                    "this is a `{}`, where `_` is not known",
+                                    shown.text
+                                ));
+                                if !way.is_empty() {
+                                    d = d.note("the type is long: it is shown at the first place that is not known, with `...` for what is beside it");
+                                }
+                                if let Some(note) = shown.left_out() {
+                                    d = d.note(note);
+                                }
+                                d.help(format!("write the type after the name `{}`", local.name))
                             }
                         };
                         self.cx.err(d);
@@ -1477,7 +1482,9 @@ impl<'c, 'a> Body<'c, 'a> {
                 let mut open = Vec::new();
                 inf.unbound(ty, &mut open);
                 if !open.is_empty() {
-                    reports.push(span);
+                    if !inf.excused(&open) {
+                        reports.push(span);
+                    }
                     for v in open {
                         inf.bind(v, Ty::Error);
                     }
@@ -1506,9 +1513,6 @@ impl<'c, 'a> Body<'c, 'a> {
             fix(&mut f.ret, f.span, &mut Vec::new());
             f.body = body;
             for span in reports {
-                if self.said_too_large(span) {
-                    continue;
-                }
                 self.cx.err(Diagnostic::error(span, "cannot tell what type this has")
                     .label("the code around it does not decide its type")
                     .help("give a type where the value is created, for example `let xs: List[Int] = []`"));

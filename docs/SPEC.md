@@ -1356,9 +1356,10 @@ and so cannot be asked for here.
   where `a0` is an `Int`. A larger type is a compile error, the same for `check`, `run`
   and `build`, whether or not the code is ever run. It is reported once, at the
   expression, the pattern or the written type that has it: what is made of a type that
-  was reported is not reported as well, nor is what lies inside an expression that was,
-  nor a type that cannot be told (9) because it would have been known through the one
-  that was reported.
+  was reported is not reported as well, nor is another type that is too large inside an
+  expression that was. A type that cannot be told (9) is not an error where it is a part
+  of the type that was reported, or would have been known through it; anywhere else it
+  is the error that it always is, inside that expression too.
   A part of a type that is not known yet counts as one part until it is; where a type
   gets too large only then, the error is at the expression or pattern whose type it is
   and names the place that made the part known, or it is at that place, if the type is
@@ -1366,13 +1367,19 @@ and so cannot be asked for here.
 - A program may need at most 100,000 instances of generic functions and types (5.7), and
   the type arguments of one instance may have at most 10,000 parts together. The type
   arguments of all instances of a program may have at most 2,000,000 parts together,
-  where a type counts for every instance that has it: two hundred instances with a type
-  of 10,000 parts are as many as there can be, or 100,000 with twenty parts each. What
+  where a type counts for every instance that has it. What
   is counted is what the functions, structs and enums without type parameters use, what
   that uses, and so on, whether or not `main` reaches it, those of the standard library
-  included; a generic declaration that nothing uses has no instances. More is a compile
+  included; a generic declaration that nothing uses has no instances. The standard
+  library needs a little over a hundred parts for itself, so 199 instances with a type
+  of 10,000 parts are as many as a program can have, or nearly 100,000 with twenty parts
+  each. More is a compile
   error, the same for `check`, `run` and `build`, at the place that needs the instance
   that is too large, one too many, or the one with which they are too much together.
+  What the standard library needs for itself is counted first, so that instance is one
+  that the program needs, and the place is in the program: where it is the standard
+  library that needs the instance, for something of its own that the program uses, the
+  error is where the program uses that.
 - No type of an instance may have more than 10,000 parts either. The body of a generic
   function and the fields of a generic type are checked once, with each type parameter
   as one part, and they are used with the type arguments in place of the parameters: in
@@ -1381,6 +1388,16 @@ and so cannot be asked for here.
   the generic declaration, and it names the instance and the way to it. Where the
   declaration is one of the standard library, the error is at the place in the program
   that needs the instance.
+- A message shows a type whole if that is at most 1,000 characters. A longer one is
+  shown in fewer than 400, however large or deep it is: its beginning, or, where the
+  message is about a place inside it, that place and the way to it, with `...` for what
+  is beside the way and for the outer part of a way that is long, and a note that says
+  how deep the place is. The place is the first at which two types cannot be the same,
+  or the first that is not known; two types that differ there in how many elements or
+  parameters they have are shown with a note that has the two numbers. A part that is
+  not known, or that had an error of its own, is written `_`. The parameters of a
+  function are listed whole up to 1,000 characters as well; a longer list has the
+  beginning of each type, and says how many it leaves out.
 - The native stack is finite; deep recursion ends in the `stack overflow` runtime error.
   The depth at which this happens is not specified and differs between backends.
 - On AetherOS (15.5): a program has the memory it was built with and no more, at most 15

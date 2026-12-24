@@ -29,8 +29,18 @@
 //!   returned (`Body::coerce`);
 //! - a lambda that is passed where a type was given up has parameters and
 //!   a result that are not asked for;
-//! - a type that cannot be told is not an error inside a place that had
-//!   this one (`Body::finish`).
+//! - the unknowns that are parts of a type that is refused are not asked
+//!   for if they stay unknown (`Infer::excuse`): a list of which nothing
+//!   was known but that it is an element of the tuple that was too large.
+//!   They are not given up, so another type that they are parts of is
+//!   measured and has its error like any other. The same holds for the
+//!   unknowns of a type that meets one that had its error
+//!   (`Infer::meet_error`): `[]` that is given to a variable whose
+//!   written type was refused.
+//!
+//! No more than that: a type that cannot be told for another reason is the
+//! error that it always is, inside the expression that had this one too
+//! (`Body::finish`), or fixing the one error would bring others to light.
 //!
 //! That bounds the types the checker keeps. It makes others on the way, and
 //! none of those may be a tree of more than the limit either:
@@ -53,22 +63,34 @@
 //!
 //! A message shows a type as it is written, whole, if that is at most
 //! [`FULL`] characters. A longer one is not written out, and neither is
-//! one that is too large to be:
+//! one that is too large to be. What is shown of it has a length with a
+//! bound that does not depend on the type, [`WAY`] and [`SHOWN`] and a few
+//! characters:
 //!
 //! - where two types are told apart (`expected ..., found ...`, the two
 //!   sides of an operator), each is shown at the first place where they
-//!   differ, with `...` for the types beside the way to it, and a note
-//!   says so (`Infer::texts`): the beginnings of two long types are the
-//!   same more often than not, and a message that shows the same text
-//!   twice says nothing. If they differ at the top, the beginning of each
-//!   is what tells them apart, and that is shown;
+//!   cannot be the same, with `...` for the types beside the way to it,
+//!   and a note says so (`Infer::texts`): the beginnings of two long types
+//!   are the same more often than not, and a message that shows the same
+//!   text twice says nothing. The place is where unifying them stops, not
+//!   where they are written differently: one of them may be unknown where
+//!   the other is not. If they differ at the top, the beginning of each is
+//!   what tells them apart, and that is shown; if they differ in how many
+//!   types they have inside, at the top or at that place, their beginnings
+//!   may be the same, and a note has the two numbers;
 //! - a type of which a part is not known is shown at the first such part
 //!   (`Infer::first_open`);
-//! - otherwise the first [`SHOWN`] characters are shown, and `...`.
+//! - of a way that is long, the inner levels are written and `...` stands
+//!   for the outer ones, with a note that says how deep the place is
+//!   (`Infer::around`): a way of ten thousand levels is ten thousand times
+//!   `List[` otherwise;
+//! - otherwise the first [`SHOWN`] characters are shown, and `...`, cut
+//!   between two names and not inside one ([`clip`]).
 //!
-//! A text that is cut is never offered as something to write: the help
-//! for a type that cannot be told says where to write it and gives the
-//! type as an example only where it is whole.
+//! A part that had an error of its own is written `_`, as one that is not
+//! known ([`written`]). A text that is cut is never offered as something to
+//! write: the help for a type that cannot be told says where to write it
+//! and gives the type as an example only where it is whole.
 
 use super::Checker;
 use super::infer::{Infer, Size, parts_with};
@@ -103,9 +125,45 @@ pub(super) const FULL: usize = 1000;
 /// that, or that cannot be written out at all (SPEC 16).
 pub(super) const SHOWN: usize = 240;
 
+/// The most characters that a message writes for the types around a place
+/// inside a type (`Infer::around`): the place itself, at most [`SHOWN`]
+/// more, is what the message is about.
+pub(super) const WAY: usize = 120;
+
 /// A type as it is shown in a message, if nothing in it is unknown.
 pub(super) fn text(ty: &Ty) -> String {
-    cut(ty.to_string())
+    cut(written(ty))
+}
+
+/// A type as a message writes it. A part that has had its error is written
+/// as one that is not known, `_`: it is not known, and the mark that a
+/// type has for it otherwise is one that nothing explains to the reader.
+pub(super) fn written(ty: &Ty) -> String {
+    fn has_error(ty: &Ty) -> bool {
+        match ty {
+            Ty::Error => true,
+            Ty::List(t) => has_error(t),
+            Ty::Tuple(ts) | Ty::Adt(_, _, ts) => ts.iter().any(has_error),
+            Ty::Fn(ps, r) => ps.iter().any(has_error) || has_error(r),
+            _ => false,
+        }
+    }
+    fn blank(ty: &Ty) -> Ty {
+        match ty {
+            Ty::Error => Ty::Var(0),
+            Ty::List(t) => Ty::List(Box::new(blank(t))),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(blank).collect()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(blank).collect(), Box::new(blank(r))),
+            Ty::Adt(id, name, ts) => Ty::Adt(*id, name.clone(), ts.iter().map(blank).collect()),
+            _ => ty.clone(),
+        }
+    }
+    // Hardly any type has one, and the others are written as they are.
+    if has_error(ty) {
+        blank(ty).to_string()
+    } else {
+        ty.to_string()
+    }
 }
 
 /// The text of a type as a message shows it: all of it, or its beginning
@@ -116,7 +174,7 @@ pub(super) fn cut(text: String) -> String {
     if text.chars().count() <= FULL {
         text
     } else {
-        brief(text, SHOWN)
+        clip(text, SHOWN)
     }
 }
 
@@ -127,6 +185,26 @@ pub(super) fn brief(text: String, most: usize) -> String {
     }
     let cut: String = text.chars().take(most).collect();
     format!("{cut}...")
+}
+
+/// The text of a type, cut where it gets long, but not inside a name:
+/// half a name reads as another name. (A name that is longer than `most`
+/// by itself is cut all the same.)
+pub(super) fn clip(text: String, most: usize) -> String {
+    let Some((end, next)) = text.char_indices().nth(most) else {
+        return text;
+    };
+    let in_name = |c: char| c.is_alphanumeric() || c == '_';
+    let mut kept = &text[..end];
+    if in_name(next) {
+        let before = kept.trim_end_matches(in_name);
+        if !before.is_empty() {
+            kept = before;
+        }
+    }
+    // Nor inside the arrow of a function type.
+    let kept = kept.strip_suffix('-').unwrap_or(kept);
+    format!("{kept}...")
 }
 
 impl Checker<'_> {

@@ -637,6 +637,87 @@ fn the_type_arguments_of_all_instances_have_a_limit() {
         );
     }
 
+    // What the standard library needs for itself is counted first, so the
+    // instance that is too much is one that the program needs, and the
+    // error is in the program. Here the instances of the program are
+    // needed at once, by `main`, by what it calls and by what that calls:
+    // 199 with a type of 10,000 parts, and `one`. Those of the library are
+    // needed four steps from where they begin, and were counted after
+    // these: the one with which it was too much was then one of them,
+    // named at a line of the library.
+    let level = |name: &str, calls: &[String]| {
+        format!("fn {name}[T](x: T) -> Int => {}\n", calls.join(" + "))
+    };
+    let mut tree = String::new();
+    let mut top = Vec::new();
+    for i in 0..14 {
+        let leaves: Vec<String> = (0..if i < 2 { 14 } else { 13 })
+            .map(|j| format!("h{i}_{j}"))
+            .collect();
+        for leaf in &leaves {
+            tree += &level(leaf, &["0".to_string()]);
+        }
+        let calls: Vec<String> = leaves.iter().map(|leaf| format!("{leaf}(x)")).collect();
+        tree += &level(&format!("g{i}"), &calls);
+        top.push(format!("g{i}(x)"));
+    }
+    tree += &level("f", &top);
+    // 1 + 14 + 2 * 14 + 12 * 13 instances with the type of `[[t]]`.
+    let wide = |last: usize| {
+        format!(
+            "{tree}fn one[T](x: T) -> Int => 1\n\nfn main() -> Int {{\n{}  let t = (a12, a9, a8, a7, a3, 1, 2)\n  f([[t]]) + one({})\n}}\n",
+            large::doubling(12),
+            ints(last)
+        )
+    };
+    accepts(&wide(most));
+    for more in [1, 2, 10_000 - most] {
+        let got = errors(&wide(most + more));
+        assert!(got.contains(message), "{more}: {got}");
+        // The last that is counted: the last of the third step, which
+        // the last line of `tree` but one needs.
+        assert!(
+            got.contains(" --> test.tarn:198:"),
+            "{more}: {}",
+            &got[..got.len().min(2_000)]
+        );
+        assert!(
+            got.contains("one more of `h13_12` is needed here, with type arguments of 10000 parts"),
+            "{more}: {got}"
+        );
+        assert!(
+            got.contains("note: `main` needs `f[...]`, and so on for 1 more step to this place\n"),
+            "{more}: {got}"
+        );
+        assert!(!got.contains("<std"), "{more}: {got}");
+        assert_eq!(got.matches("error:").count(), 1, "{more}: {got}");
+    }
+    // Where it is the standard library that needs one instance more, for
+    // something of its own that the program uses, the error is where the
+    // program uses that, and not at a line of the library: `copy` needs
+    // `slice` for each of these 62 types, after `one`, `copy` and `len`
+    // were counted for all of them.
+    let mut through = format!(
+        "fn one[T](x: T) -> Int => [x].copy().len()\n\nfn main() -> Int {{\n{}  var t = 0\n",
+        large::doubling(12)
+    );
+    for i in 0..62 {
+        through += &format!("  t += one((a12{}))\n", ", 1".repeat(i + 1));
+    }
+    through += "  t\n}\n";
+    let got = errors(&through);
+    assert!(got.contains(message), "{got}");
+    assert!(
+        got.contains(" --> test.tarn:1:27\n  |\n1 | fn one[T](x: T) -> Int => [x].copy().len()\n  |                           ^^^^^^^^^^ one more of `List.slice` is needed by the standard library for this, with type arguments of "),
+        "{got}"
+    );
+    assert!(
+        got.contains("note: `main` needs `one[...]`, and so on for 1 more step to the place in the standard library that needs it"),
+        "{got}"
+    );
+    assert!(!got.contains("<std"), "{got}");
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+
     // Many small ones are no more than they were: 65,536 instances of
     // fifteen parts, and with one parameter more, too many instances.
     let bits = |k: usize| {
@@ -725,6 +806,96 @@ fn a_type_that_is_too_large_is_one_error() {
         ),
         "error: the type of this expression is too large",
     );
+    // An unknown that is a part of the type that is refused would have
+    // been known through it, by what is done with the value later, or
+    // not: it is not said either way.
+    one(
+        "a tuple with an empty list in it",
+        &main(12, "  let x = (a12, a12, [])\n  x.2.push(1)\n"),
+        "error: the type of this expression is too large",
+    );
+    one(
+        "a tuple with a binding in it that is not known",
+        &main(12, "  let e = []\n  let x = (a12, a12, e)\n"),
+        "error: the type of this expression is too large",
+    );
+    one(
+        "a lambda whose parameter is in its result",
+        &main(12, "  let x = (a12, a12, fn(q) => q)\n"),
+        "error: the type of this expression is too large",
+    );
+    one(
+        "the result of a lambda that is too large with its argument",
+        &main(
+            12,
+            "  let e = None\n  let f = fn(q) => (q, q, e)\n  let y = f(a12)\n",
+        ),
+        "error: the type of this expression is too large",
+    );
+    // A value whose type would have been known through a variable, a
+    // parameter or a field that has no type, for the error in it.
+    one(
+        "an empty list given to a variable of a type that was refused",
+        &main(12, "  var q = (a12, a12)\n  q = []\n"),
+        "error: the type of this expression is too large",
+    );
+    one(
+        "an empty list given to a parameter of a type that was refused",
+        &format!("fn f(x: {written}) -> Int => 0\n\nfn main() {{\n  let n = f([])\n}}\n"),
+        "error: this type is too large",
+    );
+    one(
+        "an empty list given to a field of a type that was refused",
+        &format!("struct S {{\n  x: {written}\n}}\n\nfn main() {{\n  let s = S(x: [])\n}}\n"),
+        "error: this type is too large",
+    );
+    // Such an unknown is not given up, only not asked for: another type
+    // that it is a part of is too large as it would have been, and has its
+    // error, here and not after the first one is fixed.
+    for more in ["", "  e.push(1)\n"] {
+        let got = errors(&main(
+            12,
+            &format!("  let e = []\n  let x = (a12, a12, e)\n  let y = (a12, e, a12)\n{more}"),
+        ));
+        assert_eq!(
+            got.matches("error: the type of this expression is too large")
+                .count(),
+            2,
+            "{got}"
+        );
+        assert!(got.contains("let x = (a12, a12, e)\n") && got.contains("let y = (a12, e, a12)\n"));
+        assert_eq!(got.matches("error:").count(), 2, "{got}");
+    }
+    // What is not known whatever the type that is too large turns out to
+    // be is said, also where it is written inside the expression that has
+    // the error: here the lambda, whose type would be `fn(T) -> T` for the
+    // `T` of 8,191 parts that it returns. Fixing the one error must not
+    // bring three others to light.
+    let got = errors(&format!(
+        "fn id2[T](f: fn(T) -> T) -> Int => 0\n\nfn main() {{\n{}  let n = id2(fn(i) {{\n    let m = [:]\n    let e = []\n    let o = None\n    a12\n  }})\n}}\n",
+        large::doubling(12)
+    ));
+    for message in [
+        "error: the type of this expression is too large",
+        "error: cannot tell what type `m` has",
+        "error: cannot tell what type `e` has",
+        "error: cannot tell what type `o` has",
+    ] {
+        assert_eq!(got.matches(message).count(), 1, "{message}:\n{got}");
+    }
+    assert_eq!(got.matches("error:").count(), 4, "{got}");
+    // The same in a tuple: the parameter of the lambda is a part of the
+    // type that is refused, and the map inside it is a part of nothing.
+    let got = errors(&main(
+        12,
+        "  let x = (a12, a12, fn(q) {\n    let m = [:]\n    q\n  })\n",
+    ));
+    assert_eq!(got.matches("error:").count(), 2, "{got}");
+    assert!(
+        got.contains("error: cannot tell what type `m` has"),
+        "{got}"
+    );
+    assert!(!got.contains("`q`"), "{got}");
     // Errors that have nothing to do with the size of a type are what
     // they were, each of them.
     let got = errors(&main(
@@ -906,6 +1077,261 @@ fn a_type_that_is_nested_deep_is_looked_at_where_it_is() {
         );
         assert_eq!(got.matches("error:").count(), 1, "{got}");
     });
+}
+
+/// A message shows a type in a text of a length that has a bound, however
+/// deep in the type the place is that the message is about (SPEC 16). The
+/// way to the place was written level by level: 238,015 bytes for the
+/// first of these at five times the depth, of which one line was 118,869.
+#[test]
+fn a_mismatch_deep_inside_a_type_is_a_short_message() {
+    // Two types that are the same 1,980 levels down, and then are not.
+    let deep = |inner: &str| format!("{}{inner}{}", "List[".repeat(90), "]".repeat(90));
+    let mut text = format!(
+        "fn wrap[T](x: T) -> {} => {}x{}\n\nfn main() {{\n  let a0 = 1\n  let b0 = \"\"\n",
+        deep("T"),
+        "[".repeat(90),
+        "]".repeat(90)
+    );
+    // (22 steps and not 110: the types of all the bindings on the way
+    // are a third of a gigabyte for 110, as before.)
+    for i in 1..=22 {
+        text += &format!("  let a{i} = wrap(a{0})\n  let b{i} = wrap(b{0})\n", i - 1);
+    }
+    // Pairs 300 deep: each level of the way has `...` for what is beside
+    // it.
+    let mut pairs = String::from(
+        "fn step[T](x: T) -> (Int, T) => (1, x)\n\nfn main() {\n  let a0 = 1\n  let b0 = \"\"\n",
+    );
+    for i in 1..=300 {
+        pairs += &format!("  let a{i} = step(a{0})\n  let b{i} = step(b{0})\n", i - 1);
+    }
+    let cases = [
+        (
+            format!("{text}  let same = a22 == b22\n}}\n"),
+            "error: cannot compare `... List[List[List[",
+            "List[Int]]]",
+            "List[Str]]]",
+            "note: that place is 1980 types deep, and the `...` at the start stands for the outer 1960 of them\n",
+        ),
+        (
+            format!("{text}  var v = a22\n  v = b22\n}}\n"),
+            "error: expected `... List[List[List[",
+            "List[Int]]]",
+            "List[Str]]]",
+            "note: that place is 1980 types deep, and the `...` at the start stands for the outer 1960 of them\n",
+        ),
+        (
+            format!("{pairs}  let same = a300 == b300\n}}\n"),
+            "error: cannot compare `... (..., (..., (..., ",
+            "(..., Int)))",
+            "(..., Str)))",
+            "note: that place is 300 types deep, and the `...` at the start stands for the outer 283 of them\n",
+        ),
+        (
+            format!("{pairs}  var v = [a300]\n  v = [b300]\n}}\n"),
+            "error: expected `... (..., (..., (..., ",
+            "(..., Int)))",
+            "(..., Str)))",
+            "note: that place is 300 types deep, and the `...` at the start stands for the outer 283 of them\n",
+        ),
+    ];
+    tarn::stack::with_deep_stack(move || {
+        for (text, start, left, right, depth) in &cases {
+            let got = errors(text);
+            assert!(got.starts_with(start), "{}", &got[..got.len().min(3_000)]);
+            assert_eq!(got.matches("error:").count(), 1);
+            assert!(got.len() < 2_500, "{} bytes", got.len());
+            let longest = got.lines().map(str::len).max().unwrap_or(0);
+            assert!(longest < 800, "a line of {longest} bytes");
+            // Both ends are there, and how deep they are.
+            assert!(got.contains(left) && got.contains(right), "{got}");
+            assert!(got.contains("note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it\n"), "{got}");
+            assert!(got.contains(depth), "{got}");
+        }
+        // A type that is not known deep inside is shown there as shortly.
+        let got = errors(&format!(
+            "fn step[T](x: T) -> (Int, Int, Int, T) => (1, 2, 3, x)\n\nfn main() {{\n  let x = {}[]{}\n}}\n",
+            "step(".repeat(80),
+            ")".repeat(80)
+        ));
+        assert!(
+            got.starts_with("error: cannot tell what type `x` has"),
+            "{got}"
+        );
+        assert_eq!(got.matches("error:").count(), 1, "{got}");
+        assert!(got.len() < 1_000, "{} bytes", got.len());
+        assert!(
+            got.contains("this is a `... (..., (..., (..., ") && got.contains("(..., List[_])))"),
+            "{got}"
+        );
+        assert!(got.contains("note: the type is long: it is shown at the first place that is not known, with `...` for what is beside it\nnote: that place is 81 types deep, and the `...` at the start stands for the outer 64 of them\n"), "{got}");
+    });
+}
+
+/// What a message says of two long types is true of them (SPEC 16): two
+/// that differ in how many types they have inside them are the same text
+/// where they are cut, and the message has the numbers; and the place
+/// that is shown is one where they cannot be the same, not one where one
+/// of them is not known.
+#[test]
+fn long_types_are_told_apart_by_what_tells_them_apart() {
+    let around = "note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it\n";
+    let ints = |n: usize, of: &str| vec![of; n].join(", ");
+    // 300 against 301, at the top and one level down.
+    let got = errors(&format!(
+        "fn f(x: ({})) {{}}\n\nfn main() {{\n  f(({}))\n}}\n",
+        ints(300, "Int"),
+        ints(301, "1")
+    ));
+    assert!(
+        got.contains(
+            "note: the types differ in length: a tuple of 300 elements against one of 301\n"
+        ),
+        "{got}"
+    );
+    assert!(!got.contains(around), "{got}");
+    let got = errors(&format!(
+        "fn f(x: (Str, ({}))) {{}}\n\nfn main() {{\n  f((\"\", ({})))\n}}\n",
+        ints(300, "Int"),
+        ints(301, "1")
+    ));
+    assert!(got.contains("error: expected `(..., (Int, Int, "), "{got}");
+    assert!(
+        got.contains(&format!("{around}note: at that place they differ in length: a tuple of 300 elements against one of 301\n")),
+        "{got}"
+    );
+    // The parameters of a function type, too.
+    let got = errors(&format!(
+        "fn f(g: List[fn({}) -> Int]) {{}}\n\nfn main() {{\n  let g: List[fn({}) -> Int] = []\n  f(g)\n}}\n",
+        ints(300, "Int"),
+        ints(301, "Int")
+    ));
+    assert!(
+        got.contains(&format!("{around}note: at that place they differ in length: a function of 300 parameters against one of 301\n")),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+
+    // `(T, T)` against a long type and an `Int`: the first is not where
+    // they differ, since `T` can be anything there. It cannot be an `Int`
+    // after that.
+    let got = errors(&format!(
+        "struct D[T] {{\n  x: (T, T)\n}}\n\nfn main() {{\n{}  let d = D(x: (a12, 1))\n}}\n",
+        large::doubling(12)
+    ));
+    assert!(
+        got.starts_with("error: expected `(..., ((((((((((((Int, Int), (Int, Int)), "),
+        "{got}"
+    );
+    assert!(got.contains("...)`, found `(..., Int)`\n"), "{got}");
+    assert!(got.contains("^ this is `(..., Int)`\n"), "{got}");
+    assert!(got.contains(around), "{got}");
+    // A text is not cut inside a name.
+    for cut in ["I...", "In...", "Bo...", "Boo...", "S...", "St..."] {
+        assert!(!got.contains(cut), "{cut}: {got}");
+    }
+    let long = "Averyveryverylongnamethatgoesonandonandonforalongwhile";
+    let got = errors(&format!(
+        "struct {long} {{\n  a: Int\n}}\n\nfn f(x: ({})) {{}}\n\nfn main() {{\n  f(1)\n}}\n",
+        ints(40, long)
+    ));
+    let shown = format!(
+        "error: expected `({}...`, found `Int`",
+        format!("{long}, ").repeat(4)
+    );
+    assert!(got.starts_with(&shown), "{got}");
+}
+
+/// A note that lists the parameters of a function has a bound as a whole,
+/// and a type that was given up is written `_` in it, as one that is not
+/// known: the mark of a type that had its error is one that nothing
+/// explains.
+#[test]
+fn the_note_about_parameters_is_short() {
+    // Forty parameters of 190 numbers each: 38,000 characters, written out.
+    let big = format!("({})", vec!["Int"; 190].join(", "));
+    let params: Vec<String> = (0..40).map(|i| format!("p{i}: {big}")).collect();
+    let got = errors(&format!(
+        "fn f({}) {{}}\n\nfn main() {{\n  f(1)\n}}\n",
+        params.join(", ")
+    ));
+    assert!(
+        got.contains("error: `f` takes 40 arguments, but 1 was given"),
+        "{got}"
+    );
+    let note = got
+        .lines()
+        .find(|l| l.starts_with("note: the parameters are: "))
+        .expect("the note");
+    assert!(note.len() < 1_100, "{} bytes", note.len());
+    assert!(
+        note.starts_with("note: the parameters are: (Int, Int, Int, ")
+            && note.ends_with(", and 25 more"),
+        "{note}"
+    );
+    assert!(got.len() < 4_000, "{} bytes", got.len());
+    // A few short ones are written as they were.
+    let got = errors("fn f(a: Int, b: List[Str]) {}\n\nfn main() {\n  f(1)\n}\n");
+    assert!(
+        got.contains("note: the parameters are: Int, List[Str]\n"),
+        "{got}"
+    );
+    // The type argument of the inner `pair` was given up with the type
+    // that is too large.
+    let got = errors(
+        "fn pair[T](x: T) -> (T, T) => (x, x)\n\nfn main() {\n  let all = pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(pair(2, pair(pair(1)), 3))))))))))))))\n}\n",
+    );
+    assert!(
+        got.contains("error: `pair` takes 1 argument, but 3 were given"),
+        "{got}"
+    );
+    assert!(got.contains("note: the parameters are: _\n"), "{got}");
+}
+
+/// The checker does not go twice into the constructors of a column that
+/// leave the same arms (`check/exhaust.rs`). Arms are the same only if
+/// every literal in them is, and only for columns of the same types: each
+/// of these is judged wrongly by a comparison that leaves one of that out.
+/// (The random matches of the suite `fuzz` look for the same.)
+#[test]
+fn constructors_that_leave_other_arms_are_each_gone_into() {
+    let uncovered = |text: &str, missing: &str| {
+        let got = errors(text);
+        assert!(
+            got.contains("error: this `match` does not cover every case"),
+            "{got}"
+        );
+        assert!(
+            got.contains(&format!("`{missing}` is not matched")),
+            "{got}"
+        );
+        assert_eq!(got.matches("error:").count(), 1, "{got}");
+    };
+    // The arms left under `L` and under `M` are written the same, and the
+    // column that follows has no values under `L` and two under `M`.
+    uncovered(
+        "enum Void {}\n\nenum H[X, Y] {\n  L(X)\n  M(Y)\n}\n\nfn f(t: (H[Void, Bool], Bool)) -> Int {\n  match t {\n    (L(_), true) => 0\n    (M(_), true) => 1\n  }\n}\n\nfn main(w: World) {\n  w.out.print(\"{f((M(true), false))}\")\n}\n",
+        "(M(true), false)",
+    );
+    // Under `true` and under `false` the arms differ in their truth
+    // values only.
+    uncovered(
+        "fn f(t: (Bool, Bool, Bool)) -> Int {\n  match t {\n    (true, true, true) => 0\n    (true, true, false) => 1\n    (true, false, _) => 2\n    (false, true, true) => 3\n    (false, false, false) => 4\n    (false, true, _) => 5\n  }\n}\n\nfn main() {}\n",
+        "(false, false, true)",
+    );
+    // The third arm is reached with `(false, 1)`, and with `(false, "a")`.
+    accepts(
+        "fn f(t: (Bool, Int)) -> Int {\n  match t {\n    (true, 1) => 0\n    (false, 2) => 1\n    (_, 1) => 2\n    _ => 3\n  }\n}\n\nfn main() {}\n",
+    );
+    accepts(
+        "fn f(t: (Bool, Str)) -> Int {\n  match t {\n    (true, \"a\") => 0\n    (false, \"b\") => 1\n    (_, \"a\") => 2\n    _ => 3\n  }\n}\n\nfn main() {}\n",
+    );
+    // And it is not reached where the arms before it take all of it.
+    rejects(
+        "fn f(t: (Bool, Int)) -> Int {\n  match t {\n    (true, 1) => 0\n    (false, 1) => 1\n    (_, 1) => 2\n    _ => 3\n  }\n}\n\nfn main() {}\n",
+        "error: this arm can never be reached",
+    );
 }
 
 #[test]

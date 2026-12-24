@@ -1178,12 +1178,13 @@ once (`Types` in `instances.rs`), and the type arguments of all instances togeth
 have 2,000,000 parts. That number is twenty parts for each of 100,000 instances, so
 the older limit is still the one met first by ordinary code; the largest total in the
 repository is 319,910, in the test that is there to be large, and 1,168 otherwise; and
-the native compiler takes at most 4.7 s and 464 MB just under it, where 4,000,000 took
-989 MB and 1,000,000 would have changed the error of the existing test for too many
-instances. A type that is too large takes with it what would have been known through
-it, so that it is one error and not four. A message shows a type of up to 1,000
-characters whole, and two longer ones at the first place where they differ, because
-the beginnings of two long types are mostly the same; a text that is cut is never
+the native compiler took at most 4.7 s and 464 MB just under it for the three shapes
+measured (199 different flat tuples of 10,000 parts take 1.94 GB, as they did before
+there was a limit), where 4,000,000 took 989 MB and 1,000,000 would have changed the error of the existing test for too many
+instances. A type that is too large takes with it what is a part of it or would have
+been known through it, and no more, so that it is one error and not four. A message shows a type of up to 1,000
+characters whole, and two longer ones where they cannot be the same, in fewer than 400
+characters, because the beginnings of two long types are mostly the same; a text that is cut is never
 offered as something to write. The result of a call that is too large is not compared
 with what is expected of the call, which took a minute, and unification holds what an
 unknown stands for by a count and no longer copies it. The result of a function type
@@ -1192,3 +1193,27 @@ Exhaustiveness stops at a row that matches everything and does not go twice into
 constructors that leave the same rows; it stays exponential in general, and no rule of
 the language was made for it. Not done, and decided so: sharing types (`Rc`) through
 the whole compiler, which is the cure for one copy of a type per use of a local.
+
+After its second review, by a reader who had not written it and found no wrong verdict
+but messages of 238 KB: a message shows a long type in fewer than 400 characters,
+however deep the place is that it is about. The place is where unifying the two types
+stops (`Infer::texts` unifies them again with a record of the way and takes it back),
+not where they are written differently, so a type against an unknown is no difference;
+of a long way the inner levels are written and a note says how deep the place is; two
+types that differ in how many types they have inside get a note with the two numbers;
+a text is cut between names; a part that had its error is written `_`; and the note
+that lists parameters has a bound as a whole. An unknown that is a part of a type
+refused for its size is excused (`Infer::excuse`) and not given up: it is no error if
+it stays unknown, and another type it is a part of is measured and reported like any
+other. So are the unknowns of a type that meets one that had its error
+(`Infer::meet_error`), which makes `[]` given to a variable, a parameter or a field of
+a refused type the one error that SPEC 16 says it is. Nothing else is kept quiet: a
+type that cannot be told for another reason is an error inside the reported expression
+too, where the first version of this decision hid it. The instances of the standard
+library are counted before those of the program, so the one that is too much is the
+program's, and where the library needs it for something the program uses, the error is
+where the program uses that. The comparison of `match` with trying every value knows
+numbers, strings, a type without values and a type whose fields depend on its type
+arguments; of five faults put into the shortcuts it fails for four at its default
+rounds, and the fifth is no fault (the patterns compared are wildcards before one and
+the same tail).

@@ -1,6 +1,7 @@
 //! Names, calls, construction and field access.
 
 use super::body::{Body, Why};
+use super::large::{FULL, clip};
 use super::{Head, TypeDef, ValueDef, plural, suggest};
 use crate::ast::{self, ExprKind};
 use crate::diag::Diagnostic;
@@ -727,6 +728,32 @@ impl Body<'_, '_> {
         }
     }
 
+    /// A list of types for a note, which is at most [`FULL`] characters
+    /// with all of them: each type whole if they are no more than that
+    /// together, and otherwise the beginning of each, of as many as there
+    /// is room for, and the number of the others.
+    fn show_all(&self, types: &[Ty]) -> String {
+        let whole: Vec<String> = types.iter().map(|t| self.show(t)).collect();
+        let length = |texts: &[String]| texts.iter().map(|t| t.chars().count() + 2).sum::<usize>();
+        if length(&whole) <= FULL {
+            return whole.join(", ");
+        }
+        // A name and what follows it tell a parameter from the next.
+        const EACH: usize = 60;
+        let mut shown: Vec<String> = Vec::new();
+        for text in whole {
+            let text = clip(text, EACH);
+            if length(&shown) + text.chars().count() > FULL - 20 {
+                break;
+            }
+            shown.push(text);
+        }
+        match types.len() - shown.len() {
+            0 => shown.join(", "),
+            more => format!("{}, and {more} more", shown.join(", ")),
+        }
+    }
+
     /// Checks the arguments of a call against the parameter types.
     fn args(
         &mut self,
@@ -773,8 +800,7 @@ impl Body<'_, '_> {
                 d = d.note_at(s, "declared here");
             }
             if !params.is_empty() {
-                let shown: Vec<String> = params.iter().map(|p| self.show(p)).collect();
-                d = d.note(format!("the parameters are: {}", shown.join(", ")));
+                d = d.note(format!("the parameters are: {}", self.show_all(params)));
             }
             self.cx.err(d);
         }

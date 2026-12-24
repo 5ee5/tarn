@@ -1,0 +1,66 @@
+error: expected `... List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., Str)])])])])])])])])]`, found `... List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., Int)])])])])])])])])]`
+  --> tests/errors/types/mismatch_long_deep.tarn:17:7
+   |
+17 |   b = a
+   |       ^ this is `... List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., Int)])])])])])])])])]`
+note: the variable got its type here
+  --> tests/errors/types/mismatch_long_deep.tarn:16:7
+   |
+16 |   var b = wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(...
+   |       ^
+note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it
+note: that place is 60 types deep, and the `...` at the start stands for the outer 42 of them
+
+error: cannot compare `... List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., Int)])])])])])])])])]` with `... List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., Str)])])])])])])])])]`
+  --> tests/errors/types/mismatch_long_deep.tarn:18:14
+   |
+18 |   let same = a == b
+   |              ^^^^^^ `... List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., Int)])])])])])])])])]` on the left, `... List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., Str)])])])])])])])])]` on the right
+note: both sides of `==` must have the same type
+note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it
+note: that place is 60 types deep, and the `...` at the start stands for the outer 42 of them
+
+error: cannot tell what type `c` has
+  --> tests/errors/types/mismatch_long_deep.tarn:19:7
+   |
+19 |   let c = wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(...
+   |       ^ this is a `... (..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[(..., List[_])])])])])])])])])`, where `_` is not known
+note: the type is long: it is shown at the first place that is not known, with `...` for what is beside it
+note: that place is 61 types deep, and the `...` at the start stands for the outer 43 of them
+help: write the type after the name `c`
+
+error: expected `(..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,...)`, found `(..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,...)`
+  --> tests/errors/types/mismatch_long_deep.tarn:20:8
+   |
+20 |   wide(("", (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,...
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this argument is `(..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,...)`
+note: `wide` is declared here
+  --> tests/errors/types/mismatch_long_deep.tarn:10:4
+   |
+10 | fn wide(x: (Str, (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, In...
+   |    ^^^^
+note: the types are long: each is shown at the first place where they differ, with `...` for what is beside it
+note: at that place they differ in length: a tuple of 300 elements against one of 301
+
+error: `many` takes 20 arguments, but 1 was given
+  --> tests/errors/types/mismatch_long_deep.tarn:21:8
+   |
+21 |   many(1)
+   |        ^ too few arguments
+note: declared here
+  --> tests/errors/types/mismatch_long_deep.tarn:12:4
+   |
+12 | fn many(p0: (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int), p1: (Int, Int, Int, Int, Int, Int, I...
+   |    ^^^^
+note: the parameters are: (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int,..., and 5 more
+
+error: expected `(Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int)`, found `Int`
+  --> tests/errors/types/mismatch_long_deep.tarn:21:8
+   |
+21 |   many(1)
+   |        ^ this argument is `Int`
+note: `many` is declared here
+  --> tests/errors/types/mismatch_long_deep.tarn:12:4
+   |
+12 | fn many(p0: (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int), p1: (Int, Int, Int, Int, Int, Int, I...
+   |    ^^^^
